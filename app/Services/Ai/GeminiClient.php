@@ -4,6 +4,7 @@ namespace App\Services\Ai;
 
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use RuntimeException;
 
 /**
@@ -54,6 +55,19 @@ class GeminiClient
     }
 
     /**
+     * Model cadangan saat model utama sibuk: model teks lain dengan versi tertinggi (flash/flash-lite dulu, lalu lainnya).
+     *
+     * @param  list<string>  $models
+     */
+    public static function fallbackModel(array $models, string $current): ?string
+    {
+        $usable = collect($models)->reject(fn ($m) => $m === $current || preg_match('/(image|tts|audio|live|embedding|aqa|imagen|veo)/', $m));
+        $version = fn (string $m) => preg_match('/gemini-(\d+(?:\.\d+)?)/', $m, $v) ? (float) $v[1] : 0.0;
+
+        return $usable->sortByDesc(fn ($m) => [str_contains($m, 'flash') ? 1 : 0, str_contains($m, 'preview') || str_contains($m, 'exp') ? 0 : 1, $version($m)])->first();
+    }
+
+    /**
      * Satu putaran generateContent.
      *
      * @param  list<array<string, mixed>>  $contents  riwayat percakapan (role user/model + parts)
@@ -62,16 +76,27 @@ class GeminiClient
      */
     public function generate(string $system, array $contents, array $functions = []): array
     {
-        try {
-            $res = Http::timeout(60)->connectTimeout(10)->withHeaders(['x-goog-api-key' => $this->apiKey])
-                ->post('https://generativelanguage.googleapis.com/v1beta/models/'.rawurlencode($this->model).':generateContent', array_filter([
-                    'systemInstruction' => ['parts' => [['text' => $system]]],
-                    'contents' => $contents,
-                    'tools' => $functions ? [['functionDeclarations' => $functions]] : null,
-                    'generationConfig' => ['temperature' => 0.2],
-                ]));
-        } catch (ConnectionException $e) {
-            throw new RuntimeException('Tidak bisa menghubungi Gemini API: '.$e->getMessage());
+        $body = array_filter([
+            'systemInstruction' => ['parts' => [['text' => $system]]],
+            'contents' => $contents,
+            'tools' => $functions ? [['functionDeclarations' => $functions]] : null,
+            'generationConfig' => ['temperature' => 0.2],
+        ]);
+        // Server Google sibuk/limit sesaat (429/500/503): ulangi dengan jeda 1 dtk lalu 3 dtk.
+        foreach ([0, 1000, 3000] as $i => $waitMs) {
+            Sleep::for($waitMs)->milliseconds();
+            try {
+                $res = Http::timeout(60)->connectTimeout(10)->withHeaders(['x-goog-api-key' => $this->apiKey])
+                    ->post('https://generativelanguage.googleapis.com/v1beta/models/'.rawurlencode($this->model).':generateContent', $body);
+            } catch (ConnectionException $e) {
+                throw new RuntimeException('Tidak bisa menghubungi Gemini API: '.$e->getMessage());
+            }
+            if (! in_array($res->status(), [429, 500, 503], true)) {
+                break;
+            }
+        }
+        if (in_array($res->status(), [429, 500, 503], true)) {
+            throw new ModelBusyException("Model {$this->model} sedang sibuk ({$res->status()}): ".($res->json('error.message') ?? 'coba lagi nanti'));
         }
 
         if ($res->status() === 404) {

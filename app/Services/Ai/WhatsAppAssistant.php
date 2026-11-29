@@ -92,7 +92,7 @@ class WhatsAppAssistant
         try {
             $reply = $this->ask($command, ['group' => $groupJid, 'sender' => $sender], $senderName);
         } catch (Throwable $e) {
-            return '⚠️ Asisten AI gagal: '.$e->getMessage();
+            return ($e instanceof ModelBusyException ? '⏳ ' : '⚠️ Asisten AI gagal: ').$e->getMessage();
         }
         foreach ($this->tools->proposals as $p) {
             $reply .= "\n\n🔐 *Konfirmasi diperlukan*\n{$p['summary']}\nBalas: *{$this->trigger()} ya {$p['code']}* untuk menjalankan, atau *{$this->trigger()} batal {$p['code']}*. Berlaku ".AssistantTools::PENDING_TTL_MINUTES.' menit.';
@@ -106,17 +106,31 @@ class WhatsAppAssistant
     private function ask(string $command, array $ctx, string $senderName): string
     {
         $gemini = $this->client();
+        $usedFallback = false;
         $contents = [['role' => 'user', 'parts' => [['text' => "Dari {$senderName}: {$command}"]]]];
 
         for ($round = 0; $round < self::MAX_TOOL_ROUNDS; $round++) {
             try {
                 $content = $gemini->generate($this->systemPrompt(), $contents, AssistantTools::declarations());
             } catch (ModelUnavailableException $e) {
-                // Model dipensiunkan Google: pindah ke model flash terbaru yang tersedia untuk key ini, sekali.
+                // Model dipensiunkan Google: pindah permanen ke model flash terbaru yang tersedia untuk key ini, sekali.
                 if ($round > 0 || ! ($gemini = $this->switchModel())) {
                     throw $e;
                 }
                 $content = $gemini->generate($this->systemPrompt(), $contents, AssistantTools::declarations());
+            } catch (ModelBusyException $e) {
+                // Model sibuk sesaat: pakai model cadangan untuk perintah ini saja (pengaturan tidak diubah).
+                $fallback = $usedFallback ? null : GeminiClient::fallbackModel($this->availableModels(), $this->model());
+                if (! $fallback) {
+                    throw new ModelBusyException('Server Google AI sedang sibuk. Coba kirim perintahnya lagi 1-2 menit lagi.');
+                }
+                $usedFallback = true;
+                $gemini = new GeminiClient((string) $this->settings->secret('pppoe', 'ai_gemini_key'), $fallback);
+                try {
+                    $content = $gemini->generate($this->systemPrompt(), $contents, AssistantTools::declarations());
+                } catch (ModelBusyException) {
+                    throw new ModelBusyException('Server Google AI sedang sibuk. Coba kirim perintahnya lagi 1-2 menit lagi.');
+                }
             }
             $contents[] = $content;
             $calls = array_values(array_filter($content['parts'], fn ($p) => isset($p['functionCall'])));

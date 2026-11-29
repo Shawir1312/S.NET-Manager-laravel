@@ -11,10 +11,12 @@ use App\Services\Ai\WhatsAppAssistant;
 use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Pppoe\OntWifiService;
 use App\Services\Settings\SnetSettings;
+use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 use Tests\Support\FakeMikrotik;
 use Tests\TestCase;
 
@@ -161,5 +163,51 @@ class WhatsAppAssistantTest extends TestCase
         $this->assertSame('Jaringan normal.', $reply);
         $this->assertSame('gemini-3.8-flash', app(SnetSettings::class)->get('pppoe', 'ai_model'), 'model baru disimpan');
         $this->assertDatabaseHas('audit_logs', ['action' => 'ai.model_switched']);
+    }
+
+    /** @return array{0: array<string, mixed>, 1: PromiseInterface, 2: PromiseInterface} */
+    private function busySetup(): array
+    {
+        Sleep::fake();
+        app(SnetSettings::class)->put('pppoe', ['ai_model' => 'gemini-3.8-flash']);
+
+        return [
+            ['candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => 'Beres.']]]]]],
+            Http::response(['error' => ['message' => 'This model is currently experiencing high demand.']], 503),
+            Http::response(['models' => [
+                ['name' => 'models/gemini-3.8-flash', 'supportedGenerationMethods' => ['generateContent']],
+                ['name' => 'models/gemini-3.8-flash-lite', 'supportedGenerationMethods' => ['generateContent']],
+            ]]),
+        ];
+    }
+
+    public function test_busy_model_is_retried_without_switching(): void
+    {
+        [$ok, $busy] = $this->busySetup();
+        Http::fake(['*/models/gemini-3.8-flash:generateContent' => Http::sequence()->pushResponse($busy)->push($ok)]);
+
+        $this->assertSame('Beres.', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'A', '/ai ringkasan'));
+        Sleep::assertSleptTimes(2); // 0 ms lalu 1 dtk
+    }
+
+    public function test_still_busy_model_uses_fallback_for_this_command_only(): void
+    {
+        [$ok, $busy, $models] = $this->busySetup();
+        Http::fake([
+            '*/v1beta/models?*' => $models,
+            '*/models/gemini-3.8-flash:generateContent' => $busy,
+            '*/models/gemini-3.8-flash-lite:generateContent' => Http::response($ok),
+        ]);
+
+        $this->assertSame('Beres.', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'A', '/ai ringkasan'));
+        $this->assertSame('gemini-3.8-flash', app(SnetSettings::class)->get('pppoe', 'ai_model'), 'model utama tidak diubah');
+    }
+
+    public function test_everything_busy_gives_friendly_try_later_message(): void
+    {
+        [, $busy, $models] = $this->busySetup();
+        Http::fake(['*/v1beta/models?*' => $models, '*:generateContent' => $busy]);
+
+        $this->assertSame('⏳ Server Google AI sedang sibuk. Coba kirim perintahnya lagi 1-2 menit lagi.', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'A', '/ai ringkasan'));
     }
 }
