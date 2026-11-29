@@ -402,7 +402,7 @@ window.RouterStatus = (() => {
         const note = el.querySelector('.js-router-note');
         if (note) note.innerHTML = d.state === 'offline' ? `<i class="bi bi-exclamation-triangle me-1"></i>Offline${d.last_seen ? ' · terakhir online ' + escHtml(d.last_seen) : ''}` : '';
         const users = el.querySelector('.js-router-users');
-        if (users) users.textContent = d.online && d.users != null ? `${d.users} user` : '—';
+        if (users) users.textContent = d.online && d.users != null ? `${d.users} user` : (users.dataset.offline || '—');
         if (el.classList.contains('router-card')) {
             el.classList.toggle('online', d.state === 'online');
             el.classList.toggle('offline', d.state !== 'online');

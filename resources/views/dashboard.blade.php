@@ -112,16 +112,15 @@
                         @foreach ($routers as $router)
                             <div class="col-sm-6 col-md-4">
                                 <div class="router-card {{ ['online' => 'online', 'offline' => 'offline', 'disabled' => 'offline'][$router->connectionState()] ?? '' }}" data-router-status-url="{{ route('routers.status', $router) }}">
-                                    <div class="d-flex justify-content-between align-items-start mb-2">
-                                        <div>
-                                            <div class="router-name">{{ $router->name }}</div>
-                                            <div class="router-ip">{{ $router->ip_address }}</div>
-                                        </div>
-                                        @include('routers._state', ['router' => $router])
+                                    {{-- Badge di baris sendiri: kartu sempit, badge di samping nama terpotong. --}}
+                                    <div class="mb-2" style="min-width:0;">
+                                        <div class="router-name text-break">{{ $router->name }}</div>
+                                        <div class="router-ip">{{ $router->ip_address }}</div>
+                                        <div class="mt-1">@include('routers._state', ['router' => $router])</div>
                                     </div>
                                     @if ($router->location)<div class="text-muted" style="font-size:.72rem;"><i class="bi bi-geo-alt me-1"></i>{{ $router->location }}</div>@endif
                                     <div class="js-router-note text-danger" style="font-size:.72rem;">@if ($router->connectionState() === 'offline')<i class="bi bi-exclamation-triangle me-1"></i>Offline{{ $router->last_seen ? ' · terakhir online '.$router->last_seen->diffForHumans() : '' }}@endif</div>
-                                    <div class="router-users mt-2"><i class="bi bi-wifi me-1"></i><span class="js-router-users">{{ $activeByRouter[$router->id] ?? 0 }} user</span> aktif</div>
+                                    <div class="router-users mt-2"><i class="bi bi-wifi me-1"></i><span class="js-router-users" data-offline="0 user">{{ $activeByRouter[$router->id] ?? 0 }} user</span> aktif</div>
                                 </div>
                             </div>
                         @endforeach
