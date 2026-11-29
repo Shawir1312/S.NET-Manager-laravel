@@ -76,7 +76,7 @@ function refreshActiveUsers() {
                     <td class="text-success">↓ ${escHtml(u.dl)}</td>
                     <td class="text-primary">↑ ${escHtml(u.ul)}</td>
                     <td style="font-size:.78rem;">${escHtml(u.profile || '-')}</td>
-                    <td><button class="btn btn-danger btn-sm btn-icon" title="Disconnect" onclick="disconnectUser('${escHtml(u.username)}', '${escHtml(u.radacctid)}', this)"><i class="bi bi-x-circle"></i></button></td>
+                    <td><button class="btn btn-danger btn-sm btn-icon" title="Disconnect" onclick="disconnectUser('${escHtml(u.username)}', '${escHtml(u.radacctid)}', this, '${escHtml(u.router_id || '')}')"><i class="bi bi-x-circle"></i></button></td>
                 </tr>`).join('');
         })
         .catch(() => {
@@ -84,10 +84,11 @@ function refreshActiveUsers() {
         });
 }
 
-function disconnectUser(username, radacctid, btn) {
+function disconnectUser(username, radacctid, btn, routerId = '') {
     if (!confirm(`Putuskan sesi ${username}?`)) return;
     btn.disabled = true;
-    postJson(DISCONNECT_URL, {radacctid}).then(d => {
+    // Sesi tanpa baris RADIUS (langsung dari MikroTik) diputus lewat username + router.
+    postJson(DISCONNECT_URL, radacctid ? {radacctid} : {username, router_id: routerId}).then(d => {
         showToast(d.success ? `User ${username} berhasil di-disconnect.` : 'Gagal disconnect.', d.success ? 'success' : 'error');
         refreshActiveUsers();
     }).catch(() => btn.disabled = false);

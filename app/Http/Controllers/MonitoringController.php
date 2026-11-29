@@ -12,6 +12,8 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
@@ -69,7 +71,88 @@ class MonitoringController extends Controller
             ];
         });
 
+        // Sesi yang aktif di MikroTik tetapi tidak tercatat di radacct (secret/user lokal, atau accounting RADIUS mati).
+        $known = $users->pluck('username')->flip();
+        $liveRows = $this->liveSessions($router ? collect([$router]) : $routers->where('status', 'active'));
+        $profiles = $this->profilesFor(array_column($liveRows, 'username'));
+        foreach ($liveRows as $live) {
+            if ($known->has($live['username'])) {
+                continue;
+            }
+            $users->push([
+                'radacctid' => '', 'router_id' => $live['router_id'], 'source' => 'mikrotik', 'type' => $live['type'],
+                'username' => $live['username'], 'nasipaddress' => $live['router_ip'], 'router_name' => $live['router_name'],
+                'callingstationid' => $live['mac'], 'framedipaddress' => $live['ip'],
+                'duration' => $live['uptime'] !== null ? $human($live['uptime']) : '-',
+                'sisa_waktu' => '<span style="font-size:0.75rem;" title="Langsung dari MikroTik (tidak tercatat di RADIUS)">MikroTik</span>',
+                'dl' => $live['dl'] !== null ? format_bytes($live['dl']) : '-', 'ul' => $live['ul'] !== null ? format_bytes($live['ul']) : '-',
+                'profile' => $profiles[$live['username']] ?? ($live['type'] === 'pppoe' ? 'PPPoE' : 'Hotspot'),
+            ]);
+        }
+
         return response()->json(['count' => $users->count(), 'users' => $users->values()]);
+    }
+
+    /**
+     * Sesi aktif langsung dari MikroTik (PPP & hotspot), di-cache 10 detik (halaman me-refresh berkala).
+     *
+     * @param  Collection<int, Router>  $routers
+     * @return list<array{router_id: int, router_name: string, router_ip: string, type: string, username: string, ip: ?string, mac: ?string, uptime: ?int, dl: ?int, ul: ?int}>
+     */
+    private function liveSessions(Collection $routers): array
+    {
+        $version = (int) Cache::get('snet.live.active_users.v', 0); // dinaikkan saat disconnect agar daftar langsung segar
+
+        return Cache::remember("snet.live.active_users.{$version}.".md5($routers->pluck('id')->implode(',')), 10, function () use ($routers) {
+            $out = [];
+            foreach ($routers as $r) {
+                $res = rescue(fn () => $this->mikrotik->with($r, fn (MikrotikConnection $api) => [
+                    $api->comm('/ppp/active/print'), $api->comm('/ip/hotspot/active/print'),
+                ]), null, report: false);
+                if (! $res) {
+                    continue;
+                }
+                [$ppp, $hs] = $res;
+                $base = ['router_id' => $r->id, 'router_name' => $r->name, 'router_ip' => $r->ip_address];
+                foreach ((array) $ppp as $a) {
+                    if (filled($a['name'] ?? null)) {
+                        $out[] = $base + ['type' => 'pppoe', 'username' => $a['name'], 'ip' => $a['address'] ?? null, 'mac' => $a['caller-id'] ?? null,
+                            'uptime' => self::uptimeSeconds($a['uptime'] ?? null), 'dl' => null, 'ul' => null];
+                    }
+                }
+                foreach ((array) $hs as $a) {
+                    if (filled($a['user'] ?? null)) {
+                        $out[] = $base + ['type' => 'hotspot', 'username' => $a['user'], 'ip' => $a['address'] ?? null, 'mac' => $a['mac-address'] ?? null,
+                            'uptime' => self::uptimeSeconds($a['uptime'] ?? null),
+                            // bytes-out router = unduhan pengguna.
+                            'dl' => isset($a['bytes-out']) ? (int) $a['bytes-out'] : null, 'ul' => isset($a['bytes-in']) ? (int) $a['bytes-in'] : null];
+                    }
+                }
+            }
+
+            return $out;
+        });
+    }
+
+    /** @return array<string, string> username => nama profil (voucher hotspot atau paket PPPoE) */
+    private function profilesFor(array $usernames): array
+    {
+        if ($usernames === []) {
+            return [];
+        }
+
+        return DB::table('vouchers as v')->join('profiles as p', 'p.id', '=', 'v.profile_id')->whereIn('v.username', $usernames)->pluck('p.name', 'v.username')
+            ->union(DB::table('pppoe_customers')->whereIn('pppoe_username', $usernames)->pluck('profile', 'pppoe_username'))->all();
+    }
+
+    /** Uptime MikroTik (mis. "1w2d3h4m5s") → detik. */
+    public static function uptimeSeconds(?string $uptime): ?int
+    {
+        if (! $uptime || ! preg_match_all('/(\d+)([wdhms])/', $uptime, $m, PREG_SET_ORDER)) {
+            return null;
+        }
+
+        return array_sum(array_map(fn ($x) => (int) $x[1] * ['w' => 604800, 'd' => 86400, 'h' => 3600, 'm' => 60, 's' => 1][$x[2]], $m));
     }
 
     /**
@@ -116,6 +199,21 @@ class MonitoringController extends Controller
     public function disconnect(Request $request): RedirectResponse|JsonResponse
     {
         Gate::authorize('operate');
+        // Sesi yang hanya ada di MikroTik (tanpa baris radacct): putus berdasarkan username + router.
+        if (! $request->filled('radacctid')) {
+            $d = $request->validate(['username' => ['required', 'string', 'max:100'], 'router_id' => ['required', 'exists:routers,id']]);
+            $ok = (bool) rescue(fn () => $this->mikrotik->with(Router::findOrFail($d['router_id']), function (MikrotikConnection $api) use ($d) {
+                foreach ($api->comm('/ip/hotspot/active/print', ['?user' => $d['username']]) as $a) {
+                    $api->comm('/ip/hotspot/active/remove', ['.id' => $a['.id']]);
+                }
+                $api->kickActive($d['username']);
+
+                return true;
+            }), false, report: false);
+            Cache::forever('snet.live.active_users.v', (int) Cache::get('snet.live.active_users.v', 0) + 1);
+
+            return $request->wantsJson() ? response()->json(['success' => $ok]) : back()->with('status', $ok ? "Sesi {$d['username']} diputus." : 'Router tidak bisa dihubungi.');
+        }
         $id = $request->validate(['radacctid' => ['required', 'integer']])['radacctid'];
         $s = DB::table('radacct')->where('radacctid', $id)->firstOrFail();
         $router = Router::where('ip_address', $s->nasipaddress)->orWhere('nas_ip', 'like', $s->nasipaddress.'%')->first();

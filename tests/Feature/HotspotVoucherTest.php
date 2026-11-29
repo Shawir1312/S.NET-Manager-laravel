@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\MonitoringController;
 use App\Models\HotspotProfile;
 use App\Models\Penagihan;
 use App\Models\Router;
@@ -113,6 +114,29 @@ class HotspotVoucherTest extends TestCase
 
         $this->actingAs($this->operator)->postJson('/monitoring/disconnect', ['radacctid' => $res->json('users.0.radacctid')])->assertJsonPath('success', true);
         $this->actingAs($this->operator)->getJson('/monitoring/active?format=json')->assertJsonPath('count', 0);
+    }
+
+    public function test_active_users_include_sessions_only_known_to_mikrotik(): void
+    {
+        $fake = app(MikrotikConnector::class);
+        $router = Router::factory()->create(['name' => 'MT-PUSAT', 'status' => 'active']);
+        $fake->active = ['budi@snet']; // PPP secret lokal, tidak ada di radacct
+        $fake->responses['/ip/hotspot/active/print'] = [['.id' => '*1', 'user' => 'VC1234', 'address' => '10.5.0.9', 'mac-address' => 'AA:BB:CC:DD:EE:FF', 'uptime' => '1h2m', 'bytes-out' => '2097152', 'bytes-in' => '1024']];
+        DB::table('radacct')->insert(['acctsessionid' => 's1', 'acctuniqueid' => 'u1', 'username' => 'radius-user', 'nasipaddress' => $router->ip_address, 'acctstarttime' => now()]);
+
+        $res = $this->actingAs($this->operator)->getJson('/monitoring/active?format=json')->assertOk()->assertJsonPath('count', 3);
+        $users = collect($res->json('users'))->keyBy('username');
+        $this->assertSame(['pppoe', 'MT-PUSAT', '10.10.0.2'], [$users['budi@snet']['type'], $users['budi@snet']['router_name'], $users['budi@snet']['framedipaddress']]);
+        $this->assertSame(['10.5.0.9', 'AA:BB:CC:DD:EE:FF', '2 MB'], [$users['VC1234']['framedipaddress'], $users['VC1234']['callingstationid'], $users['VC1234']['dl']]);
+        $this->assertNotSame('-', $users['VC1234']['duration'], 'lama online dihitung dari uptime MikroTik');
+        $this->assertSame(3720, MonitoringController::uptimeSeconds('1h2m'));
+        $this->assertSame('', $users['budi@snet']['radacctid']);
+        $this->assertArrayNotHasKey('source', $users['radius-user'], 'sesi RADIUS tetap dari radacct (tidak dobel)');
+
+        // Disconnect sesi yang hanya ada di MikroTik: lewat username + router.
+        $this->actingAs($this->operator)->postJson('/monitoring/disconnect', ['username' => 'budi@snet', 'router_id' => $router->id])->assertJsonPath('success', true);
+        $this->assertSame([], $fake->active);
+        $this->actingAs($this->operator)->getJson('/monitoring/active?format=json')->assertJsonPath('count', 2);
     }
 
     public function test_sales_report_and_rebuild(): void
