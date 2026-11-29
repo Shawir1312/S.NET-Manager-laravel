@@ -355,6 +355,11 @@ class WhatsAppAssistantTest extends TestCase
         $this->assertSame(['default', '10Mbps'], $pk['router'][0]['paket_pppoe'], 'profil isolir tidak ditawarkan');
         $bad = app(AssistantTools::class)->call('usul_tambah_pelanggan', ['nama' => 'Andi', 'paket' => '50Mbps', 'harga' => 1], ['group' => self::GROUP, 'sender' => '1']);
         $this->assertSame('Paket "50Mbps" tidak ada di MikroTik MT-PUSAT. Paket tersedia: default, 10Mbps.', $bad['error']);
+        // Router tidak terhubung: paket tidak bisa dicek → usulan ditolak, bukan menerima paket karangan.
+        $fake->offline = true;
+        $down = app(AssistantTools::class)->call('usul_tambah_pelanggan', ['nama' => 'Andi', 'paket' => '10Mbps', 'harga' => 1], ['group' => self::GROUP, 'sender' => '1']);
+        $this->assertStringContainsString('tidak bisa dibaca', $down['error']);
+        $fake->offline = false;
         $this->fakeAi(
             [['functionCall' => ['name' => 'usul_tambah_pelanggan', 'args' => ['nama' => 'Siti Aminah', 'paket' => '10 mbps', 'harga' => 150000, 'jatuh_tempo' => 5, 'password_wifi' => 'wifisiti99']]]],
             [['text' => 'Siap, usulan pelanggan baru sudah saya buat.']],
@@ -409,6 +414,8 @@ class WhatsAppAssistantTest extends TestCase
         $on = $tools->call('cek_sn_ont', ['sn' => 'ZTEG ONLINE01'], $ctx);
         $this->assertSame(['online', 'ZTE F670L', 'ACS-1'], [$on['status'], $on['model'], $on['server_genieacs']]);
         $this->assertStringContainsString('Pak Lama', $on['sudah_dipakai']);
+        $this->assertSame(Router::where('status', 'active')->pluck('name')->sort()->values()->all(), array_column($on['pilihan_router_dan_paket']['router'], 'nama'), 'pilihan router asli ikut hasil cek SN');
+        $this->assertNull($off['pilihan_router_dan_paket']);
         $this->assertTrue($tools->flowActive, 'cek SN memulai alur tambah pelanggan');
     }
 

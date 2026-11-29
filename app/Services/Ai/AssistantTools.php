@@ -409,9 +409,10 @@ class AssistantTools
     private function routersAndPackages(): array
     {
         return [
-            // Paket PPPoE = profil PPP langsung di MikroTik tiap router (sama dengan menu Paket PPPoE).
-            'router' => Router::orderBy('name')->get()->map(fn (Router $r) => [
-                'id' => $r->id, 'nama' => $r->name, 'status' => $r->status, 'koneksi' => $r->connectionState(),
+            'aturan' => 'Tampilkan nama router & paket PERSIS seperti data ini, jangan menambah/mengarang. Paket tidak punya harga di sistem: tanyakan harga bulanan ke pengguna. Bila paket_pppoe kosong/tidak terbaca, sampaikan apa adanya.',
+            // Paket PPPoE = profil PPP langsung di MikroTik tiap router aktif (sama dengan menu Paket PPPoE).
+            'router' => Router::where('status', 'active')->orderBy('name')->get()->map(fn (Router $r) => [
+                'id' => $r->id, 'nama' => $r->name, 'koneksi' => $r->connectionState(),
                 'paket_pppoe' => $this->profilesOf($r) ?? 'tidak bisa dibaca (router tidak terhubung)',
             ])->all(),
             'paket_pppoe_dipakai_pelanggan' => PppoeCustomer::where('profile', '!=', '')->distinct()->orderBy('profile')->pluck('profile')->all(),
@@ -441,7 +442,8 @@ class AssistantTools
             ! $router => 'Router/cabang belum jelas. Pilihan: '.$routers->pluck('name')->implode(', ').'.',
             blank($a['paket'] ?? null) => 'Paket/profil PPPoE wajib diisi (lihat daftar_router_dan_paket).',
             ! $free && ! is_numeric($a['harga'] ?? null) => 'Harga bulanan wajib diisi (angka), atau tandai gratis.',
-            ($profiles = $this->profilesOf($router)) !== null && ! $this->matchProfile($profiles, (string) $a['paket']) => "Paket \"{$a['paket']}\" tidak ada di MikroTik {$router->name}. Paket tersedia: ".(implode(', ', $profiles) ?: '(kosong — buat dulu di menu Paket PPPoE)').'.',
+            ($profiles = $this->profilesOf($router)) === null => "Paket di MikroTik {$router->name} tidak bisa dibaca (router tidak terhubung). Coba lagi setelah router online.",
+            ! $this->matchProfile($profiles, (string) $a['paket']) => "Paket \"{$a['paket']}\" tidak ada di MikroTik {$router->name}. Paket tersedia: ".(implode(', ', $profiles) ?: '(kosong — buat dulu di menu Paket PPPoE)').'.',
             $wifiPass !== null && (strlen($wifiPass) < 8 || strlen($wifiPass) > 63) => 'Password WiFi harus 8-63 karakter.',
             default => null,
         };
@@ -459,7 +461,7 @@ class AssistantTools
         $sn = strtoupper(preg_replace('/\s+/', '', (string) ($a['sn_ont'] ?? '')));
         $data = [
             'router_id' => $router->id, 'full_name' => $name, 'phone' => $phone, 'address' => $a['alamat'] ?? null, 'notes' => 'Ditambahkan lewat Asisten AI WhatsApp',
-            'pppoe_username' => $username, 'profile' => isset($profiles) && $profiles !== null ? $this->matchProfile($profiles, (string) $a['paket']) : (string) $a['paket'], 'monthly_price' => $free ? 0 : (int) $a['harga'], 'is_free' => $free,
+            'pppoe_username' => $username, 'profile' => $this->matchProfile($profiles, (string) $a['paket']), 'monthly_price' => $free ? 0 : (int) $a['harga'], 'is_free' => $free,
             'due_day' => max(1, min(28, (int) ($a['jatuh_tempo'] ?? 1))), 'status' => 'active',
             'ont_sn' => $sn, 'ont_vlan' => filled($a['vlan'] ?? null) ? (int) $a['vlan'] : null,
             'ont_wifi_ssid' => filled($a['nama_wifi'] ?? null) ? mb_substr((string) $a['nama_wifi'], 0, 32) : null,
@@ -507,6 +509,8 @@ class AssistantTools
             'sudah_dipakai' => $used,
             'saran' => $d['online'] ? 'ONT online. Minta konfirmasi bahwa ini ONT yang benar, lalu tanyakan jenisnya: Voucher/Hotspot atau Rumahan (PPPoE).'
                 : 'ONT terdaftar tapi OFFLINE. Minta pastikan ONT menyala & kabel fiber terpasang (lampu PON hijau), lalu kirim SN lagi untuk cek ulang. Setting baru bisa saat ONT online.',
+            // Pilihan asli untuk langkah berikutnya, supaya AI tidak mengarang router/paket.
+            'pilihan_router_dan_paket' => $d['online'] ? $this->routersAndPackages() : null,
         ];
     }
 
