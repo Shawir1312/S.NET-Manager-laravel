@@ -44,7 +44,8 @@
         ],
         'Administrasi' => [
             ['Kelola Admin', 'bi-person-gear', 'users.index', 'manage-users', [], 'users.*'],
-            ['WhatsApp Notifikasi', 'bi-whatsapp', 'whatsapp.index', 'manage-settings', ['tab' => 'inbox'], 'whatsapp.*'],
+            ['WhatsApp Notifikasi', 'bi-whatsapp', 'whatsapp.index', 'manage-settings', ['tab' => 'inbox'], 'whatsapp.index|whatsapp.thread|whatsapp.service'],
+            ['Asisten AI WhatsApp', 'bi-robot', 'whatsapp.assistant', 'manage-settings', [], 'whatsapp.assistant*'],
             ['Config GenieACS', 'bi-hdd-rack', 'settings.genieacs.edit', 'manage-settings'],
             ['Audit Log', 'bi-journal-text', 'settings.audit', 'view-audit'],
             ['Backup / Restore', 'bi-cloud-download', 'settings.backup', 'manage-settings'],

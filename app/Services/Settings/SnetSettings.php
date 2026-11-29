@@ -37,7 +37,7 @@ class SnetSettings
     }
 
     /** Kunci rahasia (API key payment gateway) disimpan terenkripsi. */
-    public const SECRET_KEYS = ['midtrans_server_key', 'tripay_private_key', 'tripay_api_key', 'wg_server_privkey'];
+    public const SECRET_KEYS = ['midtrans_server_key', 'tripay_private_key', 'tripay_api_key', 'wg_server_privkey', 'ai_gemini_key'];
 
     public function secret(string $group, string $key): ?string
     {

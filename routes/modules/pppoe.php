@@ -5,6 +5,7 @@ use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\PppoeProfileController;
 use App\Http\Controllers\PppoeSettingController;
 use App\Http\Controllers\WhatsAppAjaxController;
+use App\Http\Controllers\WhatsAppAssistantController;
 use App\Http\Controllers\WhatsAppController;
 use Illuminate\Support\Facades\Route;
 
@@ -40,3 +41,8 @@ Route::post('/whatsapp/templates', [WhatsAppController::class, 'saveTemplate'])-
 Route::put('/whatsapp/templates/{template}', [WhatsAppController::class, 'updateTemplate'])->name('whatsapp.templates.update');
 Route::post('/whatsapp/send', [WhatsAppController::class, 'send'])->middleware('throttle:30,1')->name('whatsapp.send');
 Route::get('/whatsapp/thread/{phone}', [WhatsAppController::class, 'thread'])->where('phone', '[0-9]+')->name('whatsapp.thread');
+
+// Asisten AI WhatsApp (Gemini) untuk grup yang ditandai.
+Route::get('/whatsapp/asisten-ai', [WhatsAppAssistantController::class, 'edit'])->name('whatsapp.assistant');
+Route::put('/whatsapp/asisten-ai', [WhatsAppAssistantController::class, 'update'])->name('whatsapp.assistant.update');
+Route::post('/whatsapp/asisten-ai/coba', [WhatsAppAssistantController::class, 'test'])->middleware('throttle:10,1')->name('whatsapp.assistant.test');

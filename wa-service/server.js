@@ -567,9 +567,10 @@ async function notifyWebhook(msgData) {
 
         await fetch(webhookUrl, {
             method: 'POST',
+            // Token rahasia dari setup-server.sh (WEBHOOK_TOKEN); Host mengikuti URL webhook (bukan domain lama).
             headers: {
                 'Content-Type': 'application/json',
-                'Host': 'dash.snetwifi.com'
+                'X-Webhook-Token': process.env.WEBHOOK_TOKEN || ''
             },
             body: JSON.stringify(msgData),
             signal: controller.signal

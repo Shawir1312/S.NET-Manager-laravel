@@ -2,21 +2,36 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\HandleWaAssistantMessage;
 use App\Models\PppoeCustomer;
 use App\Models\WaInbox;
+use App\Services\Ai\WhatsAppAssistant;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\IpUtils;
 
-/** Pesan masuk dari wa-service. Hanya menerima dari mesin lokal / jaringan privat (sama seperti dulu). */
+/**
+ * Pesan masuk dari wa-service. Diterima dari mesin lokal / jaringan privat, atau dengan token rahasia
+ * (wa-service mengirim ke domain publik, jadi IP-nya IP publik server sendiri).
+ * Pesan grup hanya diteruskan ke asisten AI bila grupnya ditandai dan diawali kata pemicu; grup lain diabaikan.
+ */
 class WaInboxWebhookController extends Controller
 {
-    public function __invoke(Request $request): JsonResponse
+    public function __invoke(Request $request, WhatsAppAssistant $assistant): JsonResponse
     {
-        abort_unless(IpUtils::checkIp((string) $request->ip(), ['127.0.0.1', '::1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']), 403);
-        $d = $request->validate(['sender_phone' => ['required', 'string', 'max:40'], 'is_group' => ['nullable']]);
+        $token = (string) $request->header('X-Webhook-Token');
+        abort_unless(($token !== '' && hash_equals(self::token(), $token))
+            || IpUtils::checkIp((string) $request->ip(), ['127.0.0.1', '::1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']), 403);
+        $d = $request->validate(['sender_phone' => ['required', 'string', 'max:40'], 'is_group' => ['nullable'], 'group_jid' => ['nullable', 'string', 'max:100']]);
         if ($request->boolean('is_group')) {
-            return response()->json(['success' => true, 'skipped' => 'group']);
+            $group = (string) ($d['group_jid'] ?? $request->input('raw_jid', ''));
+            $text = (string) $request->input('text', '');
+            if ($request->boolean('from_me') || ! $assistant->accepts($group, $text)) {
+                return response()->json(['success' => true, 'skipped' => 'group']);
+            }
+            HandleWaAssistantMessage::dispatch($group, preg_replace('/\D/', '', $d['sender_phone']), mb_substr((string) $request->input('sender_name', ''), 0, 100), mb_substr($text, 0, 2000));
+
+            return response()->json(['success' => true, 'queued' => 'assistant']);
         }
 
         $phone = preg_replace('/\D/', '', $d['sender_phone']);
@@ -36,5 +51,11 @@ class WaInboxWebhookController extends Controller
         ]);
 
         return response()->json(['success' => true]);
+    }
+
+    /** Token webhook wa-service (setup-server.sh menurunkannya dari APP_KEY yang sama). */
+    public static function token(): string
+    {
+        return hash('sha256', config('app.key').'wa-webhook');
     }
 }

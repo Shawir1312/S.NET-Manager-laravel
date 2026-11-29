@@ -1,0 +1,140 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Http\Controllers\WaInboxWebhookController;
+use App\Jobs\HandleWaAssistantMessage;
+use App\Models\PppoeCustomer;
+use App\Models\Router;
+use App\Models\User;
+use App\Services\Ai\WhatsAppAssistant;
+use App\Services\Mikrotik\MikrotikConnector;
+use App\Services\Pppoe\OntWifiService;
+use App\Services\Settings\SnetSettings;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Tests\Support\FakeMikrotik;
+use Tests\TestCase;
+
+class WhatsAppAssistantTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const GROUP = '120363000000000001@g.us';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->app->instance(MikrotikConnector::class, new FakeMikrotik);
+        app(SnetSettings::class)->put('pppoe', [
+            'ai_enabled' => '1', 'ai_gemini_key' => 'AIzaTESTKEY', 'ai_model' => 'gemini-2.5-flash', 'ai_trigger' => '/ai',
+            'ai_groups' => json_encode([self::GROUP]), 'ai_admin_numbers' => '',
+        ]);
+    }
+
+    /** Gemini palsu: tiap panggilan generateContent mengambil balasan berikutnya dari antrean. */
+    private function fakeGemini(array ...$replies): void
+    {
+        $seq = Http::sequence();
+        foreach ($replies as $parts) {
+            $seq->push(['candidates' => [['content' => ['role' => 'model', 'parts' => $parts]]]]);
+        }
+        Http::fake(['generativelanguage.googleapis.com/*' => $seq, '*' => Http::response(['success' => true])]);
+    }
+
+    private function webhook(array $data, array $server = [])
+    {
+        return $this->withServerVariables($server)->postJson('/webhooks/wa-inbox', $data + [
+            'sender_phone' => '6281234567890', 'sender_name' => 'Teknisi A', 'is_group' => true, 'group_jid' => self::GROUP, 'text' => '/ai cek budi',
+        ]);
+    }
+
+    public function test_only_marked_group_with_trigger_reaches_the_assistant(): void
+    {
+        Queue::fake();
+        $this->webhook([])->assertOk()->assertJson(['queued' => 'assistant']);
+        $this->webhook(['group_jid' => '999@g.us'])->assertJson(['skipped' => 'group']);
+        $this->webhook(['text' => 'halo semua, ada yang lihat budi?'])->assertJson(['skipped' => 'group']);
+        $this->webhook(['text' => '/aiku cek'])->assertJson(['skipped' => 'group']);
+        $this->webhook(['from_me' => true])->assertJson(['skipped' => 'group']);
+        Queue::assertPushed(HandleWaAssistantMessage::class, 1);
+        Queue::assertPushed(HandleWaAssistantMessage::class, fn ($job) => $job->groupJid === self::GROUP && $job->sender === '6281234567890');
+
+        // Dari IP publik (wa-service lewat domain): wajib token.
+        $this->webhook([], ['REMOTE_ADDR' => '203.0.113.5'])->assertForbidden();
+        $this->withHeader('X-Webhook-Token', WaInboxWebhookController::token())->webhook([], ['REMOTE_ADDR' => '203.0.113.5'])->assertOk();
+
+        app(SnetSettings::class)->put('pppoe', ['ai_enabled' => '0']);
+        $this->webhook([])->assertJson(['skipped' => 'group']);
+    }
+
+    public function test_assistant_uses_tools_and_never_sends_passwords_to_gemini(): void
+    {
+        $router = Router::factory()->create();
+        PppoeCustomer::factory()->for($router)->create(['full_name' => 'Budi Santoso', 'pppoe_username' => 'budi@snet', 'ont_wifi_pass' => 'rahasia-wifi-lama']);
+        $this->fakeGemini(
+            [['functionCall' => ['name' => 'cari_pelanggan', 'args' => ['kata_kunci' => 'budi']]]],
+            [['text' => '*Budi Santoso* (budi@snet) sedang offline.']],
+        );
+
+        $reply = app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'Teknisi A', '/ai cek budi');
+
+        $this->assertSame('*Budi Santoso* (budi@snet) sedang offline.', $reply);
+        $sent = collect(Http::recorded())->map(fn ($r) => $r[0])->filter(fn (Request $r) => str_contains($r->url(), 'generativelanguage'));
+        $this->assertCount(2, $sent);
+        $this->assertSame('AIzaTESTKEY', $sent->first()->header('x-goog-api-key')[0]);
+        $this->assertStringContainsString('budi@snet', json_encode($sent->last()->data()), 'hasil alat dikirim balik ke model');
+        $this->assertStringNotContainsString('rahasia-wifi-lama', json_encode($sent->map->data()));
+    }
+
+    public function test_wifi_change_needs_confirmation_code_and_admin_number(): void
+    {
+        $router = Router::factory()->create();
+        $c = PppoeCustomer::factory()->for($router)->create(['full_name' => 'Siti', 'ont_sn' => 'ZTEGC1234567']);
+        $this->fakeGemini(
+            [['functionCall' => ['name' => 'usul_ganti_wifi', 'args' => ['id' => $c->id, 'password_baru' => 'wifibaru123']]]],
+            [['text' => 'Siap, saya siapkan perubahan WiFi Siti.']],
+        );
+        $assistant = app(WhatsAppAssistant::class);
+        $reply = $assistant->handle(self::GROUP, '6281', 'Teknisi A', '/ai ganti password wifi siti jadi wifibaru123');
+
+        $this->assertMatchesRegularExpression('/\/ai ya (\d{4})/', $reply);
+        $this->assertStringContainsString('wi*******23', $reply, 'password ditampilkan tersamar');
+        preg_match('/\/ai ya (\d{4})/', $reply, $m);
+
+        // Hanya nomor admin yang boleh konfirmasi bila daftar admin diisi.
+        app(SnetSettings::class)->put('pppoe', ['ai_admin_numbers' => '6289999']);
+        $this->assertStringContainsString('tidak termasuk admin', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'Teknisi A', "/ai ya {$m[1]}"));
+
+        $this->mock(OntWifiService::class, fn ($mock) => $mock->shouldReceive('change')->once()
+            ->withArgs(fn ($customer, $ssid, $password) => $customer->is($c) && $ssid === null && $password === 'wifibaru123')->andReturn('WiFi berhasil diperbarui.'));
+        $ok = app(WhatsAppAssistant::class)->handle(self::GROUP, '62-8999-9', 'Admin', "/ai ya {$m[1]}");
+        $this->assertSame('✅ Siti: WiFi berhasil diperbarui.', $ok);
+
+        // Kode sekali pakai & hanya berlaku di grup asalnya.
+        $this->assertStringContainsString('tidak ditemukan', app(WhatsAppAssistant::class)->handle(self::GROUP, '6289999', 'Admin', "/ai ya {$m[1]}"));
+        $this->assertDatabaseHas('audit_logs', ['action' => 'ai.wifi_changed']);
+    }
+
+    public function test_settings_page_saves_encrypted_key_and_marked_groups(): void
+    {
+        Http::fake(['*/api/groups' => Http::response(['groups' => [['jid' => self::GROUP, 'subject' => 'Teknisi S.NET'], ['jid' => '2@g.us', 'subject' => 'Keluarga']]])]);
+        $admin = User::factory()->admin()->create();
+
+        $this->actingAs($admin)->get('/whatsapp/asisten-ai')->assertOk()->assertSee('Teknisi S.NET')->assertSee('Keluarga')->assertDontSee('AIzaTESTKEY');
+        $this->actingAs($admin)->put('/whatsapp/asisten-ai', ['ai_enabled' => 1, 'ai_gemini_key' => 'AIzaBARU', 'ai_model' => 'gemini-2.5-flash', 'ai_trigger' => '/Bot', 'ai_groups' => ['2@g.us'], 'ai_admin_numbers' => '0812-111, 62813'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        $s = app(SnetSettings::class);
+        $this->assertSame('AIzaBARU', $s->secret('pppoe', 'ai_gemini_key'));
+        $this->assertNotSame('AIzaBARU', $s->get('pppoe', 'ai_gemini_key'), 'key disimpan terenkripsi');
+        $assistant = app(WhatsAppAssistant::class);
+        $this->assertSame(['2@g.us'], $assistant->groups());
+        $this->assertSame('/bot', $assistant->trigger());
+        $this->assertSame(['0812111', '62813'], $assistant->adminNumbers());
+
+        $this->actingAs(User::factory()->teknisi()->create())->get('/whatsapp/asisten-ai')->assertForbidden();
+    }
+}

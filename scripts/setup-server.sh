@@ -299,6 +299,10 @@ step_whatsapp() {
         (cd "$dir" && sudo -u "$WEB_USER" env HOME="$APP_DIR/storage/app/npm-home" npm install --omit=dev --no-audit --no-fund >/dev/null 2>&1) || die "npm install gagal di $dir"
     fi
     url="$(grep -E '^APP_URL=' "$APP_DIR/.env" 2>/dev/null | cut -d= -f2- | tr -d '"'"'")"
+    # Token webhook = sha256(APP_KEY + "wa-webhook"), sama dengan WaInboxWebhookController::token().
+    local appkey token
+    appkey="$(grep -E '^APP_KEY=' "$APP_DIR/.env" 2>/dev/null | cut -d= -f2- | tr -d '"'"'")"
+    token="$(printf '%s' "${appkey}wa-webhook" | sha256sum | cut -d' ' -f1)"
     cat > /etc/systemd/system/snet-wa.service <<EOF
 [Unit]
 Description=S.NET WhatsApp Gateway (Baileys)
@@ -314,6 +318,7 @@ RestartSec=5
 Environment=PORT=3000
 Environment=NODE_ENV=production
 Environment=WEBHOOK_URL=${url:-http://127.0.0.1}/webhooks/wa-inbox
+Environment=WEBHOOK_TOKEN=$token
 [Install]
 WantedBy=multi-user.target
 EOF
@@ -429,7 +434,8 @@ step_post_update() {
         "${art[@]}" optimize:clear >/dev/null 2>&1 && ok "Cache Laravel dibersihkan."
     fi
     if [ -f /etc/systemd/system/snet-wa.service ]; then
-        if changed wa-service/package.json wa-service/package-lock.json; then step_whatsapp
+        # Unit lama tanpa WEBHOOK_TOKEN -> tulis ulang lewat step_whatsapp sekali.
+        if changed wa-service/package.json wa-service/package-lock.json || ! grep -q WEBHOOK_TOKEN /etc/systemd/system/snet-wa.service; then step_whatsapp
         elif changed wa-service; then systemctl restart snet-wa && ok "Layanan WhatsApp direstart."; fi
     fi
     if changed scripts/setup-server.sh || [ ! -x /usr/local/bin/s ]; then
