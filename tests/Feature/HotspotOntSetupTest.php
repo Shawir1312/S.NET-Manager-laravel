@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\JobStatus;
 use App\Enums\ModelSupportStatus;
 use App\Enums\ServiceType;
 use App\Models\ConfigurationJob;
@@ -15,6 +16,8 @@ use App\Services\ONT\HotspotOntSetup;
 use App\Services\Settings\SnetSettings;
 use Database\Seeders\OntModelSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Tests\Support\FakesGenieAcs;
 use Tests\Support\StatefulGenieAcs;
 use Tests\TestCase;
@@ -183,5 +186,29 @@ class HotspotOntSetupTest extends TestCase
         $this->assertStringStartsWith('✅ Setting hotspot FHTT9D34CF80 (Warung Ani) dikirim ke ONT', $ok);
         $this->assertSame(1, ConfigurationJob::where('service_type', ServiceType::Bridge->value)->count());
         $this->assertSame(['Warung Ani'], $acs->doc['_tags'], 'nama jadi tag ONT');
+    }
+
+    public function test_ai_reports_final_provisioning_result_back_to_the_group(): void
+    {
+        $this->seed(OntModelSeeder::class);
+        $this->useFakeAcsSetting();
+        (new StatefulGenieAcs($this->fiberhomeDoc()))->fake();
+        $admin = User::factory()->admin()->create();
+        $this->actingAs($admin)->post('/templates', $this->templateData());
+        Queue::fake(); // job provisioning tetap di antrean seperti di server
+        $tools = app(AssistantTools::class);
+        $tools->call('usul_setting_hotspot', ['sn_ont' => 'fhtt9d34cf80', 'nama' => 'Warung Ani'], ['group' => 'G1@g.us', 'sender' => '6281']);
+
+        $ok = app(WhatsAppAssistant::class)->handle('G1@g.us', '6281', 'Admin', '/ai ya '.$tools->proposals[0]['code']);
+        $this->assertStringContainsString('kabarkan di grup ini', $ok);
+
+        $job = ConfigurationJob::sole();
+        $job->update(['status' => JobStatus::Failed, 'error_message' => 'ONT offline: tidak merespons.']);
+        $job->update(['error_message' => 'x']); // update berikutnya tidak mengirim ulang
+
+        $sent = collect(Http::recorded())->map(fn ($r) => $r[0])->filter(fn ($r) => str_ends_with($r->url(), '/api/send'))->values();
+        $this->assertCount(1, $sent);
+        $this->assertSame('G1@g.us', $sent[0]['phone']);
+        $this->assertStringContainsString('❌ Setting ONT *FHTT9D34CF80* (Hotspot S.NET) GAGAL: ONT offline: tidak merespons.', $sent[0]['message']);
     }
 }

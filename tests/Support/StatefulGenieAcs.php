@@ -18,6 +18,9 @@ class StatefulGenieAcs
 
     public bool $online = true;
 
+    /** Simulasi Connection Request tidak sampai (VPN/NAT): ONT baru inform saat antrean task dicek. */
+    public bool $informOnPoll = false;
+
     /** Penomoran instance AddObject oleh ONT: 'max' = terbesar+1, 'lowest' = nomor kosong terkecil. */
     public string $addObjectNumbering = 'max';
 
@@ -89,6 +92,10 @@ class StatefulGenieAcs
 
         if ($r->method() === 'GET' && $path === '/tasks/') {
             $id = json_decode($q['query'], true)['_id'];
+            if ($this->informOnPoll && isset($this->pending[$id])) {
+                $this->online = true; // ONT inform: task cek online di antrean dijalankan
+                unset($this->pending[$id]);
+            }
 
             return Http::response(isset($this->pending[$id]) ? [['_id' => $id]] : [], 200);
         }

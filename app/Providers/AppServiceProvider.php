@@ -3,7 +3,9 @@
 namespace App\Providers;
 
 use App\Enums\Role;
+use App\Models\ConfigurationJob;
 use App\Models\User;
+use App\Services\Ai\WhatsAppAssistant;
 use App\Services\GenieACS\GenieACSService;
 use App\Services\Settings\SnetSettings;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -23,6 +25,13 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // Job provisioning selesai → kabari grup WA bila dijalankan dari Asisten AI.
+        ConfigurationJob::updated(function (ConfigurationJob $job) {
+            if ($job->wasChanged('status') && $job->status->isFinal()) {
+                app(WhatsAppAssistant::class)->jobFinished($job);
+            }
+        });
+
         // ---- Hak akses (RBAC) ----
         Gate::define('configure-ont', fn (User $user) => $user->is_active && $user->role->canConfigure());
         Gate::define('view-devices', fn (User $user) => $user->is_active);

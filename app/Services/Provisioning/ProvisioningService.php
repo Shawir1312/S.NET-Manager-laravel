@@ -253,6 +253,11 @@ class ProvisioningService
 
         // 1. ONT harus online SEKARANG
         $online = $acs->getDeviceConnectionStatus($id);
+        if (! $online['online'] && ($wait = (int) config('ontconfig.online_wait_seconds')) > 0) {
+            // Connection Request sering tidak sampai lewat VPN/WireGuard/NAT: tunggu ONT inform berikutnya.
+            $this->history($job, 'online_wait', 'warning', "ONT belum merespons Connection Request. Menunggu ONT inform berikutnya (maks {$wait} detik)…");
+            $online = $acs->getDeviceConnectionStatus($id, waitSeconds: $wait);
+        }
         if (! $online['online']) {
             throw new ProvisioningException('ONT offline: '.$online['message'].' Konfigurasi tidak dikirim.', 'DEVICE_OFFLINE');
         }

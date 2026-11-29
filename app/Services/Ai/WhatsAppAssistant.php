@@ -3,6 +3,7 @@
 namespace App\Services\Ai;
 
 use App\Enums\Role;
+use App\Models\ConfigurationJob;
 use App\Models\GenieAcsSetting;
 use App\Models\OntDevice;
 use App\Models\PppoeCustomer;
@@ -16,6 +17,7 @@ use App\Services\Pppoe\CustomerService;
 use App\Services\Pppoe\OntWifiService;
 use App\Services\Radius\RadiusSync;
 use App\Services\Settings\SnetSettings;
+use App\Services\WhatsApp\WaServiceClient;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
 use Throwable;
@@ -337,7 +339,37 @@ class WhatsAppAssistant
             'action' => $pending['action'] ?? 'wifi', 'group' => $groupJid, 'requested_by' => $pending['requested_by'] ?? null, 'confirmed_by' => $sender,
         ]);
 
-        return '✅ '.$result['message'];
+        $reply = '✅ '.$result['message'];
+        $job = $result['job'] ?? null;
+        if ($job instanceof ConfigurationJob && ! $job->fresh()->status->isFinal()) {
+            // Provisioning jalan di antrean: hasil akhirnya dikirim ke grup ini (lihat jobFinished).
+            Cache::put(self::JOB_WATCH.$job->id, $groupJid, now()->addHours(6));
+            $reply .= "\n⏳ Sedang diproses di ONT. Hasil akhirnya (berhasil/gagal) saya kabarkan di grup ini.";
+            if ($job->fresh()->status->isFinal()) {
+                $this->jobFinished($job->fresh());
+            }
+        }
+
+        return $reply;
+    }
+
+    private const JOB_WATCH = 'ai.job.';
+
+    /** Dipanggil saat job provisioning selesai: kabari grup WA yang mengonfirmasinya (bila ada). */
+    public function jobFinished(ConfigurationJob $job): void
+    {
+        $group = Cache::pull(self::JOB_WATCH.$job->id);
+        if (! is_string($group)) {
+            return;
+        }
+        $sn = $job->device?->serial_number ?? 'ONT';
+        $what = trim("Setting ONT *{$sn}*".($job->template ? " ({$job->template->name})" : ''));
+        $message = match ($job->status->value) {
+            'success' => "✅ {$what} BERHASIL diterapkan.",
+            'partial' => "⚠️ {$what} selesai SEBAGIAN: {$job->error_message}",
+            default => "❌ {$what} GAGAL: {$job->error_message}",
+        }."\nDetail: ".route('history.show', $job->uuid);
+        rescue(fn () => app(WaServiceClient::class)->call('POST', '/api/send', ['phone' => $group, 'message' => $message]));
     }
 
     /** Akun yang tercatat sebagai pelaku perubahan dari WhatsApp (admin aktif pertama). */
@@ -365,7 +397,7 @@ class WhatsAppAssistant
             'push_ont' => filled($data['ont_sn'] ?? null), 'send_welcome' => filled($data['phone'] ?? null), 'pppoe_template_id' => null,
         ]);
 
-        return ['message' => implode("\n", $r['notes']), 'subject' => $r['customer']];
+        return ['message' => implode("\n", $r['notes']), 'subject' => $r['customer'], 'job' => $r['job']];
     }
 
     /** Sama dengan menu Setting ONT Hotspot: tag nama + template hotspot. */
@@ -382,7 +414,7 @@ class WhatsAppAssistant
         $setup = app(HotspotOntSetup::class);
         $r = $setup->apply(OntDevice::findOrFail($found['devices'][0]['id']), $setup->template($p['template_id']), $p['name'], $this->actor());
 
-        return ['message' => "Setting hotspot {$p['sn']} ({$p['name']}) dikirim ke ONT — status: {$r['job']->fresh()->status->label()}.".($r['warnings'] ? "\n⚠️ ".implode("\n⚠️ ", $r['warnings']) : ''), 'subject' => null];
+        return ['message' => "Setting hotspot {$p['sn']} ({$p['name']}) dikirim ke ONT — status: {$r['job']->fresh()->status->label()}.".($r['warnings'] ? "\n⚠️ ".implode("\n⚠️ ", $r['warnings']) : ''), 'subject' => null, 'job' => $r['job']];
     }
 
     /** Sama dengan tombol Hapus di halaman pelanggan (MikroTik + RADIUS + data). */
@@ -401,7 +433,7 @@ class WhatsAppAssistant
         $customer = PppoeCustomer::findOrFail($p['customer_id']);
         $r = app(CustomerOntProvisioner::class)->push($customer, $this->actor(), app(RadiusSync::class)->passwordOf($customer->pppoe_username));
 
-        return ['message' => "Konfigurasi ONT {$customer->full_name} dikirim — status: {$r['job']->fresh()->status->label()}.".($r['warnings'] ? "\n⚠️ ".implode("\n⚠️ ", $r['warnings']) : ''), 'subject' => $customer];
+        return ['message' => "Konfigurasi ONT {$customer->full_name} dikirim — status: {$r['job']->fresh()->status->label()}.".($r['warnings'] ? "\n⚠️ ".implode("\n⚠️ ", $r['warnings']) : ''), 'subject' => $customer, 'job' => $r['job']];
     }
 
     private function help(): string

@@ -12,6 +12,10 @@ return [
     'task_timeout_seconds' => (int) env('ONT_TASK_TIMEOUT', 180),
     'task_poll_interval_ms' => (int) env('ONT_TASK_POLL_MS', 3000),
 
+    // ONT tidak menjawab Connection Request (umum bila ACS lewat WireGuard/NAT): sebelum dinyatakan offline,
+    // tunggu ONT inform berikutnya selama ini (sedikit di atas periodic inform FiberHome 100 dtk). 0 = langsung gagal.
+    'online_wait_seconds' => (int) env('ONT_ONLINE_WAIT', 130),
+
     // Ambang "inform terakhir baru-baru ini" untuk statistik dashboard (indikasi, bukan bukti online).
     'online_threshold_seconds' => (int) env('ONT_ONLINE_THRESHOLD', 300),
 

@@ -172,16 +172,21 @@ class GenieACSService
     /**
      * Cek online SEKARANG dengan Connection Request + getParameterValues ringan.
      * HTTP 200 = ONT merespons & task selesai. HTTP 202 = ONT tidak merespons
-     * (task dibatalkan agar tidak menumpuk di antrean).
+     * (task dibatalkan agar tidak menumpuk di antrean). Dengan $waitSeconds > 0, task dibiarkan
+     * menunggu ONT inform berikutnya (Connection Request lewat VPN/NAT sering tidak sampai).
      *
      * @return array{online: bool, message: string, checked_at: string, uptime: mixed}
      */
-    public function getDeviceConnectionStatus(string $deviceId, string $root = 'InternetGatewayDevice'): array
+    public function getDeviceConnectionStatus(string $deviceId, string $root = 'InternetGatewayDevice', int $waitSeconds = 0): array
     {
         $result = $this->createTask($deviceId, [
             'name' => 'getParameterValues',
             'parameterNames' => [$root.'.DeviceInfo.UpTime'],
         ]);
+        if (! $result['completed'] && $result['task_id'] && $waitSeconds > 0
+            && $this->waitForTask($result['task_id'], $deviceId, $waitSeconds)['state'] === 'done') {
+            $result['completed'] = true;
+        }
 
         $now = now()->toIso8601String();
 
@@ -292,6 +297,28 @@ class GenieACSService
     }
 
     /**
+     * Pantau task sampai hilang dari antrean (done), fault, atau batas waktu habis (pending).
+     *
+     * @return array{state: string, fault: ?array{code: ?string, message: ?string}}
+     */
+    public function waitForTask(string $taskId, string $deviceId, int $timeoutSeconds): array
+    {
+        $deadline = microtime(true) + $timeoutSeconds;
+        $interval = max(0, (int) config('ontconfig.task_poll_interval_ms'));
+        do {
+            if ($interval > 0) {
+                usleep($interval * 1000);
+            }
+            $status = $this->getTaskStatus($taskId, $deviceId);
+            if ($status['state'] !== 'pending') {
+                return $status;
+            }
+        } while (microtime(true) < $deadline);
+
+        return $status;
+    }
+
+    /**
      * Kirim task lalu TUNGGU sampai benar-benar selesai di ONT. Request NBI yang diterima
      * (HTTP 202) belum berarti diterapkan; status dipantau sampai task hilang dari antrean,
      * terjadi fault, atau batas waktu habis (task lalu dihapus agar tidak jalan diam-diam nanti).
@@ -311,22 +338,15 @@ class GenieACSService
             throw new GenieACSException('GenieACS tidak mengembalikan ID task.', 'TASK_CREATE_FAILED');
         }
 
-        $deadline = microtime(true) + $timeoutSeconds;
-        $interval = max(0, (int) config('ontconfig.task_poll_interval_ms'));
-        do {
-            if ($interval > 0) {
-                usleep($interval * 1000);
-            }
-            $status = $this->getTaskStatus($created['task_id'], $deviceId);
-            if ($status['state'] === 'done') {
-                return ['state' => 'done', 'task_id' => $created['task_id'], 'fault' => null];
-            }
-            if ($status['state'] === 'fault') {
-                $this->deleteTask($created['task_id']);
+        $status = $this->waitForTask($created['task_id'], $deviceId, $timeoutSeconds);
+        if ($status['state'] === 'done') {
+            return ['state' => 'done', 'task_id' => $created['task_id'], 'fault' => null];
+        }
+        if ($status['state'] === 'fault') {
+            $this->deleteTask($created['task_id']);
 
-                return ['state' => 'fault', 'task_id' => $created['task_id'], 'fault' => $status['fault']];
-            }
-        } while (microtime(true) < $deadline);
+            return ['state' => 'fault', 'task_id' => $created['task_id'], 'fault' => $status['fault']];
+        }
 
         $this->deleteTask($created['task_id']);
 

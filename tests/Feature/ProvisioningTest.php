@@ -146,6 +146,20 @@ class ProvisioningTest extends TestCase
         $this->assertArrayNotHasKey('2', $sim->doc['InternetGatewayDevice']['WANDevice']['1']['WANConnectionDevice']);
     }
 
+    public function test_device_unreachable_by_connection_request_is_configured_at_next_inform(): void
+    {
+        $this->enableProduction();
+        config(['ontconfig.online_wait_seconds' => 5]);
+        $sim = (new StatefulGenieAcs($this->fiberhomeDoc()))->fake();
+        $sim->online = false;
+        $sim->informOnPoll = true;
+
+        $id = $this->actingAs($this->tech)->postJson('/api/ont/configure', $this->input())->json('id');
+
+        $this->actingAs($this->tech)->getJson("/api/configuration/{$id}/status")->assertJsonPath('status', 'success');
+        $this->assertDatabaseHas('configuration_histories', ['event' => 'online_wait', 'status' => 'warning']);
+    }
+
     public function test_production_offline_device_is_not_reported_successful(): void
     {
         $this->enableProduction();
