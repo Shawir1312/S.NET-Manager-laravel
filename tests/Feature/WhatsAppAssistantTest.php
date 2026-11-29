@@ -11,6 +11,7 @@ use App\Services\Ai\WhatsAppAssistant;
 use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Pppoe\OntWifiService;
 use App\Services\Settings\SnetSettings;
+use App\Services\WhatsApp\WaServiceClient;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -251,5 +252,34 @@ class WhatsAppAssistantTest extends TestCase
 
         $this->assertSame('Dijawab Groq.', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'A', '/ai ringkasan'));
         $this->assertSame('gemini', app(WhatsAppAssistant::class)->provider(), 'provider utama tidak diubah');
+    }
+
+    public function test_job_shows_typing_then_replies_quoting_the_question(): void
+    {
+        $this->fakeGemini([['text' => 'Saya Asisten AI S.NET.']]);
+        Http::fake(['*/api/typing' => Http::response(['success' => true]), '*/api/send' => Http::response(['success' => true])]);
+
+        (new HandleWaAssistantMessage(self::GROUP, '6281', 'Teknisi A', '/ai kamu siapa?', 'MSGID123', '6281@s.whatsapp.net'))
+            ->handle(app(WhatsAppAssistant::class), app(WaServiceClient::class));
+
+        $wa = collect(Http::recorded())->map(fn ($r) => $r[0])->filter(fn (Request $r) => str_contains($r->url(), '/api/'))->values();
+        $this->assertStringEndsWith('/api/typing', $wa[0]->url(), 'mengetik dulu sebelum AI bekerja');
+        $this->assertSame(['jid' => self::GROUP, 'state' => 'composing'], array_intersect_key($wa[0]->data(), array_flip(['jid', 'state'])));
+        $send = $wa->last();
+        $this->assertStringEndsWith('/api/send', $send->url());
+        $this->assertSame([self::GROUP, 'Saya Asisten AI S.NET.', 'MSGID123', '6281@s.whatsapp.net', '/ai kamu siapa?'],
+            [$send['phone'], $send['message'], $send['quoted_id'], $send['quoted_participant'], $send['quoted_text']]);
+
+        // Model diberi tahu identitasnya sebagai Asisten AI S.NET milik perusahaan.
+        $prompt = collect(Http::recorded())->map(fn ($r) => $r[0])->first(fn (Request $r) => str_contains($r->url(), 'generativelanguage'))['systemInstruction']['parts'][0]['text'];
+        $this->assertStringContainsString('Asisten AI S.NET', $prompt);
+        $this->assertStringContainsString(config('snet.company'), $prompt);
+    }
+
+    public function test_webhook_passes_message_id_and_participant_for_quoting(): void
+    {
+        Queue::fake();
+        $this->webhook(['message_id' => 'ABC', 'participant' => '6281234567890@s.whatsapp.net'])->assertOk();
+        Queue::assertPushed(HandleWaAssistantMessage::class, fn ($job) => $job->messageId === 'ABC' && $job->participant === '6281234567890@s.whatsapp.net');
     }
 }

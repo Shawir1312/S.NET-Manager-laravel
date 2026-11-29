@@ -766,6 +766,7 @@ async function initWhatsApp() {
                     group_name: '',
                     timestamp: timestamp,
                     raw_jid: msg.key?.remoteJid || '',
+                    participant: msg.key?.participant || '',
                     from_me: !!msg.key?.fromMe
                 };
 
@@ -1217,7 +1218,7 @@ app.post('/api/pairing-code', async (req, res) => {
  * POST /api/send - Kirim pesan teks atau gambar
  */
 app.post('/api/send', async (req, res) => {
-    const { phone, message, image_url, image_base64 } = req.body;
+    const { phone, message, image_url, image_base64, quoted_id, quoted_participant, quoted_text } = req.body;
 
     if (!phone || (!message && !image_url && !image_base64)) {
         return res.status(400).json({
@@ -1267,8 +1268,14 @@ app.post('/api/send', async (req, res) => {
                     caption: message || ''
                 });
             } else {
-                sentMessage = await sock.sendMessage(targetJid, { text: message });
+                // Balas dengan mengutip pesan asal (mis. pertanyaan ke asisten AI di grup).
+                const options = quoted_id ? { quoted: {
+                    key: { remoteJid: targetJid, id: String(quoted_id), fromMe: false, ...(quoted_participant ? { participant: String(quoted_participant) } : {}) },
+                    message: { conversation: String(quoted_text || '') }
+                } } : undefined;
+                sentMessage = await sock.sendMessage(targetJid, { text: message }, options);
             }
+            stopTyping(targetJid);
 
             console.log(`>>> [WA-GATEWAY] Sukses terkirim! Msg ID: ${sentMessage?.key?.id}`);
 
@@ -1295,6 +1302,44 @@ app.post('/api/send', async (req, res) => {
             success: false,
             message: 'Gagal mengirim pesan: ' + (err?.message || String(err))
         });
+    }
+});
+
+// ── Indikator "sedang mengetik…" (dipakai asisten AI saat menyiapkan jawaban) ──
+const typingTimers = new Map();
+
+function stopTyping(jid) {
+    const t = typingTimers.get(jid);
+    if (!t) return;
+    clearInterval(t.interval);
+    clearTimeout(t.timeout);
+    typingTimers.delete(jid);
+    if (sock && connectionStatus === 'connected') sock.sendPresenceUpdate('paused', jid).catch(() => {});
+}
+
+/**
+ * POST /api/typing - { phone|jid, state: 'composing'|'paused', seconds }
+ * WhatsApp mematikan status mengetik sendiri setelah ±10 dtk, jadi dikirim ulang tiap 8 dtk
+ * sampai pesan berikutnya ke chat itu terkirim, state 'paused', atau batas waktu (maks 180 dtk).
+ */
+app.post('/api/typing', async (req, res) => {
+    const target = String(req.body.jid || req.body.phone || '');
+    if (!target) return res.status(400).json({ success: false, message: 'jid/phone wajib diisi.' });
+    if (connectionStatus !== 'connected' || !sock) return res.status(503).json({ success: false, message: 'WhatsApp belum terhubung.' });
+
+    const jid = formatJid(target);
+    stopTyping(jid);
+    if (req.body.state === 'paused') return res.json({ success: true, state: 'paused' });
+
+    const seconds = Math.min(Math.max(parseInt(req.body.seconds) || 90, 5), 180);
+    const ping = () => sock.sendPresenceUpdate('composing', jid).catch(() => {});
+    try {
+        await sock.presenceSubscribe(jid).catch(() => {});
+        await ping();
+        typingTimers.set(jid, { interval: setInterval(ping, 8000), timeout: setTimeout(() => stopTyping(jid), seconds * 1000) });
+        res.json({ success: true, state: 'composing', seconds });
+    } catch (e) {
+        res.status(500).json({ success: false, message: e?.message || String(e) });
     }
 });
 

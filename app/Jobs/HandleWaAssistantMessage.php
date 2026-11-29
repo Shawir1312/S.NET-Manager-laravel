@@ -9,7 +9,8 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
 /**
- * Proses perintah asisten AI dari grup WhatsApp di antrean (webhook harus cepat), lalu balas ke grup.
+ * Proses perintah asisten AI dari grup WhatsApp di antrean (webhook harus cepat), lalu balas ke grup:
+ * tampilkan "sedang mengetik…" selama AI bekerja, dan balas dengan mengutip pesan pertanyaannya.
  * Pesan bisa berisi password WiFi baru -> payload dienkripsi.
  */
 class HandleWaAssistantMessage implements ShouldBeEncrypted, ShouldQueue
@@ -20,11 +21,32 @@ class HandleWaAssistantMessage implements ShouldBeEncrypted, ShouldQueue
 
     public int $timeout = 180;
 
-    public function __construct(public string $groupJid, public string $sender, public string $senderName, public string $text) {}
+    public function __construct(
+        public string $groupJid,
+        public string $sender,
+        public string $senderName,
+        public string $text,
+        public string $messageId = '',
+        public string $participant = '',
+    ) {}
 
     public function handle(WhatsAppAssistant $assistant, WaServiceClient $wa): void
     {
-        $reply = $assistant->handle($this->groupJid, $this->sender, $this->senderName, $this->text);
-        $wa->call('POST', '/api/send', ['phone' => $this->groupJid, 'message' => $reply], 30);
+        $wa->call('POST', '/api/typing', ['jid' => $this->groupJid, 'state' => 'composing', 'seconds' => 150], 5);
+        try {
+            $reply = $assistant->handle($this->groupJid, $this->sender, $this->senderName, $this->text);
+        } catch (\Throwable $e) {
+            // Gagal sebelum ada balasan: matikan indikatornya (mengirim pesan juga otomatis mematikannya).
+            $wa->call('POST', '/api/typing', ['jid' => $this->groupJid, 'state' => 'paused'], 5);
+
+            throw $e;
+        }
+        $wa->call('POST', '/api/send', array_filter([
+            'phone' => $this->groupJid,
+            'message' => $reply,
+            'quoted_id' => $this->messageId,
+            'quoted_participant' => $this->participant,
+            'quoted_text' => mb_substr($this->text, 0, 300),
+        ]), 30);
     }
 }
