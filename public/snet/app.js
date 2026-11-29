@@ -381,3 +381,49 @@ if (themeToggles.length > 0) {
         });
     });
 }
+
+// ── Status router realtime (seperti S.NET lama: cek API tiap 10 detik) ──
+// Elemen dengan data-router-status-url: badge .js-router-state, catatan .js-router-note, jumlah user .js-router-users.
+window.RouterStatus = (() => {
+    const LOOK = {
+        online: ['bg-success', 'online', 'Online'], offline: ['bg-danger', 'offline', 'Offline'],
+        disabled: ['bg-secondary', 'offline', 'Nonaktif'], error: ['bg-warning text-dark', 'offline', 'Gagal cek'],
+    };
+    const busy = new WeakSet();
+
+    function paint(el, d) {
+        const [cls, dot, label] = LOOK[d.state] || LOOK.error;
+        const badge = el.querySelector('.js-router-state');
+        if (badge) {
+            badge.className = 'js-router-state badge ' + cls;
+            badge.innerHTML = `<span class="status-dot ${dot}"></span>${label}`;
+            badge.title = d.message || '';
+        }
+        const note = el.querySelector('.js-router-note');
+        if (note) note.innerHTML = d.state === 'offline' ? `<i class="bi bi-exclamation-triangle me-1"></i>Offline${d.last_seen ? ' · terakhir online ' + escHtml(d.last_seen) : ''}` : '';
+        const users = el.querySelector('.js-router-users');
+        if (users) users.textContent = d.online && d.users != null ? `${d.users} user` : '—';
+        if (el.classList.contains('router-card')) {
+            el.classList.toggle('online', d.state === 'online');
+            el.classList.toggle('offline', d.state !== 'online');
+        }
+    }
+
+    function poll(el) {
+        if (busy.has(el)) return; // jangan tumpuk request bila router lambat menjawab
+        busy.add(el);
+        fetch(el.dataset.routerStatusUrl, { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
+            .then(r => (r.ok ? r.json() : Promise.reject()))
+            .then(d => paint(el, d))
+            .catch(() => paint(el, { state: 'error', message: 'Status tidak bisa diambil' }))
+            .finally(() => busy.delete(el));
+    }
+
+    const pollAll = () => { if (!document.hidden) document.querySelectorAll('[data-router-status-url]').forEach(poll); };
+    if (document.querySelector('[data-router-status-url]')) {
+        pollAll();
+        setInterval(pollAll, 10000);
+    }
+
+    return { poll };
+})();

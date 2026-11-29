@@ -8,16 +8,13 @@ use App\Models\PppoeCustomer;
 use App\Models\Router;
 use App\Services\Audit\AuditLogger;
 use App\Services\Hotspot\VoucherService;
-use App\Services\Mikrotik\MikrotikConnection;
-use App\Services\Mikrotik\MikrotikConnector;
-use App\Services\Mikrotik\MikrotikException;
+use App\Services\Mikrotik\RouterHealth;
 use App\Services\Radius\RadiusSync;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -88,26 +85,31 @@ class RouterController extends Controller
         return redirect()->route('routers.index')->with('status', "Router {$router->name} dihapus.");
     }
 
-    /** Uji koneksi API MikroTik (JSON untuk tombol/ badge status di daftar router). */
-    public function test(Request $request, Router $router, MikrotikConnector $mikrotik): RedirectResponse|JsonResponse
+    /** Uji koneksi API MikroTik (tombol Test API). */
+    public function test(Request $request, Router $router, RouterHealth $health): RedirectResponse|JsonResponse
     {
         Gate::authorize('manage-settings');
-        try {
-            [$identity, $users] = $mikrotik->with($router, fn (MikrotikConnection $api) => [
-                $api->comm('/system/identity/print')[0]['name'] ?? '?',
-                count($api->comm('/ip/hotspot/active/print')) + count($api->comm('/ppp/active/print')),
-            ]);
-            $router->forceFill(['last_seen' => now(), 'is_online' => true, 'last_checked_at' => now(), 'last_error' => null])->save();
-            $message = "Terhubung ke {$router->name} (identity: {$identity}).";
-
-            return $request->wantsJson() ? response()->json(['success' => true, 'online' => true, 'identity' => $identity, 'users' => $users, 'message' => $message])
-                : back()->with('status', $message);
-        } catch (MikrotikException $e) {
-            $router->forceFill(['is_online' => false, 'last_checked_at' => now(), 'last_error' => Str::limit($e->getMessage(), 250, '')])->save();
-
-            return $request->wantsJson() ? response()->json(['success' => false, 'online' => false, 'message' => $e->getMessage()])
-                : back()->withErrors(['router' => $e->getMessage()]);
+        $r = $health->probe($router);
+        if ($request->wantsJson()) {
+            return response()->json(['success' => $r['online']] + $r);
         }
+
+        return $r['online'] ? back()->with('status', $r['message']) : back()->withErrors(['router' => $r['message']]);
+    }
+
+    /** GET status realtime (dipanggil dashboard & daftar router tiap 10 detik, seperti S.NET lama). */
+    public function status(Router $router, RouterHealth $health): JsonResponse
+    {
+        Gate::authorize('operate');
+        if (! $router->isActive()) {
+            return response()->json(['state' => 'disabled', 'online' => false, 'users' => null, 'message' => 'Router dinonaktifkan di setelan']);
+        }
+        $r = $health->probe($router);
+
+        return response()->json($r + [
+            'state' => $r['online'] ? 'online' : 'offline',
+            'last_seen' => $router->last_seen?->diffForHumans(),
+        ]);
     }
 
     /** Tulis ulang tabel nas, akun PPPoE, dan voucher belum terpakai ke FreeRADIUS. */

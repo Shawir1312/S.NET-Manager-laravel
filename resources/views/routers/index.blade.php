@@ -24,10 +24,10 @@
     </div>
     <div class="table-responsive">
         <table class="table" id="data-table">
-            <thead><tr><th>#</th><th>Nama</th><th>IP / NAS Name</th><th>Lokasi</th><th>Status</th><th>Koneksi API</th><th>Aksi</th></tr></thead>
+            <thead><tr><th>#</th><th>Nama</th><th>IP / NAS Name</th><th>Lokasi</th><th>Status (realtime)</th><th>User aktif</th><th>Aksi</th></tr></thead>
             <tbody>
             @forelse ($routers as $i => $r)
-            <tr data-test-url="{{ route('routers.test', $r) }}">
+            <tr data-test-url="{{ route('routers.test', $r) }}" data-router-status-url="{{ route('routers.status', $r) }}">
                 <td class="text-muted">{{ $i + 1 }}</td>
                 <td>
                     <div class="fw-600">{{ $r->name }}</div>
@@ -36,15 +36,12 @@
                 <td class="font-mono">{{ $r->ip_address }}@if ($r->nas_ip && $r->nas_ip !== $r->ip_address)<div class="text-muted" style="font-size:.72rem;">NAS: {{ $r->nas_ip }}</div>@endif</td>
                 <td class="text-muted">{{ $r->location ?: '-' }}</td>
                 <td>@include('routers._state', ['router' => $r])
-                    @if ($r->connectionState() === 'offline' && $r->last_seen)<div class="text-muted" style="font-size:.72rem;">terakhir online {{ $r->last_seen->diffForHumans() }}</div>@endif</td>
-                <td>
-                    <span class="router-status-badge badge bg-secondary"><span class="status-dot"></span>Cek...</span>
-                    <span class="router-users-count text-muted ms-1" style="font-size:.73rem;"></span>
-                </td>
+                    <div class="js-router-note text-muted" style="font-size:.72rem;">@if ($r->connectionState() === 'offline' && $r->last_seen)terakhir online {{ $r->last_seen->diffForHumans() }}@endif</div></td>
+                <td><span class="js-router-users text-muted" style="font-size:.8rem;">—</span></td>
                 <td>
                     <div class="d-flex gap-1 flex-wrap">
                         <a href="{{ route('routers.edit', $r) }}" class="btn btn-sm btn-outline-primary btn-icon" title="Edit"><i class="bi bi-pencil"></i></a>
-                        <button type="button" class="btn btn-sm btn-outline-info btn-icon" title="Test API" onclick="testRouterApi(this.closest('tr'))"><i class="bi bi-lightning"></i></button>
+                        <button type="button" class="btn btn-sm btn-outline-info btn-icon" title="Test API" onclick="RouterStatus.poll(this.closest('tr'))"><i class="bi bi-lightning"></i></button>
                         <form method="POST" action="{{ route('routers.destroy', $r) }}" class="d-inline">
                             @csrf @method('DELETE')
                             <button type="submit" class="btn btn-sm btn-outline-danger btn-icon" data-confirm="Hapus router '{{ $r->name }}'? Voucher yang dikaitkan ke router ini akan terpengaruh." title="Hapus"><i class="bi bi-trash"></i></button>
@@ -60,5 +57,4 @@
     </div>
 </div>
 @include('routers._test_script')
-<script>document.querySelectorAll('tr[data-test-url]').forEach(tr => testRouterApi(tr));</script>
 @endsection

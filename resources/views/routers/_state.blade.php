@@ -6,6 +6,6 @@
     'unknown' => 'Belum dicek. Pastikan cron "php artisan schedule:run" berjalan tiap menit.',
     default => 'Router dinonaktifkan di setelan',
 })
-<span class="badge {{ ['online' => 'bg-success', 'offline' => 'bg-danger', 'unknown' => 'bg-warning text-dark', 'disabled' => 'bg-secondary'][$state] }}" title="{{ $title }}">
+<span class="js-router-state badge {{ ['online' => 'bg-success', 'offline' => 'bg-danger', 'unknown' => 'bg-warning text-dark', 'disabled' => 'bg-secondary'][$state] }}" title="{{ $title }}">
     <span class="status-dot {{ $state === 'online' ? 'online' : 'offline' }}"></span>{{ ['online' => 'Online', 'offline' => 'Offline', 'unknown' => 'Belum dicek', 'disabled' => 'Nonaktif'][$state] }}
 </span>

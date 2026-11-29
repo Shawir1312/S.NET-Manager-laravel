@@ -49,7 +49,12 @@ class RouterTest extends TestCase
         $this->actingAs($admin)->get('/dashboard')->assertSee('Offline')->assertDontSee('Belum dicek');
         $this->actingAs($admin)->get('/routers')->assertSee('Offline');
 
+        // Dashboard & daftar router memanggil status realtime tiap 10 detik (seperti S.NET lama).
+        $this->actingAs($admin)->get('/dashboard')->assertSee(route('routers.status', $router), false);
+        $this->actingAs($admin)->getJson("/routers/{$router->id}/status")->assertOk()->assertJson(['state' => 'offline', 'online' => false]);
         $fake->offline = false;
+        $fake->active = ['budi@snet'];
+        $this->actingAs(User::factory()->teknisi()->create())->getJson("/routers/{$router->id}/status")->assertOk()->assertJson(['state' => 'online', 'users' => 1]);
         $this->artisan('snet:routers-check')->expectsOutput('Router online: 1/1');
         $this->assertSame('online', $router->fresh()->connectionState());
         $this->assertNotNull($router->fresh()->last_seen);
@@ -59,5 +64,6 @@ class RouterTest extends TestCase
         $this->assertSame('unknown', $router->fresh()->connectionState());
         $router->update(['status' => 'inactive']);
         $this->assertSame('disabled', $router->fresh()->connectionState());
+        $this->actingAs($admin)->getJson("/routers/{$router->id}/status")->assertJson(['state' => 'disabled']);
     }
 }
