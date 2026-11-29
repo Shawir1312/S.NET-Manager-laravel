@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Odc;
 use App\Models\Odp;
 use App\Models\PppoeCustomer;
 use App\Models\Router;
@@ -16,7 +17,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
-/** Peta jaringan (admin/teknisi): kelola posisi server, ODP, pelanggan; status koneksi real-time. */
+/** Peta jaringan (admin/teknisi): kelola posisi server, ODC, ODP, pelanggan; status koneksi real-time. */
 class NetworkMapController extends Controller
 {
     public function __construct(private readonly AuditLogger $audit) {}
@@ -48,7 +49,7 @@ class NetworkMapController extends Controller
     public function storeOdp(Request $request): JsonResponse
     {
         Gate::authorize('operate');
-        $odp = Odp::create($this->validatedOdp($request, true));
+        $odp = Odp::create($this->validatedPoint($request, true) + $this->validatedOdc($request, (int) $request->input('router_id')));
         $this->audit->log('map.odp_created', $odp, ['name' => $odp->name]);
 
         return response()->json(['id' => $odp->id], 201);
@@ -57,7 +58,7 @@ class NetworkMapController extends Controller
     public function updateOdp(Request $request, Odp $odp): JsonResponse
     {
         Gate::authorize('operate');
-        $odp->update($this->validatedOdp($request, false));
+        $odp->update($this->validatedPoint($request, false) + $this->validatedOdc($request, $odp->router_id));
 
         return response()->json(['ok' => true]);
     }
@@ -68,6 +69,33 @@ class NetworkMapController extends Controller
         PppoeCustomer::where('odp_id', $odp->id)->update(['odp_id' => null]);
         $odp->delete();
         $this->audit->log('map.odp_deleted', $odp, ['name' => $odp->name]);
+
+        return response()->json(['ok' => true]);
+    }
+
+    public function storeOdc(Request $request): JsonResponse
+    {
+        Gate::authorize('operate');
+        $odc = Odc::create($this->validatedPoint($request, true));
+        $this->audit->log('map.odc_created', $odc, ['name' => $odc->name]);
+
+        return response()->json(['id' => $odc->id], 201);
+    }
+
+    public function updateOdc(Request $request, Odc $odc): JsonResponse
+    {
+        Gate::authorize('operate');
+        $odc->update($this->validatedPoint($request, false));
+
+        return response()->json(['ok' => true]);
+    }
+
+    public function destroyOdc(Odc $odc): JsonResponse
+    {
+        Gate::authorize('operate');
+        Odp::where('odc_id', $odc->id)->update(['odc_id' => null]);
+        $odc->delete();
+        $this->audit->log('map.odc_deleted', $odc, ['name' => $odc->name]);
 
         return response()->json(['ok' => true]);
     }
@@ -120,7 +148,20 @@ class NetworkMapController extends Controller
     }
 
     /** @return array<string, mixed> */
-    private function validatedOdp(Request $request, bool $creating): array
+    /**
+     * ODC induk sebuah ODP (harus dari cabang yang sama); kosong = ODP langsung ke server.
+     *
+     * @return array<string, mixed>
+     */
+    private function validatedOdc(Request $request, int $routerId): array
+    {
+        $d = $request->validate(['odc_id' => ['sometimes', 'nullable', Rule::exists('odcs', 'id')->where('router_id', $routerId)]]);
+
+        return array_key_exists('odc_id', $d) ? ['odc_id' => $d['odc_id']] : [];
+    }
+
+    /** Nama, koordinat, kapasitas untuk ODC/ODP. */
+    private function validatedPoint(Request $request, bool $creating): array
     {
         $req = $creating ? 'required' : 'sometimes';
         $d = $request->validate([

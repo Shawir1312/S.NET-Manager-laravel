@@ -7,7 +7,7 @@
 <div class="page-header d-flex flex-wrap justify-content-between align-items-center gap-2">
     <div>
         <h1 class="page-title"><i class="bi bi-map me-2 text-primary"></i>Peta Jaringan</h1>
-        <p class="page-subtitle mb-0">Server → ODP → pelanggan. Garis hijau berjalan = terhubung, merah = putus. Diperbarui otomatis tiap 30 detik.</p>
+        <p class="page-subtitle mb-0">Server → ODC → ODP → pelanggan. Garis hijau berjalan = terhubung, merah = putus. Diperbarui otomatis tiap 30 detik.</p>
     </div>
     <div class="d-flex flex-wrap gap-2">
         <div class="input-group" style="max-width: 520px;">
@@ -33,6 +33,7 @@
                 <select class="form-select form-select-sm" id="routerSelect" style="max-width: 240px;" aria-label="Cabang">
                     @foreach ($routers as $r)<option value="{{ $r->id }}" @selected($selected?->id === $r->id)>{{ $r->name }}</option>@endforeach
                 </select>
+                <button class="btn btn-sm btn-primary" type="button" id="btnAddOdc"><i class="bi bi-box-seam me-1"></i>Tambah ODC</button>
                 <button class="btn btn-sm btn-primary" type="button" id="btnAddOdp"><i class="bi bi-plus-circle me-1"></i>Tambah ODP</button>
                 @can('manage-settings')<button class="btn btn-sm btn-outline-primary" type="button" id="btnPlaceServer"><i class="bi bi-hdd-rack me-1"></i>Letak server</button>@endcan
                 <div class="input-group input-group-sm" style="max-width: 320px;">
@@ -42,7 +43,7 @@
                 <span class="ms-auto small text-body-secondary" id="mapSummary"></span>
             </div>
             <div id="map" class="nm-map"></div>
-            <div class="mt-2">@include('map._legend') <small class="text-body-secondary">Geser marker untuk memindahkan. Klik pelanggan untuk memilih ODP-nya.</small></div>
+            <div class="mt-2">@include('map._legend') <small class="text-body-secondary">Geser marker untuk memindahkan. Klik ODP untuk memilih ODC-nya, klik pelanggan untuk memilih ODP-nya.</small></div>
         </div></div>
     </div>
     <div class="col-12 col-xl-3">
@@ -64,6 +65,9 @@
         el: 'map', editable: true, routerId, listEl: $('problemList'),
         dataUrl: @json(route('map.data', $selected)),
         urls: {
+            odcStore: @json(route('map.odc.store')),
+            odcUpdate: @json(route('map.odc.update', '__ID__')),
+            odcDestroy: @json(route('map.odc.destroy', '__ID__')),
             odpStore: @json(route('map.odp.store')),
             odpUpdate: @json(route('map.odp.update', '__ID__')),
             odpDestroy: @json(route('map.odp.destroy', '__ID__')),
@@ -73,6 +77,7 @@
         onData: d => {
             const s = d.summary;
             $('mapSummary').innerHTML = `<span class="text-success">● ${s.online} online</span> · <span class="text-danger">● ${s.offline} putus</span> · ${s.isolated} isolir`
+                + (s.odc_down ? ` · <span class="text-danger fw-semibold">${s.odc_down} ODC putus</span>` : '')
                 + (s.odp_down ? ` · <span class="text-danger fw-semibold">${s.odp_down} ODP putus</span>` : '')
                 + (d.server.lat == null ? ' · <span class="text-warning">letak server belum diatur</span>' : '');
             const sel = $('unplacedSelect'), keep = sel.value;
@@ -81,6 +86,7 @@
         },
     });
     $('routerSelect').addEventListener('change', e => { location.href = @json(route('map.index')) + '?router_id=' + e.target.value; });
+    $('btnAddOdc').addEventListener('click', () => nm.pick({ type: 'odc' }));
     $('btnAddOdp').addEventListener('click', () => nm.pick({ type: 'odp' }));
     $('btnPlaceServer')?.addEventListener('click', () => nm.pick({ type: 'server' }));
     $('btnPlaceCustomer').addEventListener('click', () => {

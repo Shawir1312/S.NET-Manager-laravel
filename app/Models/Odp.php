@@ -15,7 +15,7 @@ class Odp extends Model
     use HasFactory;
 
     /** @var list<string> */
-    protected $fillable = ['router_id', 'name', 'latitude', 'longitude', 'capacity', 'notes'];
+    protected $fillable = ['router_id', 'odc_id', 'name', 'latitude', 'longitude', 'capacity', 'notes'];
 
     /** @return array<string, string> */
     protected function casts(): array
@@ -26,6 +26,11 @@ class Odp extends Model
     public function router(): BelongsTo
     {
         return $this->belongsTo(Router::class);
+    }
+
+    public function odc(): BelongsTo
+    {
+        return $this->belongsTo(Odc::class);
     }
 
     public function customers(): HasMany

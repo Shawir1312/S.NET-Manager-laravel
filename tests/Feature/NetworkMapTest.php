@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Odc;
 use App\Models\Odp;
 use App\Models\PppoeCustomer;
 use App\Models\Router;
@@ -55,7 +56,7 @@ class NetworkMapTest extends TestCase
         $odps = collect($d['odps'])->keyBy('name');
         $this->assertSame('up', $odps['ODP-A']['status']);
         $this->assertSame('down', $odps['ODP-B']['status'], 'semua pelanggan aktif di ODP putus = ODP/kabel putus (isolir tidak dihitung)');
-        $this->assertSame(['online' => 1, 'offline' => 2, 'isolated' => 1, 'odp_down' => 1, 'unplaced' => 1], $d['summary']);
+        $this->assertSame(['online' => 1, 'offline' => 2, 'isolated' => 1, 'odp_down' => 1, 'odc_down' => 0, 'unplaced' => 1], $d['summary']);
         $this->assertCount(1, $d['unplaced_list']);
     }
 
@@ -112,5 +113,41 @@ class NetworkMapTest extends TestCase
         $c->refresh();
         $this->assertSame($odp->id, $c->odp_id);
         $this->assertEqualsWithDelta(0.7912345, $c->latitude, 0.0000001);
+    }
+
+    public function test_odc_sits_between_server_and_odp_with_its_own_status(): void
+    {
+        $odcUp = Odc::factory()->for($this->router)->create(['name' => 'ODC-1']);
+        $odcDown = Odc::factory()->for($this->router)->create(['name' => 'ODC-2']);
+        Odc::factory()->for($this->router)->create(['name' => 'ODC-KOSONG']);
+        $a = Odp::factory()->for($this->router)->create(['odc_id' => $odcUp->id]);
+        $b = Odp::factory()->for($this->router)->create(['odc_id' => $odcDown->id]);
+        $this->customer('on@snet', $a);
+        $this->customer('off@snet', $b);
+        $this->mikrotik->active = ['on@snet'];
+
+        $d = $this->actingAs($this->tech)->getJson("/peta-jaringan/{$this->router->id}/data")->assertOk()->json();
+        $odcs = collect($d['odcs'])->keyBy('name');
+        $this->assertSame(['up', 'down', 'empty'], [$odcs['ODC-1']['status'], $odcs['ODC-2']['status'], $odcs['ODC-KOSONG']['status']]);
+        $this->assertSame(1, $d['summary']['odc_down']);
+        $this->assertSame($odcUp->id, collect($d['odps'])->firstWhere('id', $a->id)['odc_id']);
+    }
+
+    public function test_technician_manages_odc_and_links_odp_to_it(): void
+    {
+        $odc = $this->actingAs($this->tech)->postJson('/peta-jaringan/odc', ['router_id' => $this->router->id, 'name' => 'ODC-01', 'lat' => 0.8, 'lng' => 127.4])
+            ->assertCreated()->json('id');
+        $odp = $this->actingAs($this->tech)->postJson('/peta-jaringan/odp', ['router_id' => $this->router->id, 'name' => 'ODP-01', 'lat' => 0.81, 'lng' => 127.41, 'odc_id' => $odc])
+            ->assertCreated()->json('id');
+        $this->assertSame($odc, Odp::find($odp)->odc_id);
+
+        // ODC dari cabang lain ditolak.
+        $foreign = Odc::factory()->create();
+        $this->actingAs($this->tech)->putJson("/peta-jaringan/odp/{$odp}", ['odc_id' => $foreign->id])->assertUnprocessable();
+        $this->actingAs($this->tech)->putJson("/peta-jaringan/odc/{$odc}", ['name' => 'ODC-UTAMA'])->assertOk();
+        $this->assertSame('ODC-UTAMA', Odc::find($odc)->name);
+
+        $this->actingAs($this->tech)->deleteJson("/peta-jaringan/odc/{$odc}")->assertOk();
+        $this->assertNull(Odp::find($odp)->odc_id, 'ODP dilepas dari ODC yang dihapus');
     }
 }
