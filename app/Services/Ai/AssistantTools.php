@@ -429,7 +429,7 @@ class AssistantTools
     private function proposeCustomer(array $a, array $ctx): array
     {
         $name = trim((string) ($a['nama'] ?? ''));
-        $routers = Router::where('status', 'active')->orderBy('name')->get(['id', 'name']);
+        $routers = Router::where('status', 'active')->orderBy('name')->get(); // model lengkap: host & login dipakai untuk cek paket di MikroTik
         $router = filled($a['router'] ?? null)
             ? $routers->first(fn ($r) => (string) $r->id === (string) $a['router'] || mb_strtolower($r->name) === mb_strtolower((string) $a['router']))
                 ?? $routers->first(fn ($r) => str_contains(mb_strtolower($r->name), mb_strtolower((string) $a['router'])))
@@ -437,6 +437,10 @@ class AssistantTools
         $phone = preg_replace('/[^0-9+]/', '', (string) ($a['no_hp'] ?? ''));
         $wifiPass = filled($a['password_wifi'] ?? null) ? (string) $a['password_wifi'] : null;
         $free = (bool) ($a['gratis'] ?? false);
+        // Harga gaya chat: "350rb", "350k", "Rp 350.000" → 350000.
+        if (is_string($a['harga'] ?? null) && preg_match('/^\D*([\d.,]+)\s*(rb|ribu|k)?\b/i', trim($a['harga']), $m)) {
+            $a['harga'] = (int) preg_replace('/\D/', '', $m[1]) * (empty($m[2]) ? 1 : 1000);
+        }
         $error = match (true) {
             mb_strlen($name) < 2 => 'Nama pelanggan wajib diisi.',
             ! $router => 'Router/cabang belum jelas. Pilihan: '.$routers->pluck('name')->implode(', ').'.',

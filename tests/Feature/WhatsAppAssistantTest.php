@@ -386,8 +386,9 @@ class WhatsAppAssistantTest extends TestCase
         Router::factory()->create(['name' => 'Cabang B', 'status' => 'active']);
         $r = app(AssistantTools::class)->call('usul_tambah_pelanggan', ['nama' => 'Budi', 'paket' => '10M', 'harga' => 100000], ['group' => self::GROUP, 'sender' => '1']);
         $this->assertSame('Router/cabang belum jelas. Pilihan: Cabang A, Cabang B.', $r['error']);
-        $ok = app(AssistantTools::class)->call('usul_tambah_pelanggan', ['nama' => 'Budi', 'paket' => '10Mbps', 'harga' => 100000, 'router' => 'cabang b'], ['group' => self::GROUP, 'sender' => '1']);
+        $ok = app(AssistantTools::class)->call('usul_tambah_pelanggan', ['nama' => 'Budi', 'paket' => '10mbps', 'harga' => '350rb', 'router' => 'cabang b'], ['group' => self::GROUP, 'sender' => '1']);
         $this->assertTrue($ok['usulan_dibuat']);
+        $this->assertStringContainsString('Paket: 10Mbps · Rp 350.000/bln', $ok['ringkasan'], 'paket dicek ke MikroTik router itu & harga "350rb" dipahami');
     }
 
     public function test_sn_check_explains_not_found_offline_online_and_already_used(): void

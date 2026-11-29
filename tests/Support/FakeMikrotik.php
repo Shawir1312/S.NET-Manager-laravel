@@ -32,6 +32,10 @@ class FakeMikrotik extends MikrotikConnector
         if ($this->offline) {
             throw new MikrotikException("Gagal terhubung ke API MikroTik {$router->name}.");
         }
+        // Seperti koneksi asli: tanpa IP/login (model dimuat sebagian) tidak bisa terhubung.
+        if (blank($router->ip_address) || blank($router->api_user)) {
+            throw new MikrotikException("Data koneksi router {$router->name} tidak lengkap.");
+        }
 
         return new class($this) extends MikrotikConnection
         {
