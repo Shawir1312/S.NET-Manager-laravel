@@ -451,7 +451,8 @@ class WhatsAppAssistantTest extends TestCase
 
         $chat = collect(Http::recorded())->map(fn ($r) => $r[0])->first(fn (Request $r) => str_contains($r->url(), 'chat/completions'));
         $content = json_encode(collect($chat['messages'])->last()['content']);
-        $this->assertStringContainsString(json_encode('data:image/jpeg;base64,'.base64_encode('JPEGDATA')), $content, 'foto dikirim sebagai image_url');
+        $this->assertStringNotContainsString(base64_encode('JPEGDATA'), $content, 'QR sudah terbaca: foto tidak perlu dikirim ke AI');
+        $this->assertSame('openai/gpt-oss-120b', $chat['model'], 'cukup model teks');
         $this->assertStringContainsString('Kode terbaca otomatis dari foto (akurat): QRCode: SN:ZTEGC1234567;MAC:AA:BB', $content, 'hasil pembaca QR diberikan ke AI');
     }
 
@@ -488,12 +489,20 @@ class WhatsAppAssistantTest extends TestCase
         $this->assertSame('meta-llama/llama-4-scout-17b-16e-instruct', $chat['model']);
     }
 
-    public function test_photo_without_groq_vision_model_gives_busy_message(): void
+    public function test_photo_without_working_vision_model_continues_as_text(): void
     {
         Sleep::fake();
-        Http::fake([GroqClient::BASE.'/models' => Http::response(['data' => [['id' => 'openai/gpt-oss-120b']]])]);
+        Http::fake([
+            GroqClient::BASE.'/models' => Http::response(['data' => [['id' => 'openai/gpt-oss-120b'], ['id' => 'meta-llama/llama-4-scout-17b-16e-instruct']]]),
+            GroqClient::BASE.'/chat/completions' => fn (Request $r) => str_contains($r['model'], 'scout')
+                ? Http::response(['error' => ['message' => 'Request too large']], 413)
+                : Http::response(['choices' => [['message' => ['role' => 'assistant', 'content' => 'Foto belum terbaca, ketik SN ONT-nya ya.']]]]),
+        ]);
 
-        $this->assertStringContainsString('sibuk', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'A', '/ai baca sn', ['mime' => 'image/jpeg', 'data' => 'AAA']));
-        $this->assertFalse(collect(Http::recorded())->contains(fn ($r) => str_contains($r[0]->url(), 'chat/completions')), 'foto tidak dikirim ke model teks Groq');
+        $this->assertSame('Foto belum terbaca, ketik SN ONT-nya ya.', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'A', '/ai baca sn', ['mime' => 'image/jpeg', 'data' => 'AAA']));
+        $text = collect(Http::recorded())->map(fn ($r) => $r[0])->filter(fn (Request $r) => str_contains($r->url(), 'chat/completions'))->last();
+        $this->assertSame('openai/gpt-oss-120b', $text['model']);
+        $this->assertStringContainsString('tidak bisa dibaca model AI', json_encode($text['messages']));
+        $this->assertStringNotContainsString('image_url', json_encode($text['messages']));
     }
 }

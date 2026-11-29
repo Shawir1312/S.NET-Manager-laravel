@@ -26,12 +26,39 @@ class GroqClient implements LlmClient
 
     public function generate(string $system, array $contents, array $functions = []): array
     {
-        // Ada foto: model teks biasa menolak konten gambar → pakai model Groq yang bisa membaca gambar (vision).
-        $model = $this->model;
-        if (self::hasImages($contents) && ! self::isVisionModel($model)) {
-            $model = self::visionModel($this->models())
-                ?? throw new ModelBusyException("Model Groq {$this->model} tidak bisa membaca gambar dan model vision Groq tidak tersedia.");
+        if (! self::hasImages($contents)) {
+            return $this->send($system, $contents, $functions, $this->model);
         }
+        // Ada foto: model teks biasa menolak konten gambar → pakai model Groq yang bisa membaca gambar (vision).
+        // Bila model gambar tidak ada / gagal, lanjut tanpa foto agar AI tetap menjawab (mis. minta SN diketik).
+        try {
+            $vision = self::isVisionModel($this->model) ? $this->model : self::visionModel($this->models());
+            if ($vision) {
+                return $this->send($system, $contents, $functions, $vision);
+            }
+        } catch (ModelBusyException|ModelUnavailableException|RuntimeException $e) {
+            report($e);
+        }
+
+        return $this->send($system, self::withoutImages($contents), $functions, $this->model);
+    }
+
+    /**
+     * Ganti foto dengan catatan teks untuk model yang tidak bisa membaca gambar.
+     *
+     * @param  list<array<string, mixed>>  $contents
+     * @return list<array<string, mixed>>
+     */
+    public static function withoutImages(array $contents): array
+    {
+        return array_map(fn ($c) => ['parts' => array_map(fn ($p) => isset($p['inlineData'])
+            ? ['text' => '[Foto terlampir tetapi tidak bisa dibaca model AI saat ini. Minta pengirim mengetik SN ONT atau kirim foto QR/barcode yang lebih dekat & jelas.]']
+            : $p, $c['parts'] ?? [])] + $c, $contents);
+    }
+
+    /** @param  list<array<string, mixed>>  $contents */
+    private function send(string $system, array $contents, array $functions, string $model): array
+    {
         $body = array_filter([
             'model' => $model,
             'messages' => [['role' => 'system', 'content' => $system], ...self::toMessages($contents)],
@@ -54,14 +81,14 @@ class GroqClient implements LlmClient
         }
         $error = $res->json('error.message') ?? 'tanpa keterangan';
         if (in_array($res->status(), [429, 500, 502, 503], true)) {
-            throw new ModelBusyException("Model Groq {$this->model} sedang sibuk/kena batas ({$res->status()}): {$error}");
+            throw new ModelBusyException("Model Groq {$model} sedang sibuk/kena batas ({$res->status()}): {$error}");
         }
-        // Model menolak konten gambar (mis. "content must be a string"): anggap tidak bisa dipakai untuk foto → cadangan.
-        if ($res->status() === 400 && self::hasImages($contents) && str_contains((string) $error, 'content')) {
+        // Model menolak konten gambar (mis. "content must be a string" / gambar terlalu besar) → lanjut tanpa foto.
+        if (self::hasImages($contents) && ! $res->successful()) {
             throw new ModelBusyException("Model Groq {$model} tidak bisa membaca gambar: {$error}");
         }
         if ($res->status() === 404 || $res->json('error.code') === 'model_not_found' || $res->json('error.code') === 'model_decommissioned') {
-            throw new ModelUnavailableException("Groq menolak model {$this->model}: {$error}");
+            throw new ModelUnavailableException("Groq menolak model {$model}: {$error}");
         }
         if (! $res->successful()) {
             throw new RuntimeException("Groq menolak permintaan ({$res->status()}): {$error}");

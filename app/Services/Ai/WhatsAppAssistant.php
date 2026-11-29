@@ -177,7 +177,8 @@ class WhatsAppAssistant
         $tried = [];
         $contents = array_map(fn ($h) => ['role' => $h['role'] === 'model' ? 'model' : 'user', 'parts' => [['text' => (string) $h['text']]]], $history);
         $contents[] = ['role' => 'user', 'parts' => array_values(array_filter([
-            $image ? ['inlineData' => ['mimeType' => $image['mime'], 'data' => $image['data']]] : null,
+            // QR/barcode sudah terbaca akurat oleh wa-service → foto tidak perlu dikirim ke AI.
+            $image && empty($image['codes']) ? ['inlineData' => ['mimeType' => $image['mime'], 'data' => $image['data']]] : null,
             ['text' => "Dari {$senderName}: {$command}".self::codesNote($image)],
         ]))];
 

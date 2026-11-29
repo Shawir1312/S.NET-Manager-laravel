@@ -284,6 +284,11 @@ EOF
     systemctl is-active --quiet wg-quick@wg0 && ok "WireGuard wg0 aktif (UDP ${port})." || warn "wg-quick@wg0 gagal start — cek: journalctl -u wg-quick@wg0"
 }
 
+wa_deps_stale() {
+    local dir="$APP_DIR/wa-service"
+    [ ! -d "$dir/node_modules/@whiskeysockets" ] || [ ! -f "$dir/node_modules/.package-lock.json" ] || [ "$dir/package.json" -nt "$dir/node_modules/.package-lock.json" ]
+}
+
 step_whatsapp() {
     if ! command -v node >/dev/null || [ "$(node -v | tr -dc 0-9 | cut -c1-2)" -lt 18 ]; then
         info "Memasang Node.js 20…"
@@ -292,11 +297,12 @@ step_whatsapp() {
     fi
     local dir="$APP_DIR/wa-service" url
     [ -f "$dir/server.js" ] || die "Folder wa-service tidak ditemukan."
-    if [ ! -d "$dir/node_modules/@whiskeysockets" ]; then
+    # Pasang ulang paket bila belum ada atau package.json lebih baru dari instalasi terakhir (paket baru, mis. zxing-wasm).
+    if wa_deps_stale; then
         info "npm install layanan WhatsApp…"
         chown -R "$WEB_USER":"$WEB_USER" "$dir"
         mkdir -p "$APP_DIR/storage/app/npm-home" && chown "$WEB_USER":"$WEB_USER" "$APP_DIR/storage/app/npm-home"
-        (cd "$dir" && sudo -u "$WEB_USER" env HOME="$APP_DIR/storage/app/npm-home" npm install --omit=dev --no-audit --no-fund >/dev/null 2>&1) || die "npm install gagal di $dir"
+        (cd "$dir" && sudo -u "$WEB_USER" env HOME="$APP_DIR/storage/app/npm-home" npm install --omit=dev --no-audit --no-fund >/dev/null 2>&1 && touch node_modules/.package-lock.json) || die "npm install gagal di $dir"
     fi
     url="$(grep -E '^APP_URL=' "$APP_DIR/.env" 2>/dev/null | cut -d= -f2- | tr -d '"'"'")"
     # Token webhook = sha256(APP_KEY + "wa-webhook"), sama dengan WaInboxWebhookController::token().
@@ -435,7 +441,7 @@ step_post_update() {
     fi
     if [ -f /etc/systemd/system/snet-wa.service ]; then
         # Unit lama tanpa WEBHOOK_TOKEN -> tulis ulang lewat step_whatsapp sekali.
-        if changed wa-service/package.json wa-service/package-lock.json || ! grep -q WEBHOOK_TOKEN /etc/systemd/system/snet-wa.service; then step_whatsapp
+        if changed wa-service/package.json wa-service/package-lock.json || ! grep -q WEBHOOK_TOKEN /etc/systemd/system/snet-wa.service || wa_deps_stale; then step_whatsapp
         elif changed wa-service; then systemctl restart snet-wa && ok "Layanan WhatsApp direstart."; fi
     fi
     if changed scripts/setup-server.sh || [ ! -x /usr/local/bin/s ]; then
