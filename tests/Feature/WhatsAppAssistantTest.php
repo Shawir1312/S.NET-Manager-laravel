@@ -489,4 +489,33 @@ class WhatsAppAssistantTest extends TestCase
         $this->assertModelMissing($c);
         $this->assertArrayNotHasKey('budihapus@snet', $fake->secrets);
     }
+
+    public function test_groq_uses_vision_model_for_photos_and_falls_back_to_gemini_without_one(): void
+    {
+        app(SnetSettings::class)->put('pppoe', ['ai_provider' => 'groq', 'ai_groq_key' => 'gsk_TEST', 'ai_groq_model' => 'openai/gpt-oss-120b']);
+        $photo = ['mime' => 'image/jpeg', 'data' => base64_encode('QR')];
+
+        // 1) Groq punya model vision → dipakai untuk pesan berfoto.
+        Http::fake([
+            'api.groq.com/openai/v1/models' => Http::response(['data' => [['id' => 'openai/gpt-oss-120b'], ['id' => 'meta-llama/llama-4-scout-17b-16e-instruct']]]),
+            'api.groq.com/openai/v1/chat/completions' => Http::response(['choices' => [['message' => ['role' => 'assistant', 'content' => 'SN: ZTEGC1234567']]]]),
+        ]);
+        $this->assertSame('SN: ZTEGC1234567', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'A', '/ai baca sn', $photo));
+        $chat = collect(Http::recorded())->map(fn ($r) => $r[0])->first(fn (Request $r) => str_contains($r->url(), 'chat/completions'));
+        $this->assertSame('meta-llama/llama-4-scout-17b-16e-instruct', $chat['model']);
+    }
+
+    public function test_groq_without_vision_model_hands_photo_to_gemini(): void
+    {
+        Sleep::fake();
+        app(SnetSettings::class)->put('pppoe', ['ai_provider' => 'groq', 'ai_groq_key' => 'gsk_TEST', 'ai_groq_model' => 'openai/gpt-oss-120b', 'ai_model' => 'gemini-3.8-flash']);
+        Http::fake([
+            'api.groq.com/openai/v1/models' => Http::response(['data' => [['id' => 'openai/gpt-oss-120b']]]),
+            '*/models/gemini-3.8-flash:generateContent' => Http::response(['candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => 'Dibaca Gemini.']]]]]]),
+            '*/v1beta/models?*' => Http::response(['models' => []]),
+        ]);
+
+        $this->assertSame('Dibaca Gemini.', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'A', '/ai baca sn', ['mime' => 'image/jpeg', 'data' => 'AAA']));
+        $this->assertFalse(collect(Http::recorded())->contains(fn ($r) => str_contains($r[0]->url(), 'chat/completions')), 'foto tidak dikirim ke model teks Groq');
+    }
 }

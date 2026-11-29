@@ -26,8 +26,14 @@ class GroqClient implements LlmClient
 
     public function generate(string $system, array $contents, array $functions = []): array
     {
+        // Ada foto: model teks biasa menolak konten gambar → pakai model Groq yang bisa membaca gambar (vision).
+        $model = $this->model;
+        if (self::hasImages($contents) && ! self::isVisionModel($model)) {
+            $model = self::visionModel($this->models())
+                ?? throw new ModelBusyException("Model Groq {$this->model} tidak bisa membaca gambar dan model vision Groq tidak tersedia.");
+        }
         $body = array_filter([
-            'model' => $this->model,
+            'model' => $model,
             'messages' => [['role' => 'system', 'content' => $system], ...self::toMessages($contents)],
             'tools' => $functions ? array_map(fn ($f) => ['type' => 'function', 'function' => [
                 'name' => $f['name'], 'description' => $f['description'] ?? '', 'parameters' => self::schema($f['parameters'] ?? ['type' => 'OBJECT']),
@@ -49,6 +55,10 @@ class GroqClient implements LlmClient
         $error = $res->json('error.message') ?? 'tanpa keterangan';
         if (in_array($res->status(), [429, 500, 502, 503], true)) {
             throw new ModelBusyException("Model Groq {$this->model} sedang sibuk/kena batas ({$res->status()}): {$error}");
+        }
+        // Model menolak konten gambar (mis. "content must be a string"): anggap tidak bisa dipakai untuk foto → cadangan.
+        if ($res->status() === 400 && self::hasImages($contents) && str_contains((string) $error, 'content')) {
+            throw new ModelBusyException("Model Groq {$model} tidak bisa membaca gambar: {$error}");
         }
         if ($res->status() === 404 || $res->json('error.code') === 'model_not_found' || $res->json('error.code') === 'model_decommissioned') {
             throw new ModelUnavailableException("Groq menolak model {$this->model}: {$error}");
@@ -88,6 +98,26 @@ class GroqClient implements LlmClient
         return collect($res->json('data', []))->filter(fn ($m) => ($m['active'] ?? true) !== false)
             ->pluck('id')->filter(fn ($id) => is_string($id) && ! preg_match('/(whisper|tts|playai|guard|prompt-guard|distil)/i', $id))
             ->values()->all();
+    }
+
+    /** @param  list<array<string, mixed>>  $contents */
+    public static function hasImages(array $contents): bool
+    {
+        return collect($contents)->contains(fn ($c) => collect($c['parts'] ?? [])->contains(fn ($p) => isset($p['inlineData'])));
+    }
+
+    public static function isVisionModel(string $model): bool
+    {
+        return (bool) preg_match('/(llama-4|scout|maverick|vision|-vl|gemma-3)/i', $model);
+    }
+
+    /** Model vision Groq yang tersedia untuk key ini (Llama 4 Scout/Maverick didahulukan). */
+    public static function visionModel(array $models): ?string
+    {
+        $vision = array_values(array_filter($models, [self::class, 'isVisionModel']));
+        usort($vision, fn ($a, $b) => (int) str_contains($b, 'scout') <=> (int) str_contains($a, 'scout'));
+
+        return $vision[0] ?? null;
     }
 
     /** Model utama yang disarankan; urutan preferensi model yang kuat untuk tool calling. */
