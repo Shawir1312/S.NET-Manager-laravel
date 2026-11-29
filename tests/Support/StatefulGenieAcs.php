@@ -2,6 +2,7 @@
 
 namespace Tests\Support;
 
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 
@@ -20,6 +21,9 @@ class StatefulGenieAcs
 
     /** Simulasi Connection Request tidak sampai (VPN/NAT): ONT baru inform saat antrean task dicek. */
     public bool $informOnPoll = false;
+
+    /** Nama task yang dijalankan ONT tapi respons NBI-nya habis waktu (sesi lambat lewat VPN). */
+    public array $timeoutOn = [];
 
     /** Penomoran instance AddObject oleh ONT: 'max' = terbesar+1, 'lowest' = nomor kosong terkecil. */
     public string $addObjectNumbering = 'max';
@@ -78,6 +82,9 @@ class StatefulGenieAcs
                 return Http::response(['_id' => $id] + $task, 202);
             }
             $this->apply($task);
+            if (in_array($task['name'], $this->timeoutOn, true)) {
+                throw new ConnectionException('cURL error 28: Operation timed out after 30001 milliseconds');
+            }
 
             return Http::response(['_id' => $id] + $task, 200);
         }
@@ -91,7 +98,10 @@ class StatefulGenieAcs
         }
 
         if ($r->method() === 'GET' && $path === '/tasks/') {
-            $id = json_decode($q['query'], true)['_id'];
+            $id = json_decode($q['query'], true)['_id'] ?? null;
+            if ($id === null) {
+                return Http::response([], 200); // cari task per device: semua task sudah dijalankan
+            }
             if ($this->informOnPoll && isset($this->pending[$id])) {
                 $this->online = true; // ONT inform: task cek online di antrean dijalankan
                 unset($this->pending[$id]);
@@ -101,7 +111,10 @@ class StatefulGenieAcs
         }
 
         if ($r->method() === 'GET' && $path === '/faults/') {
-            $id = json_decode($q['query'], true)['_id'];
+            $id = json_decode($q['query'], true)['_id'] ?? null;
+            if ($id === null) {
+                return Http::response([], 200); // cari task per device: semua task sudah dijalankan
+            }
             $taskId = substr($id, strrpos($id, 'task_') + 5);
 
             return Http::response(($this->pending[$taskId] ?? null) === 'fault'

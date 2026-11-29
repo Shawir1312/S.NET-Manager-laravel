@@ -247,13 +247,25 @@ class GenieACSService
             ? ['connection_request' => '', 'timeout' => max(1, $timeoutSeconds) * 1000]
             : [];
 
-        // NBI menahan respons sampai task selesai / timeout, jadi timeout HTTP harus lebih panjang.
+        // NBI menahan respons sampai task selesai / timeout, jadi timeout HTTP harus lebih panjang
+        // (lewat VPN/WireGuard sesi ONT bisa jauh lebih lama dari batas Connection Request).
         $this->requestTimeoutOverride = $connectionRequest
-            ? max((int) $this->setting->request_timeout, $timeoutSeconds + 10)
+            ? max((int) $this->setting->request_timeout, $timeoutSeconds + 30)
             : null;
 
         try {
             $response = $this->post('/devices/'.rawurlencode($deviceId).'/tasks', $task, $query);
+        } catch (GenieACSUnreachableException $e) {
+            // Koneksi sempat terhubung lalu habis waktu: task sudah diterima GenieACS dan tetap jalan.
+            // Cari task-nya agar bisa dipantau; tidak ada di antrean = sudah selesai.
+            if (! $connectionRequest || ! str_contains((string) $e->getPrevious()?->getMessage(), 'timed out')) {
+                throw $e;
+            }
+            $pending = collect((array) $this->get('/tasks/', ['query' => json_encode(['device' => $deviceId, 'name' => $task['name'] ?? null])])->json())
+                ->filter(fn ($t) => is_array($t) && isset($t['_id']))->last();
+            Log::info('GenieACS: respons task habis waktu, lanjut memantau antrean', ['device' => $deviceId, 'task' => $task['name'] ?? null, 'pending' => $pending['_id'] ?? null]);
+
+            return ['completed' => $pending === null, 'status' => $pending === null ? 200 : 202, 'task_id' => $pending['_id'] ?? null, 'reason' => $pending === null ? 'OK' : 'Task masih berjalan'];
         } finally {
             $this->requestTimeoutOverride = null;
         }

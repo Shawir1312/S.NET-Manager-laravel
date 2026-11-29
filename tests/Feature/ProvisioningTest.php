@@ -160,6 +160,17 @@ class ProvisioningTest extends TestCase
         $this->assertDatabaseHas('configuration_histories', ['event' => 'online_wait', 'status' => 'warning']);
     }
 
+    public function test_slow_nbi_response_over_vpn_is_not_treated_as_unreachable(): void
+    {
+        $this->enableProduction();
+        $sim = (new StatefulGenieAcs($this->fiberhomeDoc()))->fake();
+        $sim->timeoutOn = ['refreshObject', 'setParameterValues'];
+
+        $id = $this->actingAs($this->tech)->postJson('/api/ont/configure', $this->input())->json('id');
+
+        $this->actingAs($this->tech)->getJson("/api/configuration/{$id}/status")->assertJsonPath('status', 'success');
+    }
+
     public function test_production_offline_device_is_not_reported_successful(): void
     {
         $this->enableProduction();
