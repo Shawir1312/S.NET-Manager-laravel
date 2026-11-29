@@ -66,4 +66,13 @@ class RouterTest extends TestCase
         $this->assertSame('disabled', $router->fresh()->connectionState());
         $this->actingAs($admin)->getJson("/routers/{$router->id}/status")->assertJson(['state' => 'disabled']);
     }
+
+    public function test_mikrotik_check_command_reports_failed_login_without_crashing(): void
+    {
+        $r = Router::factory()->create(['name' => 'MT-X', 'ip_address' => '127.0.0.1', 'api_port' => 1]);
+        $this->artisan('snet:mikrotik-check', ['router' => $r->id])
+            ->expectsOutputToContain('== #'.$r->id.' MT-X (127.0.0.1:1')
+            ->expectsOutputToContain('Gagal login API')
+            ->assertSuccessful();
+    }
 }

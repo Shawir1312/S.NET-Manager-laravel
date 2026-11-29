@@ -6,6 +6,7 @@ use App\Services\GenieACS\Exceptions\GenieACSException;
 use App\Services\GenieACS\GenieACSService;
 use App\Services\Hotspot\VoucherService;
 use App\Services\Mikrotik\RouterHealth;
+use App\Services\Mikrotik\RouterosAPI;
 use App\Services\Network\OntRemoteService;
 use App\Services\ONT\OntLookupService;
 use App\Services\Pppoe\BillingService;
@@ -81,6 +82,38 @@ Artisan::command('snet:routers-check', function (RouterHealth $health) {
 })->purpose('Cek koneksi API tiap router aktif (status Online/Offline di dashboard & daftar router)');
 
 Schedule::command('snet:routers-check')->everyMinute()->withoutOverlapping();
+
+Artisan::command('snet:mikrotik-check {router? : id router (kosong = semua)}', function (?string $router = null) {
+    // Diagnosa API MikroTik: tampilkan jawaban mentah perintah daftar, untuk kasus "terhubung tapi daftar kosong".
+    foreach (Router::when($router, fn ($q) => $q->whereKey($router))->orderBy('id')->get() as $r) {
+        $this->line("== #{$r->id} {$r->name} ({$r->ip_address}:{$r->api_port}, user API: {$r->api_user})");
+        $api = new RouterosAPI;
+        $api->timeout = 5;
+        $api->attempts = 1;
+        if (! $api->connect($r->ip_address, $r->api_user, (string) $r->api_password, (int) $r->api_port)) {
+            $this->error("   Gagal login API: {$api->error_str} ({$api->error_no})");
+
+            continue;
+        }
+        foreach (['/system/identity/print', '/system/resource/print', '/user/group/print', '/ppp/profile/print', '/ppp/active/print', '/ip/hotspot/active/print'] as $cmd) {
+            $api->write($cmd);
+            $raw = $api->read(false);
+            $records = collect($raw)->filter(fn ($w) => $w === '!re')->count();
+            $trap = collect($raw)->first(fn ($w) => str_starts_with((string) $w, '=message='));
+            $this->line(sprintf('   %-26s %3d baris%s', $cmd, $records, $trap ? ' · TRAP '.substr($trap, 9) : ''));
+            if ($cmd === '/system/resource/print') {
+                $this->line('      versi: '.(collect($raw)->first(fn ($w) => str_starts_with((string) $w, '=version=')) ?? '?'));
+            }
+            if (in_array($cmd, ['/ppp/profile/print', '/user/group/print'], true)) {
+                $this->line('      '.collect($raw)->filter(fn ($w) => str_starts_with((string) $w, '=name=') || str_starts_with((string) $w, '=policy='))->take(12)->implode('  '));
+            }
+            if ($records === 0) {
+                $this->line('      mentah: '.collect($raw)->take(8)->implode(' | '));
+            }
+        }
+        $api->disconnect();
+    }
+})->purpose('Diagnosa API MikroTik: login, versi, hak akses, dan jumlah profil/sesi yang terbaca');
 
 Artisan::command('snet:backup', function (BackupService $backups) {
     $this->info('Backup dibuat: '.$backups->create());
