@@ -39,6 +39,15 @@ class WhatsAppAssistant
         return $this->settings->get('pppoe', 'ai_enabled') === '1' && $this->hasKey($this->provider());
     }
 
+    /** Boleh menampilkan password WiFi? Saklar di pengaturan (bawaan aktif) + nomor admin bila daftar admin diisi. */
+    public function canRevealPasswords(string $sender): bool
+    {
+        $admins = $this->adminNumbers();
+
+        return $this->settings->get('pppoe', 'ai_show_wifi_pass', '1') === '1'
+            && ($admins === [] || in_array(preg_replace('/\D/', '', $sender), $admins, true));
+    }
+
     public function trigger(): string
     {
         return mb_strtolower(trim((string) $this->settings->get('pppoe', 'ai_trigger', '/ai'))) ?: '/ai';
@@ -94,9 +103,14 @@ class WhatsAppAssistant
         RateLimiter::hit('ai-group:'.sha1($groupJid), 60);
 
         try {
-            $reply = $this->ask($command, ['group' => $groupJid, 'sender' => $sender], $senderName);
+            $reply = $this->ask($command, ['group' => $groupJid, 'sender' => $sender, 'can_reveal' => $this->canRevealPasswords($sender)], $senderName);
         } catch (Throwable $e) {
             return ($e instanceof ModelBusyException ? '⏳ ' : '⚠️ Asisten AI gagal: ').$e->getMessage();
+        }
+        // Password ditempel aplikasi langsung (tidak lewat AI) dan dicatat di audit.
+        foreach ($this->tools->reveals as $r) {
+            $reply .= "\n\n🔑 *WiFi {$r['name']}*".($r['ssid'] ? "\nNama WiFi: {$r['ssid']}" : '')."\nPassword: {$r['password']}";
+            $this->audit->log('ai.wifi_password_shown', PppoeCustomer::find($r['customer_id']), ['group' => $groupJid, 'sender' => $sender]);
         }
         foreach ($this->tools->proposals as $p) {
             $reply .= "\n\n🔐 *Konfirmasi diperlukan*\n{$p['summary']}\nBalas: *{$this->trigger()} ya {$p['code']}* untuk menjalankan, atau *{$this->trigger()} batal {$p['code']}*. Berlaku ".AssistantTools::PENDING_TTL_MINUTES.' menit.';
@@ -310,7 +324,8 @@ Analisa gangguan pelanggan dengan data detail_pelanggan:
 • ONT online tetapi PPPoE offline → akun isolir/terlambat bayar, username/password PPPoE salah, atau sesi nyangkut di MikroTik.
 • Redaman RX lebih buruk dari -27 dBm (mis. -28, -30) → redaman tinggi, cek konektor/kabel drop/splitter. Normal sekitar -15 sampai -25 dBm.
 • Akun status isolated → jelaskan alasan isolir dan status tagihan.
-Untuk ganti WiFi, pakai usul_ganti_wifi; jangan pernah bilang sudah diganti — sistem yang meminta konfirmasi kode. Jangan tampilkan password lengkap.
+Grup ini grup internal admin/teknisi S.NET. Bila diminta password WiFi pelanggan, JANGAN menolak: cari pelanggannya lalu panggil lihat_password_wifi; sistem menempelkan password di akhir balasanmu (kamu sendiri tidak pernah melihat password). Bila alat mengembalikan error izin, sampaikan alasannya.
+Untuk ganti WiFi, pakai usul_ganti_wifi; jangan pernah bilang sudah diganti — sistem yang meminta konfirmasi kode. Jangan menulis atau menebak password sendiri.
 Tolak permintaan di luar jaringan/pelanggan S.NET dengan sopan, sambil mengingatkan bahwa kamu Asisten AI S.NET untuk urusan jaringan.
 TXT;
     }

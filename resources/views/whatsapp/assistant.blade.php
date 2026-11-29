@@ -72,7 +72,14 @@
 
                 <label class="form-label fw-semibold mt-3" for="aiAdmins">Nomor admin yang boleh mengonfirmasi perubahan</label>
                 <input class="form-control font-monospace" id="aiAdmins" name="ai_admin_numbers" value="{{ old('ai_admin_numbers', $s['ai_admin_numbers'] ?? '') }}" placeholder="6281234567890, 6285...">
-                <div class="form-text">Kosong = semua anggota grup yang ditandai boleh mengonfirmasi ganti WiFi. Pisahkan dengan koma.</div>
+                <div class="form-text">Kosong = semua anggota grup yang ditandai boleh mengonfirmasi ganti WiFi dan melihat password WiFi. Pisahkan dengan koma.</div>
+
+                <div class="form-check form-switch mt-3">
+                    <input type="hidden" name="ai_show_wifi_pass" value="0">
+                    <input class="form-check-input" type="checkbox" role="switch" name="ai_show_wifi_pass" value="1" id="aiShowPass" @checked(old('ai_show_wifi_pass', $s['ai_show_wifi_pass'] ?? '1') === '1')>
+                    <label class="form-check-label" for="aiShowPass">Boleh menampilkan password WiFi pelanggan di grup (mis. <code>{{ $trigger }} password wifi budi</code>)</label>
+                </div>
+                <div class="form-text">Password ditempel langsung oleh aplikasi, <strong>tidak dikirim ke Gemini/Groq</strong>, dan setiap permintaan tercatat di Audit Log.</div>
             </div>
             <div class="card-footer d-flex justify-content-end"><button class="btn btn-primary"><i class="bi bi-save me-1"></i>Simpan</button></div>
         </form>
@@ -95,7 +102,7 @@
             <div class="card-body small">
                 <h6 class="fw-bold"><i class="bi bi-shield-check me-1"></i>Keamanan</h6>
                 <ul class="ps-3 mb-0">
-                    <li>AI hanya membaca data lewat alat yang disediakan: cari & detail pelanggan, ringkasan jaringan. Password PPPoE/WiFi/portal tidak pernah dikirim ke AI.</li>
+                    <li>AI hanya membaca data lewat alat yang disediakan: cari & detail pelanggan, ringkasan jaringan & ONT. Password PPPoE/WiFi/portal tidak pernah dikirim ke AI — password WiFi yang diminta admin ditempel oleh aplikasi sendiri.</li>
                     <li>Ganti WiFi tidak langsung dijalankan: bot memberi kode, lalu dibalas <code>{{ $trigger }} ya KODE</code> dalam 10 menit.</li>
                     <li>Data pelanggan yang ditanyakan dikirim ke Google (Gemini API). Di paket gratis AI Studio, Google dapat memakai data itu untuk peningkatan layanan — pakai billing bila tidak mau.</li>
                     <li>Semua perintah & perubahan tercatat di Audit Log.</li>

@@ -29,6 +29,9 @@ class AssistantTools
     /** @var list<array{code: string, summary: string}> usulan yang dibuat pada percakapan ini */
     public array $proposals = [];
 
+    /** @var list<array{customer_id: int, name: string, ssid: ?string, password: string}> password WiFi yang ditempel sistem ke balasan (tidak pernah dikirim ke AI) */
+    public array $reveals = [];
+
     public function __construct(private readonly CustomerLiveStatus $live, private readonly NetworkMapData $map) {}
 
     /** @return list<array<string, mixed>> */
@@ -47,6 +50,8 @@ class AssistantTools
                 'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
             ['name' => 'cari_ont', 'description' => 'Cari ONT di GenieACS berdasarkan SN, nama/tag ONT (mis. nama pemilik hotspot), SSID, IP, atau model. Mengembalikan maksimal 10 ONT beserta status online, inform terakhir, IP, redaman RX/TX, SSID, dan pelanggan terkait.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => ['kata_kunci' => $str('SN / nama tag / SSID / IP / model')], 'required' => ['kata_kunci']]],
+            ['name' => 'lihat_password_wifi', 'description' => 'Tampilkan nama & password WiFi pelanggan ke grup admin/teknisi. Password TIDAK dikirim ke kamu; sistem menempelkannya langsung di akhir balasanmu. Pakai ini setiap kali diminta password WiFi.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => ['id' => ['type' => 'INTEGER', 'description' => 'id pelanggan dari cari_pelanggan']], 'required' => ['id']]],
             ['name' => 'usul_ganti_wifi', 'description' => 'Buat USULAN ganti nama dan/atau password WiFi ONT pelanggan. Tidak langsung dijalankan: menghasilkan kode konfirmasi yang harus dibalas admin. Password minimal 8 karakter.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => [
                     'id' => ['type' => 'INTEGER', 'description' => 'id pelanggan'],
@@ -69,6 +74,7 @@ class AssistantTools
             'ringkasan_jaringan' => $this->summary(),
             'ringkasan_ont' => $this->ontSummary(),
             'cari_ont' => $this->searchOnt((string) ($args['kata_kunci'] ?? '')),
+            'lihat_password_wifi' => $this->revealWifi((int) ($args['id'] ?? 0), $ctx),
             'usul_ganti_wifi' => $this->proposeWifi((int) ($args['id'] ?? 0), $args['password_baru'] ?? null, $args['nama_wifi_baru'] ?? null, $ctx),
             default => ['error' => "Alat {$name} tidak dikenal."],
         };
@@ -269,6 +275,27 @@ class AssistantTools
         $this->proposals[] = ['code' => $code, 'summary' => $summary];
 
         return ['usulan_dibuat' => true, 'ringkasan' => $summary, 'catatan' => 'Belum dijalankan. Sistem akan menampilkan kode konfirmasi ke grup.'];
+    }
+
+    /**
+     * @param  array{group: string, sender: string, can_reveal?: bool}  $ctx
+     * @return array<string, mixed>
+     */
+    private function revealWifi(int $id, array $ctx): array
+    {
+        if (! ($ctx['can_reveal'] ?? false)) {
+            return ['error' => 'Menampilkan password WiFi tidak diizinkan untuk pengirim ini (hanya nomor admin, atau fitur dimatikan di pengaturan).'];
+        }
+        $c = PppoeCustomer::find($id);
+        if (! $c) {
+            return ['error' => "Pelanggan id {$id} tidak ditemukan."];
+        }
+        if (blank($c->ont_wifi_pass)) {
+            return ['error' => "Password WiFi {$c->full_name} belum tersimpan di S.NET (belum pernah diatur lewat aplikasi)."];
+        }
+        $this->reveals[] = ['customer_id' => $c->id, 'name' => $c->full_name, 'ssid' => $c->ont_wifi_ssid ?: null, 'password' => (string) $c->ont_wifi_pass];
+
+        return ['ditampilkan_sistem' => true, 'nama' => $c->full_name, 'ssid' => $c->ont_wifi_ssid ?: null, 'catatan' => 'Password sudah ditempel sistem di akhir balasan. Jangan menulis ulang atau menebak password.'];
     }
 
     public static function pendingKey(string $group, string $code): string

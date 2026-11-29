@@ -39,6 +39,7 @@ class WhatsAppAssistantController extends Controller
         Gate::authorize('manage-settings');
         $d = $request->validate([
             'ai_enabled' => ['sometimes', 'boolean'],
+            'ai_show_wifi_pass' => ['sometimes', 'boolean'],
             'ai_provider' => ['sometimes', 'in:'.implode(',', array_keys(WhatsAppAssistant::PROVIDERS))],
             'ai_gemini_key' => ['nullable', 'string', 'max:200', 'regex:/^[A-Za-z0-9._\-]+$/'], // format lama AIza… dan baru AQ.…
             'ai_groq_key' => ['nullable', 'string', 'max:200', 'regex:/^[A-Za-z0-9._\-]+$/'],
@@ -51,6 +52,7 @@ class WhatsAppAssistantController extends Controller
 
         $values = [
             'ai_enabled' => $request->boolean('ai_enabled') ? '1' : '0',
+            'ai_show_wifi_pass' => $request->boolean('ai_show_wifi_pass', true) ? '1' : '0',
             'ai_provider' => $d['ai_provider'] ?? 'gemini',
             'ai_model' => $d['ai_model'] ?? WhatsAppAssistant::DEFAULT_MODEL,
             'ai_groq_model' => $d['ai_groq_model'] ?? GroqClient::DEFAULT_MODEL,

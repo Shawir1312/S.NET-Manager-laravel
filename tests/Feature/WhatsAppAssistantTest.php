@@ -317,4 +317,31 @@ class WhatsAppAssistantTest extends TestCase
         $this->assertSame("*Ringkasan*\n• *Router*: TEST\n• *ONT online*: 37\nteks _miring_",
             WhatsAppAssistant::whatsappFormat("## Ringkasan\n- **Router**: TEST\n* **ONT online**: 37\nteks __miring__"));
     }
+
+    public function test_admin_sees_wifi_password_added_by_app_never_sent_to_ai(): void
+    {
+        $router = Router::factory()->create();
+        $c = PppoeCustomer::factory()->for($router)->create(['full_name' => 'Budi', 'ont_wifi_ssid' => 'S.NET - Budi', 'ont_wifi_pass' => 'RahasiaBudi99']);
+        // 4 pertanyaan x (panggil alat lalu jawab) = 8 balasan Gemini, diantrekan sekaligus.
+        $this->fakeGemini(...array_merge(...array_fill(0, 4, [
+            [['functionCall' => ['name' => 'lihat_password_wifi', 'args' => ['id' => $c->id]]]],
+            [['text' => 'Ini data WiFi Budi.']],
+        ])));
+        $ask = fn (string $sender) => app(WhatsAppAssistant::class)->handle(self::GROUP, $sender, 'Admin', '/ai password wifi budi berapa?');
+
+        $reply = $ask('6281');
+        $this->assertStringContainsString("Ini data WiFi Budi.\n\n🔑 *WiFi Budi*\nNama WiFi: S.NET - Budi\nPassword: RahasiaBudi99", $reply);
+        $toAi = collect(Http::recorded())->map(fn ($r) => $r[0])->filter(fn (Request $r) => str_contains($r->url(), 'generativelanguage'))->map->data();
+        $this->assertStringNotContainsString('RahasiaBudi99', json_encode($toAi), 'password tidak pernah dikirim ke AI');
+        $this->assertDatabaseHas('audit_logs', ['action' => 'ai.wifi_password_shown']);
+
+        // Daftar admin diisi: nomor lain tidak dapat password.
+        app(SnetSettings::class)->put('pppoe', ['ai_admin_numbers' => '6289999']);
+        $this->assertStringNotContainsString('RahasiaBudi99', $ask('6281'));
+        $this->assertStringContainsString('RahasiaBudi99', $ask('6289999'));
+
+        // Saklar dimatikan: tidak ada yang dapat.
+        app(SnetSettings::class)->put('pppoe', ['ai_show_wifi_pass' => '0']);
+        $this->assertStringNotContainsString('RahasiaBudi99', $ask('6289999'));
+    }
 }
