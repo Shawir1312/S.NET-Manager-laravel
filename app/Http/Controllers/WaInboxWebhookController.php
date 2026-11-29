@@ -26,11 +26,13 @@ class WaInboxWebhookController extends Controller
         if ($request->boolean('is_group')) {
             $group = (string) ($d['group_jid'] ?? $request->input('raw_jid', ''));
             $text = (string) $request->input('text', '');
-            if ($request->boolean('from_me') || ! $assistant->accepts($group, $text)) {
+            $sender = preg_replace('/\D/', '', $d['sender_phone']);
+            if ($request->boolean('from_me') || ! $assistant->accepts($group, $text, $sender)) {
                 return response()->json(['success' => true, 'skipped' => 'group']);
             }
-            HandleWaAssistantMessage::dispatch($group, preg_replace('/\D/', '', $d['sender_phone']), mb_substr((string) $request->input('sender_name', ''), 0, 100), mb_substr($text, 0, 2000),
-                mb_substr((string) $request->input('message_id', ''), 0, 100), mb_substr((string) $request->input('participant', ''), 0, 100));
+            HandleWaAssistantMessage::dispatch($group, $sender, mb_substr((string) $request->input('sender_name', ''), 0, 100), mb_substr($text, 0, 2000),
+                mb_substr((string) $request->input('message_id', ''), 0, 100), mb_substr((string) $request->input('participant', ''), 0, 100),
+                $request->input('message_type') === 'image');
 
             return response()->json(['success' => true, 'queued' => 'assistant']);
         }

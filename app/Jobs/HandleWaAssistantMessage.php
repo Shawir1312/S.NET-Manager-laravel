@@ -28,13 +28,17 @@ class HandleWaAssistantMessage implements ShouldBeEncrypted, ShouldQueue
         public string $text,
         public string $messageId = '',
         public string $participant = '',
+        public bool $hasImage = false,
     ) {}
 
     public function handle(WhatsAppAssistant $assistant, WaServiceClient $wa): void
     {
         $wa->call('POST', '/api/typing', ['jid' => $this->groupJid, 'state' => 'composing', 'seconds' => 150], 5);
         try {
-            $reply = $assistant->handle($this->groupJid, $this->sender, $this->senderName, $this->text);
+            // Foto (mis. label/barcode ONT) diunduh dari wa-service lalu dikirim ke AI untuk dibaca.
+            $media = $this->hasImage && $this->messageId !== '' ? $wa->call('POST', '/api/media', ['message_id' => $this->messageId], 30) : [];
+            $image = filled($media['base64'] ?? null) ? ['mime' => (string) ($media['mimetype'] ?? 'image/jpeg'), 'data' => (string) $media['base64']] : null;
+            $reply = $assistant->handle($this->groupJid, $this->sender, $this->senderName, $this->text, $image);
         } catch (\Throwable $e) {
             // Gagal sebelum ada balasan: matikan indikatornya (mengirim pesan juga otomatis mematikannya).
             $wa->call('POST', '/api/typing', ['jid' => $this->groupJid, 'state' => 'paused'], 5);

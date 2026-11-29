@@ -20,6 +20,7 @@ use App\Services\Pppoe\CustomerLiveStatus;
 use App\Services\Settings\SnetSettings;
 use App\Services\WhatsApp\WaServiceClient;
 use App\Support\SerialNumber;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -37,6 +38,12 @@ class AssistantTools
 
     /** @var list<array{customer_id: int, name: string, ssid: ?string, password: string}> password WiFi yang ditempel sistem ke balasan (tidak pernah dikirim ke AI) */
     public array $reveals = [];
+
+    /** true saat alur tambah pelanggan sedang berjalan (balasan berikutnya boleh tanpa kata pemicu) */
+    public bool $flowActive = false;
+
+    /** true saat alur selesai (usulan dibuat / dibatalkan) */
+    public bool $flowDone = false;
 
     public function __construct(private readonly CustomerLiveStatus $live, private readonly NetworkMapData $map) {}
 
@@ -79,6 +86,12 @@ class AssistantTools
                 ], 'required' => ['sn_ont', 'nama']]],
             ['name' => 'usul_push_ont_pelanggan', 'description' => 'USULAN konfigurasi ulang ONT pelanggan rumahan yang sudah ada (PPPoE + hotspot bila ada di template). Tidak langsung dijalankan; menghasilkan kode konfirmasi.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => ['id' => ['type' => 'INTEGER', 'description' => 'id pelanggan']], 'required' => ['id']]],
+            ['name' => 'cek_sn_ont', 'description' => 'LANGKAH 1 tambah pelanggan (seperti web): cek SN ONT di semua GenieACS. Hasil: tidak ditemukan / offline / online + model, server, dan apakah SN sudah dipakai pelanggan atau tag hotspot. SN bisa dari teks atau dibaca dari foto label/barcode.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => ['sn' => $str('SN ONT (PON SN mis. ZTEGC1234567 / HWTC79FC699D / FHTT…, atau hex 16 digit)')], 'required' => ['sn']]],
+            ['name' => 'usul_hapus_pelanggan', 'description' => 'USULAN hapus pelanggan rumahan: hapus akun PPPoE di MikroTik & RADIUS, putus sesinya, dan hapus datanya dari S.NET. Tidak langsung dijalankan; menghasilkan kode konfirmasi.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => ['id' => ['type' => 'INTEGER', 'description' => 'id pelanggan dari cari_pelanggan']], 'required' => ['id']]],
+            ['name' => 'akhiri_alur', 'description' => 'Panggil bila pengguna membatalkan alur tambah pelanggan, atau alur sudah tidak perlu dilanjutkan.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
             ['name' => 'usul_ganti_wifi', 'description' => 'Buat USULAN ganti nama dan/atau password WiFi ONT pelanggan. Tidak langsung dijalankan: menghasilkan kode konfirmasi yang harus dibalas admin. Password minimal 8 karakter.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => [
                     'id' => ['type' => 'INTEGER', 'description' => 'id pelanggan'],
@@ -101,6 +114,13 @@ class AssistantTools
             'ringkasan_jaringan' => $this->summary(),
             'ringkasan_ont' => $this->ontSummary(),
             'cari_ont' => $this->searchOnt((string) ($args['kata_kunci'] ?? '')),
+            'cek_sn_ont' => $this->checkSn((string) ($args['sn'] ?? '')),
+            'usul_hapus_pelanggan' => $this->proposeDelete((int) ($args['id'] ?? 0), $ctx),
+            'akhiri_alur' => (function () {
+                $this->flowDone = true;
+
+                return ['ok' => true];
+            })(),
             'cek_kesalahan_sistem' => $this->systemCheck(),
             'cari_voucher' => $this->searchVoucher((string) ($args['kode'] ?? '')),
             'daftar_router_dan_paket' => $this->routersAndPackages(),
@@ -450,7 +470,59 @@ class AssistantTools
             .($sn ? "\n• ONT: {$sn} → dikonfigurasi otomatis" : "\n• ONT: belum ada SN (tidak dikonfigurasi)")
             .($data['ont_wifi_ssid'] ? "\n• Nama WiFi: {$data['ont_wifi_ssid']}" : '').($wifiPass ? "\n• Password WiFi: ".self::mask($wifiPass) : '');
 
+        $this->flowDone = true;
+
         return $this->propose('add_customer', ['data' => $data, 'wifi_password' => $wifiPass ? encrypt($wifiPass) : null], $summary, $ctx);
+    }
+
+    /**
+     * Langkah pertama tambah pelanggan: SN ada di GenieACS mana, online atau tidak, dan sudah dipakai siapa.
+     *
+     * @return array<string, mixed>
+     */
+    private function checkSn(string $sn): array
+    {
+        $sn = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $sn));
+        // Label Huawei sering bertuliskan hex 16 digit (4857544379FC699D) → bentuk PON (HWTC79FC699D).
+        $variants = SerialNumber::variants($sn);
+        if (strlen($sn) < 8) {
+            return ['error' => 'SN terlalu pendek. Kirim SN lengkap atau foto label/barcode ONT.'];
+        }
+        $this->flowActive = true;
+        $found = OntLookupService::locate($sn);
+        $customer = PppoeCustomer::whereIn('ont_sn', $variants)->first(['id', 'full_name', 'pppoe_username']);
+        $device = OntDevice::whereIn('serial_number', $variants)->first();
+        $tag = $device ? ((array) $device->parameters_snapshot)['acs_tag'] ?? null : null;
+        $used = $customer ? "sudah dipakai pelanggan rumahan {$customer->full_name} ({$customer->pppoe_username})" : ($tag ? "sudah ditag sebagai \"{$tag}\" (ONT hotspot)" : null);
+
+        if ($found === []) {
+            return ['sn' => $sn, 'status' => 'tidak_ditemukan', 'sudah_dipakai' => $used,
+                'saran' => 'ONT belum terdaftar/terhubung ke GenieACS. Cek: SN benar (PON SN di label, bukan SN perangkat), kabel fiber & lampu PON/LOS, ONT menyala, dan ACS URL di ONT sudah diarahkan ke server GenieACS.'];
+        }
+        $d = collect($found)->firstWhere('online', true) ?? $found[0];
+
+        return [
+            'sn' => $d['serial_number'] ?? $sn, 'status' => $d['online'] ? 'online' : 'offline', 'model' => $d['product'], 'server_genieacs' => $d['server'],
+            'inform_terakhir' => $d['last_inform'] ? Carbon::parse($d['last_inform'])->diffForHumans() : null,
+            'sudah_dipakai' => $used,
+            'saran' => $d['online'] ? 'ONT online. Minta konfirmasi bahwa ini ONT yang benar, lalu tanyakan jenisnya: Voucher/Hotspot atau Rumahan (PPPoE).'
+                : 'ONT terdaftar tapi OFFLINE. Minta pastikan ONT menyala & kabel fiber terpasang (lampu PON hijau), lalu kirim SN lagi untuk cek ulang. Setting baru bisa saat ONT online.',
+        ];
+    }
+
+    /**
+     * @param  array{group: string, sender: string}  $ctx
+     * @return array<string, mixed>
+     */
+    private function proposeDelete(int $id, array $ctx): array
+    {
+        $c = PppoeCustomer::with('router:id,name')->find($id);
+        if (! $c) {
+            return ['error' => "Pelanggan id {$id} tidak ditemukan."];
+        }
+
+        return $this->propose('delete_customer', ['customer_id' => $c->id],
+            "⚠️ HAPUS pelanggan *{$c->full_name}* ({$c->pppoe_username}, router {$c->router?->name})\nAkun PPPoE di MikroTik & RADIUS dihapus, sesi diputus, data pelanggan dihapus permanen.", $ctx);
     }
 
     /** @return list<string>|null profil PPP di MikroTik (tanpa default-encryption & profil isolir); null bila router tidak bisa dihubungi */
@@ -493,6 +565,8 @@ class AssistantTools
         }
         $d = collect($found)->firstWhere('online', true) ?? $found[0];
         $summary = "Setting ONT hotspot *{$sn}* ({$d['product']}, ".($d['online'] ? 'online' : 'OFFLINE').")\n• Nama/tag ONT: {$name}\n• Template: {$template->name}";
+
+        $this->flowDone = true;
 
         return $this->propose('hotspot', ['sn' => $sn, 'name' => $name, 'template_id' => $template->id, 'server_id' => $d['server_id']], $summary, $ctx);
     }

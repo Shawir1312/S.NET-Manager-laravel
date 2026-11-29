@@ -779,6 +779,12 @@ async function initWhatsApp() {
                     continue;
                 }
 
+                // Simpan pesan gambar grup terbaru agar bisa diunduh (mis. foto barcode SN untuk asisten AI).
+                if (isGroup && mContent?.imageMessage && msg.key?.id) {
+                    recentImages.set(msg.key.id, msg);
+                    if (recentImages.size > 100) recentImages.delete(recentImages.keys().next().value);
+                }
+
                 // Push ke inbox buffer
                 inboxMessages.unshift(msgData);
                 if (inboxMessages.length > MAX_INBOX) {
@@ -1302,6 +1308,22 @@ app.post('/api/send', async (req, res) => {
             success: false,
             message: 'Gagal mengirim pesan: ' + (err?.message || String(err))
         });
+    }
+});
+
+// ── Unduh gambar pesan grup (foto label/barcode ONT untuk asisten AI) ──
+const recentImages = new Map();
+
+/** POST /api/media - { message_id } → { mimetype, base64 } (maks 5 MB, hanya 100 gambar grup terakhir) */
+app.post('/api/media', async (req, res) => {
+    const msg = recentImages.get(String(req.body.message_id || ''));
+    if (!msg) return res.status(404).json({ success: false, message: 'Gambar tidak ditemukan (sudah lama atau bukan gambar grup).' });
+    try {
+        const buffer = await Baileys.downloadMediaMessage(msg, 'buffer', {}, { reuploadRequest: sock?.updateMediaMessage });
+        if (buffer.length > 5 * 1024 * 1024) return res.status(413).json({ success: false, message: 'Gambar terlalu besar (maks 5 MB).' });
+        res.json({ success: true, mimetype: msg.message?.imageMessage?.mimetype || 'image/jpeg', base64: buffer.toString('base64') });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Gagal mengunduh gambar: ' + (e?.message || String(e)) });
     }
 });
 

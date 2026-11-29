@@ -132,7 +132,12 @@ class GroqClient implements LlmClient
                         'content' => json_encode($p['functionResponse']['response'] ?? [], JSON_UNESCAPED_UNICODE)];
                 }
             } else {
-                $messages[] = ['role' => 'user', 'content' => $text];
+                // Foto (inlineData) → format gambar OpenAI; butuh model Groq yang mendukung vision.
+                $images = array_values(array_filter($content['parts'] ?? [], fn ($p) => isset($p['inlineData'])));
+                $messages[] = ['role' => 'user', 'content' => $images === [] ? $text : [
+                    ['type' => 'text', 'text' => $text],
+                    ...array_map(fn ($p) => ['type' => 'image_url', 'image_url' => ['url' => 'data:'.$p['inlineData']['mimeType'].';base64,'.$p['inlineData']['data']]], $images),
+                ]];
             }
         }
 

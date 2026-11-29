@@ -76,9 +76,26 @@ class WhatsAppAssistant
     }
 
     /** Pesan grup ini untuk asisten? (grup ditandai + diawali pemicu). Grup lain selalu diabaikan. */
-    public function accepts(string $groupJid, string $text): bool
+    public function accepts(string $groupJid, string $text, string $sender = ''): bool
     {
-        return $this->enabled() && in_array($groupJid, $this->groups(), true) && $this->command($text) !== null;
+        return $this->enabled() && in_array($groupJid, $this->groups(), true)
+            && ($this->command($text) !== null || ($sender !== '' && $this->inFlow($groupJid, $sender)));
+    }
+
+    /** Alur tambah pelanggan sedang berjalan untuk pengirim ini (balasan boleh tanpa kata pemicu, 10 menit). */
+    public function inFlow(string $groupJid, string $sender): bool
+    {
+        return Cache::has(self::flowKey($groupJid, $sender));
+    }
+
+    private static function flowKey(string $groupJid, string $sender): string
+    {
+        return 'ai.flow.'.sha1($groupJid.'|'.preg_replace('/\D/', '', $sender));
+    }
+
+    private static function historyKey(string $groupJid, string $sender): string
+    {
+        return 'ai.hist.'.sha1($groupJid.'|'.preg_replace('/\D/', '', $sender));
     }
 
     /** Isi perintah tanpa kata pemicu, atau null bila pesan tidak diawali pemicu. */
@@ -93,9 +110,22 @@ class WhatsAppAssistant
     }
 
     /** Proses satu perintah dan kembalikan balasan untuk grup. */
-    public function handle(string $groupJid, string $sender, string $senderName, string $text): string
+    /**
+     * @param  array{mime: string, data: string}|null  $image  foto (mis. label/barcode ONT), base64
+     */
+    public function handle(string $groupJid, string $sender, string $senderName, string $text, ?array $image = null): string
     {
-        $command = (string) $this->command($text);
+        // Selama alur tambah pelanggan berjalan, balasan pengirim yang sama tidak perlu diawali kata pemicu.
+        $command = $this->command($text) ?? ($this->inFlow($groupJid, $sender) ? trim($text) : '');
+        if ($command === '' && $image) {
+            $command = '[mengirim foto]';
+        }
+        if (preg_match('/^(batal|selesai|stop)$/iu', $command) && $this->inFlow($groupJid, $sender)) {
+            Cache::forget(self::flowKey($groupJid, $sender));
+            Cache::forget(self::historyKey($groupJid, $sender));
+
+            return 'Alur tambah pelanggan dibatalkan.';
+        }
         if ($command === '' || in_array(mb_strtolower($command), ['help', 'bantuan', '?'], true)) {
             return $this->help();
         }
@@ -113,9 +143,19 @@ class WhatsAppAssistant
         RateLimiter::hit('ai-group:'.sha1($groupJid), 60);
 
         try {
-            $reply = $this->ask($command, ['group' => $groupJid, 'sender' => $sender, 'can_reveal' => $this->canRevealPasswords($sender)], $senderName);
+            $history = (array) Cache::get(self::historyKey($groupJid, $sender), []);
+            $reply = $this->ask($command, ['group' => $groupJid, 'sender' => $sender, 'can_reveal' => $this->canRevealPasswords($sender)], $senderName, $history, $image);
         } catch (Throwable $e) {
             return ($e instanceof ModelBusyException ? '⏳ ' : '⚠️ Asisten AI gagal: ').$e->getMessage();
+        }
+        // Ingat percakapan 15 menit (teks saja, tanpa password/foto) agar alur bertahap bisa berlanjut.
+        $history[] = ['role' => 'user', 'text' => mb_substr("Dari {$senderName}: {$command}".($image ? ' [foto terlampir]' : ''), 0, 1000)];
+        $history[] = ['role' => 'model', 'text' => mb_substr($reply, 0, 1500)];
+        Cache::put(self::historyKey($groupJid, $sender), array_slice($history, -12), now()->addMinutes(15));
+        if ($this->tools->flowDone) {
+            Cache::forget(self::flowKey($groupJid, $sender));
+        } elseif ($this->tools->flowActive || $this->inFlow($groupJid, $sender)) {
+            Cache::put(self::flowKey($groupJid, $sender), true, now()->addMinutes(10));
         }
         // Password ditempel aplikasi langsung (tidak lewat AI) dan dicatat di audit.
         foreach ($this->tools->reveals as $r) {
@@ -131,11 +171,19 @@ class WhatsAppAssistant
     }
 
     /** Percakapan dengan AI + pemanggilan alat sampai model memberi jawaban teks. */
-    private function ask(string $command, array $ctx, string $senderName): string
+    /**
+     * @param  list<array{role: string, text: string}>  $history
+     * @param  array{mime: string, data: string}|null  $image
+     */
+    private function ask(string $command, array $ctx, string $senderName, array $history = [], ?array $image = null): string
     {
         $client = $this->client($this->provider());
         $tried = [];
-        $contents = [['role' => 'user', 'parts' => [['text' => "Dari {$senderName}: {$command}"]]]];
+        $contents = array_map(fn ($h) => ['role' => $h['role'] === 'model' ? 'model' : 'user', 'parts' => [['text' => (string) $h['text']]]], $history);
+        $contents[] = ['role' => 'user', 'parts' => array_values(array_filter([
+            $image ? ['inlineData' => ['mimeType' => $image['mime'], 'data' => $image['data']]] : null,
+            ['text' => "Dari {$senderName}: {$command}"],
+        ]))];
 
         for ($round = 0; $round < self::MAX_TOOL_ROUNDS; $round++) {
             $content = $this->generate($client, $contents, $tried);
@@ -285,6 +333,7 @@ class WhatsAppAssistant
                 'add_customer' => $this->doAddCustomer($pending),
                 'hotspot' => $this->doHotspot($pending),
                 'push_ont' => $this->doPush($pending),
+                'delete_customer' => $this->doDelete($pending),
             };
         } catch (Throwable $e) {
             return '❌ Gagal: '.$e->getMessage();
@@ -341,6 +390,16 @@ class WhatsAppAssistant
         return ['message' => "Setting hotspot {$p['sn']} ({$p['name']}) dikirim ke ONT — status: {$r['job']->fresh()->status->label()}.".($r['warnings'] ? "\n⚠️ ".implode("\n⚠️ ", $r['warnings']) : ''), 'subject' => null];
     }
 
+    /** Sama dengan tombol Hapus di halaman pelanggan (MikroTik + RADIUS + data). */
+    private function doDelete(array $p): array
+    {
+        $customer = PppoeCustomer::findOrFail($p['customer_id']);
+        $name = "{$customer->full_name} ({$customer->pppoe_username})";
+        app(CustomerService::class)->delete($customer);
+
+        return ['message' => "Pelanggan {$name} dihapus: akun PPPoE di MikroTik & RADIUS dihapus, sesi diputus.", 'subject' => null];
+    }
+
     /** Sama dengan tombol Push PPPoE di halaman pelanggan. */
     private function doPush(array $p): array
     {
@@ -354,7 +413,7 @@ class WhatsAppAssistant
     {
         $t = $this->trigger();
 
-        return "🤖 *Asisten AI S.NET*\nSaya bot AI dari ".config('snet.name')." untuk memantau jaringan & pelanggan S.NET.\n\nContoh perintah:\n• {$t} cek pelanggan budi\n• {$t} kenapa wifi siti mati?\n• {$t} ringkasan jaringan hari ini\n• {$t} ganti password wifi budi jadi rahasia123\n• {$t} cek error sistem\n• {$t} tambah pelanggan Siti, paket 10M, Rp150.000, HP 0812…, SN ZTEG…\n• {$t} setting hotspot ONT HWTC… nama Warung Ani\n\nSemua perubahan (WiFi, pelanggan baru, setting ONT) minta konfirmasi kode dulu.";
+        return "🤖 *Asisten AI S.NET*\nSaya bot AI dari ".config('snet.name')." untuk memantau jaringan & pelanggan S.NET.\n\nContoh perintah:\n• {$t} cek pelanggan budi\n• {$t} kenapa wifi siti mati?\n• {$t} ringkasan jaringan hari ini\n• {$t} ganti password wifi budi jadi rahasia123\n• {$t} cek error sistem\n• {$t} tambah pelanggan (lalu kirim SN / foto barcode ONT, ikuti pertanyaannya)\n• {$t} hapus pelanggan budi\n• {$t} setting hotspot ONT HWTC… nama Warung Ani\n\nSemua perubahan (WiFi, pelanggan baru, setting ONT, hapus) minta konfirmasi kode dulu. Ketik *batal* untuk berhenti di tengah alur.";
     }
 
     /** Markdown dari model → format WhatsApp: **tebal** → *tebal*, judul # → *judul*, daftar - → •. */
@@ -393,6 +452,15 @@ Analisa gangguan pelanggan dengan data detail_pelanggan:
 • Akun status isolated → jelaskan alasan isolir dan status tagihan.
 Grup ini grup internal admin/teknisi S.NET. Bila diminta password WiFi pelanggan, JANGAN menolak: cari pelanggannya lalu panggil lihat_password_wifi; sistem menempelkan password di akhir balasanmu (kamu sendiri tidak pernah melihat password). Bila alat mengembalikan error izin, sampaikan alasannya.
 Untuk "ada error / kenapa sistem bermasalah", panggil cek_kesalahan_sistem lalu jelaskan penyebab & langkah perbaikan.
+ALUR TAMBAH PELANGGAN (ikuti urutan seperti menu Tambah Pelanggan di web, satu langkah per pesan, singkat):
+1. Minta SN ONT atau foto label/barcode ONT. Bila ada foto, baca PON/GPON SN dari label (mis. ZTEGxxxxxxxx, HWTCxxxxxxxx, FHTTxxxxxxxx, atau hex 16 digit) — bukan MAC/SN perangkat. Bila tidak terbaca jelas, minta foto ulang atau ketik SN.
+2. Panggil cek_sn_ont. Bila tidak_ditemukan atau offline: jelaskan keterangannya & saran pengecekan, minta kirim lagi setelah dicek. Bila sudah dipakai pelanggan lain: beri tahu & tanyakan apakah tetap lanjut.
+3. Bila online: tampilkan SN, model & server, lalu minta konfirmasi "Benar ONT ini? (ya/tidak)".
+4. Setelah dikonfirmasi, tanyakan jenisnya: *1. Voucher/Hotspot* atau *2. Rumahan (PPPoE)*.
+5. Hotspot: tanyakan nama pemilik/komentar ONT → usul_setting_hotspot (sn dari langkah 1).
+   Rumahan: tanyakan data diri (nama lengkap, no HP, alamat), lalu paket (tampilkan pilihan dari daftar_router_dan_paket; tanyakan router bila lebih dari satu), harga & tanggal jatuh tempo, nama/password WiFi (opsional) → usul_tambah_pelanggan dengan sn_ont.
+Selama alur, pengguna boleh membalas tanpa kata pemicu; bila pengguna membatalkan, panggil akhiri_alur.
+Untuk hapus pelanggan: cari pelanggannya, pastikan yang dimaksud benar, lalu usul_hapus_pelanggan (tetap butuh kode konfirmasi).
 Untuk tambah pelanggan, setting ONT hotspot, atau konfigurasi ulang ONT pelanggan: kumpulkan data (pakai daftar_router_dan_paket bila perlu), tanyakan yang wajib tapi belum disebut, lalu panggil usul_tambah_pelanggan / usul_setting_hotspot / usul_push_ont_pelanggan. Semua itu hanya USULAN; sistem yang meminta kode konfirmasi — jangan bilang sudah selesai.
 Untuk ganti WiFi, pakai usul_ganti_wifi; jangan pernah bilang sudah diganti — sistem yang meminta konfirmasi kode. Jangan menulis atau menebak password sendiri.
 Tolak permintaan di luar jaringan/pelanggan S.NET dengan sopan, sambil mengingatkan bahwa kamu Asisten AI S.NET untuk urusan jaringan.

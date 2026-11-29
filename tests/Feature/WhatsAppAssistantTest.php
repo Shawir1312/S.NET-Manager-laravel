@@ -10,6 +10,7 @@ use App\Models\PppoeCustomer;
 use App\Models\Router;
 use App\Models\User;
 use App\Services\Ai\AssistantTools;
+use App\Services\Ai\GroqClient;
 use App\Services\Ai\WhatsAppAssistant;
 use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Pppoe\OntWifiService;
@@ -399,5 +400,93 @@ class WhatsAppAssistantTest extends TestCase
         $this->assertSame('Router/cabang belum jelas. Pilihan: Cabang A, Cabang B.', $r['error']);
         $ok = app(AssistantTools::class)->call('usul_tambah_pelanggan', ['nama' => 'Budi', 'paket' => '10Mbps', 'harga' => 100000, 'router' => 'cabang b'], ['group' => self::GROUP, 'sender' => '1']);
         $this->assertTrue($ok['usulan_dibuat']);
+    }
+
+    public function test_sn_check_explains_not_found_offline_online_and_already_used(): void
+    {
+        GenieAcsSetting::create(['name' => 'ACS-1', 'nbi_url' => 'http://acs.test:7557', 'is_active' => true]);
+        $doc = fn (string $sn, int $minutesAgo) => ['_id' => "X-{$sn}", '_deviceId' => ['_SerialNumber' => $sn, '_Manufacturer' => 'ZTE', '_ProductClass' => 'F670L', '_OUI' => 'X'], '_lastInform' => now()->subMinutes($minutesAgo)->toIso8601String()];
+        Http::fake(function (Request $r) use ($doc) {
+            $q = urldecode($r->url());
+
+            return Http::response(match (true) {
+                str_contains($q, 'ZTEGONLINE01') => [$doc('ZTEGONLINE01', 1)],
+                str_contains($q, 'ZTEGOFFLINE1') => [$doc('ZTEGOFFLINE1', 120)],
+                default => [],
+            });
+        });
+        PppoeCustomer::factory()->for(Router::factory()->create())->create(['full_name' => 'Pak Lama', 'ont_sn' => 'ZTEGONLINE01']);
+        $tools = app(AssistantTools::class);
+        $ctx = ['group' => self::GROUP, 'sender' => '1'];
+
+        $this->assertSame('tidak_ditemukan', $tools->call('cek_sn_ont', ['sn' => 'ZTEG00000000'], $ctx)['status']);
+        $off = $tools->call('cek_sn_ont', ['sn' => 'ztegoffline1'], $ctx);
+        $this->assertSame('offline', $off['status']);
+        $this->assertStringContainsString('lampu PON', $off['saran']);
+        $on = $tools->call('cek_sn_ont', ['sn' => 'ZTEG ONLINE01'], $ctx);
+        $this->assertSame(['online', 'ZTE F670L', 'ACS-1'], [$on['status'], $on['model'], $on['server_genieacs']]);
+        $this->assertStringContainsString('Pak Lama', $on['sudah_dipakai']);
+        $this->assertTrue($tools->flowActive, 'cek SN memulai alur tambah pelanggan');
+    }
+
+    public function test_add_flow_continues_without_trigger_and_remembers_conversation(): void
+    {
+        Queue::fake();
+        $this->fakeGemini(
+            [['functionCall' => ['name' => 'cek_sn_ont', 'args' => ['sn' => 'ZTEG00000000']]]],
+            [['text' => 'SN tidak ditemukan. Benar ONT ini?']],
+            [['text' => 'Pilih jenis: 1. Voucher/Hotspot atau 2. Rumahan.']],
+        );
+        Http::fake(['*/devices/*' => Http::response([])]);
+        $a = app(WhatsAppAssistant::class);
+        $a->handle(self::GROUP, '6281', 'Teknisi A', '/ai tambah pelanggan ZTEG00000000');
+
+        // Balasan berikutnya dari pengirim yang sama tanpa "/ai" diterima; pengirim lain tidak.
+        $this->assertTrue(app(WhatsAppAssistant::class)->accepts(self::GROUP, 'ya benar', '6281'));
+        $this->assertFalse(app(WhatsAppAssistant::class)->accepts(self::GROUP, 'ya benar', '6289'));
+        $this->webhook(['text' => 'ya benar', 'sender_phone' => '6281'])->assertJson(['queued' => 'assistant']);
+
+        app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'Teknisi A', 'ya benar');
+        $last = collect(Http::recorded())->map(fn ($r) => $r[0])->filter(fn (Request $r) => str_contains($r->url(), 'generativelanguage'))->last();
+        $texts = collect($last['contents'])->flatMap(fn ($c) => array_column($c['parts'], 'text'))->implode(' | ');
+        $this->assertStringContainsString('tambah pelanggan ZTEG00000000', $texts, 'riwayat percakapan ikut dikirim');
+        $this->assertStringContainsString('ya benar', $texts);
+
+        $this->assertSame('Alur tambah pelanggan dibatalkan.', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'Teknisi A', 'batal'));
+        $this->assertFalse(app(WhatsAppAssistant::class)->inFlow(self::GROUP, '6281'));
+    }
+
+    public function test_photo_of_barcode_is_downloaded_and_sent_to_ai(): void
+    {
+        Http::fake(['*/api/media' => Http::response(['success' => true, 'mimetype' => 'image/jpeg', 'base64' => base64_encode('JPEGDATA')])]);
+        $this->fakeGemini([['text' => 'SN terbaca: HWTC79FC699D']]);
+
+        (new HandleWaAssistantMessage(self::GROUP, '6281', 'A', '/ai cek sn ini', 'IMG1', '', true))
+            ->handle(app(WhatsAppAssistant::class), app(WaServiceClient::class));
+
+        $gemini = collect(Http::recorded())->map(fn ($r) => $r[0])->first(fn (Request $r) => str_contains($r->url(), 'generativelanguage'));
+        $this->assertSame(['mimeType' => 'image/jpeg', 'data' => base64_encode('JPEGDATA')], $gemini['contents'][0]['parts'][0]['inlineData']);
+        // Format Groq: gambar jadi image_url data URI.
+        $msgs = GroqClient::toMessages([['role' => 'user', 'parts' => [['inlineData' => ['mimeType' => 'image/png', 'data' => 'AAA']], ['text' => 'baca']]]]);
+        $this->assertSame('data:image/png;base64,AAA', $msgs[0]['content'][1]['image_url']['url']);
+    }
+
+    public function test_delete_customer_only_after_confirmation(): void
+    {
+        $fake = app(MikrotikConnector::class);
+        $router = Router::factory()->create();
+        User::factory()->admin()->create();
+        $c = PppoeCustomer::factory()->for($router)->create(['full_name' => 'Budi Hapus', 'pppoe_username' => 'budihapus@snet']);
+        $fake->secrets['budihapus@snet'] = ['name' => 'budihapus@snet'];
+
+        $tools = app(AssistantTools::class);
+        $r = $tools->call('usul_hapus_pelanggan', ['id' => $c->id], ['group' => self::GROUP, 'sender' => '1']);
+        $this->assertStringContainsString('HAPUS pelanggan *Budi Hapus*', $r['ringkasan']);
+        $this->assertModelExists($c);
+
+        $ok = app(WhatsAppAssistant::class)->handle(self::GROUP, '1', 'Admin', '/ai ya '.$tools->proposals[0]['code']);
+        $this->assertStringStartsWith('✅ Pelanggan Budi Hapus (budihapus@snet) dihapus', $ok);
+        $this->assertModelMissing($c);
+        $this->assertArrayNotHasKey('budihapus@snet', $fake->secrets);
     }
 }
