@@ -365,8 +365,14 @@ class WhatsAppAssistantTest extends TestCase
         $fake = app(MikrotikConnector::class);
         $router = Router::factory()->create(['name' => 'MT-PUSAT', 'status' => 'active']);
         User::factory()->admin()->create();
+
+        // Paket diambil langsung dari MikroTik (bukan dari pelanggan yang sudah ada).
+        $pk = app(AssistantTools::class)->call('daftar_router_dan_paket', [], ['group' => self::GROUP, 'sender' => '1']);
+        $this->assertSame(['default', '10Mbps'], $pk['router'][0]['paket_pppoe'], 'profil isolir tidak ditawarkan');
+        $bad = app(AssistantTools::class)->call('usul_tambah_pelanggan', ['nama' => 'Andi', 'paket' => '50Mbps', 'harga' => 1], ['group' => self::GROUP, 'sender' => '1']);
+        $this->assertSame('Paket "50Mbps" tidak ada di MikroTik MT-PUSAT. Paket tersedia: default, 10Mbps.', $bad['error']);
         $this->fakeGemini(
-            [['functionCall' => ['name' => 'usul_tambah_pelanggan', 'args' => ['nama' => 'Siti Aminah', 'paket' => '10Mbps', 'harga' => 150000, 'jatuh_tempo' => 5, 'password_wifi' => 'wifisiti99']]]],
+            [['functionCall' => ['name' => 'usul_tambah_pelanggan', 'args' => ['nama' => 'Siti Aminah', 'paket' => '10 mbps', 'harga' => 150000, 'jatuh_tempo' => 5, 'password_wifi' => 'wifisiti99']]]],
             [['text' => 'Siap, usulan pelanggan baru sudah saya buat.']],
         );
 
@@ -391,7 +397,7 @@ class WhatsAppAssistantTest extends TestCase
         Router::factory()->create(['name' => 'Cabang B', 'status' => 'active']);
         $r = app(AssistantTools::class)->call('usul_tambah_pelanggan', ['nama' => 'Budi', 'paket' => '10M', 'harga' => 100000], ['group' => self::GROUP, 'sender' => '1']);
         $this->assertSame('Router/cabang belum jelas. Pilihan: Cabang A, Cabang B.', $r['error']);
-        $ok = app(AssistantTools::class)->call('usul_tambah_pelanggan', ['nama' => 'Budi', 'paket' => '10M', 'harga' => 100000, 'router' => 'cabang b'], ['group' => self::GROUP, 'sender' => '1']);
+        $ok = app(AssistantTools::class)->call('usul_tambah_pelanggan', ['nama' => 'Budi', 'paket' => '10Mbps', 'harga' => 100000, 'router' => 'cabang b'], ['group' => self::GROUP, 'sender' => '1']);
         $this->assertTrue($ok['usulan_dibuat']);
     }
 }

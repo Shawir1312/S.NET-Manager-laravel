@@ -12,6 +12,7 @@ use App\Models\PppoePayment;
 use App\Models\Router;
 use App\Models\Voucher;
 use App\Services\GenieACS\GenieACSService;
+use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Network\NetworkMapData;
 use App\Services\ONT\HotspotOntSetup;
 use App\Services\ONT\OntLookupService;
@@ -388,8 +389,12 @@ class AssistantTools
     private function routersAndPackages(): array
     {
         return [
-            'router' => Router::orderBy('name')->get(['id', 'name', 'status'])->map(fn ($r) => ['id' => $r->id, 'nama' => $r->name, 'status' => $r->status])->all(),
-            'paket_pppoe_terpakai' => PppoeCustomer::where('profile', '!=', '')->distinct()->orderBy('profile')->pluck('profile')->all(),
+            // Paket PPPoE = profil PPP langsung di MikroTik tiap router (sama dengan menu Paket PPPoE).
+            'router' => Router::orderBy('name')->get()->map(fn (Router $r) => [
+                'id' => $r->id, 'nama' => $r->name, 'status' => $r->status, 'koneksi' => $r->connectionState(),
+                'paket_pppoe' => $this->profilesOf($r) ?? 'tidak bisa dibaca (router tidak terhubung)',
+            ])->all(),
+            'paket_pppoe_dipakai_pelanggan' => PppoeCustomer::where('profile', '!=', '')->distinct()->orderBy('profile')->pluck('profile')->all(),
             'template_hotspot' => ConfigurationTemplate::where('service_type', 'bridge')->orderByDesc('is_default')->orderBy('name')->get(['id', 'name', 'is_default'])
                 ->map(fn ($t) => ['id' => $t->id, 'nama' => $t->name, 'default' => $t->is_default])->all(),
         ];
@@ -416,6 +421,7 @@ class AssistantTools
             ! $router => 'Router/cabang belum jelas. Pilihan: '.$routers->pluck('name')->implode(', ').'.',
             blank($a['paket'] ?? null) => 'Paket/profil PPPoE wajib diisi (lihat daftar_router_dan_paket).',
             ! $free && ! is_numeric($a['harga'] ?? null) => 'Harga bulanan wajib diisi (angka), atau tandai gratis.',
+            ($profiles = $this->profilesOf($router)) !== null && ! $this->matchProfile($profiles, (string) $a['paket']) => "Paket \"{$a['paket']}\" tidak ada di MikroTik {$router->name}. Paket tersedia: ".(implode(', ', $profiles) ?: '(kosong — buat dulu di menu Paket PPPoE)').'.',
             $wifiPass !== null && (strlen($wifiPass) < 8 || strlen($wifiPass) > 63) => 'Password WiFi harus 8-63 karakter.',
             default => null,
         };
@@ -433,7 +439,7 @@ class AssistantTools
         $sn = strtoupper(preg_replace('/\s+/', '', (string) ($a['sn_ont'] ?? '')));
         $data = [
             'router_id' => $router->id, 'full_name' => $name, 'phone' => $phone, 'address' => $a['alamat'] ?? null, 'notes' => 'Ditambahkan lewat Asisten AI WhatsApp',
-            'pppoe_username' => $username, 'profile' => (string) $a['paket'], 'monthly_price' => $free ? 0 : (int) $a['harga'], 'is_free' => $free,
+            'pppoe_username' => $username, 'profile' => isset($profiles) && $profiles !== null ? $this->matchProfile($profiles, (string) $a['paket']) : (string) $a['paket'], 'monthly_price' => $free ? 0 : (int) $a['harga'], 'is_free' => $free,
             'due_day' => max(1, min(28, (int) ($a['jatuh_tempo'] ?? 1))), 'status' => 'active',
             'ont_sn' => $sn, 'ont_vlan' => filled($a['vlan'] ?? null) ? (int) $a['vlan'] : null,
             'ont_wifi_ssid' => filled($a['nama_wifi'] ?? null) ? mb_substr((string) $a['nama_wifi'], 0, 32) : null,
@@ -445,6 +451,25 @@ class AssistantTools
             .($data['ont_wifi_ssid'] ? "\n• Nama WiFi: {$data['ont_wifi_ssid']}" : '').($wifiPass ? "\n• Password WiFi: ".self::mask($wifiPass) : '');
 
         return $this->propose('add_customer', ['data' => $data, 'wifi_password' => $wifiPass ? encrypt($wifiPass) : null], $summary, $ctx);
+    }
+
+    /** @return list<string>|null profil PPP di MikroTik (tanpa default-encryption & profil isolir); null bila router tidak bisa dihubungi */
+    private function profilesOf(Router $router): ?array
+    {
+        $list = rescue(fn () => app(MikrotikConnector::class)->with($router, fn ($api) => $api->pppProfiles()), null, report: false);
+
+        // Profil isolir (Pengaturan PPPoE) bukan paket jualan.
+        $isolir = app(SnetSettings::class)->get('pppoe', 'isolir_profile', 'isolir');
+
+        return $list === null ? null : array_values(array_diff($list, ['default-encryption', $isolir]));
+    }
+
+    /** Nama paket persis seperti di MikroTik (cocok tanpa beda huruf besar/kecil & spasi), atau null. */
+    private function matchProfile(array $profiles, string $wanted): ?string
+    {
+        $norm = fn (string $v) => preg_replace('/\s+/', '', mb_strtolower($v));
+
+        return collect($profiles)->first(fn ($p) => $norm($p) === $norm($wanted));
     }
 
     /**
