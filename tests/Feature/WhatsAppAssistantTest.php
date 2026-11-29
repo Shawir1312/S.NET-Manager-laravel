@@ -135,6 +135,10 @@ class WhatsAppAssistantTest extends TestCase
         $this->assertSame('/bot', $assistant->trigger());
         $this->assertSame(['0812111', '62813'], $assistant->adminNumbers());
 
+        // Format key baru Google (AQ.… dengan titik) juga diterima, dengan spasi di ujung dibuang.
+        $this->actingAs($admin)->put('/whatsapp/asisten-ai', ['ai_gemini_key' => '  AQ.Ab8Test_key-123.xyz ', 'ai_model' => 'gemini-2.5-flash', 'ai_trigger' => '/ai'])->assertSessionHasNoErrors();
+        $this->assertSame('AQ.Ab8Test_key-123.xyz', app(SnetSettings::class)->secret('pppoe', 'ai_gemini_key'));
+
         $this->actingAs(User::factory()->teknisi()->create())->get('/whatsapp/asisten-ai')->assertForbidden();
     }
 }

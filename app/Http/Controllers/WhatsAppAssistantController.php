@@ -34,7 +34,7 @@ class WhatsAppAssistantController extends Controller
         Gate::authorize('manage-settings');
         $d = $request->validate([
             'ai_enabled' => ['sometimes', 'boolean'],
-            'ai_gemini_key' => ['nullable', 'string', 'max:200', 'regex:/^[A-Za-z0-9_\-]+$/'],
+            'ai_gemini_key' => ['nullable', 'string', 'max:200', 'regex:/^[A-Za-z0-9._\-]+$/'], // format lama AIza… dan baru AQ.…
             'ai_model' => ['required', 'string', 'max:60', 'regex:/^[a-z0-9.\-]+$/'],
             'ai_trigger' => ['required', 'string', 'max:20', 'regex:/^\S+$/u'],
             'ai_groups' => ['array'], 'ai_groups.*' => ['string', 'max:100', 'regex:/@g\.us$/'],
