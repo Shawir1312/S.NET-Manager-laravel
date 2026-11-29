@@ -9,13 +9,13 @@ use RuntimeException;
 
 /**
  * Klien Groq (console.groq.com, ada paket gratis) lewat API kompatibel OpenAI, dengan tool calling.
- * Menerjemahkan percakapan format Gemini ⇄ format OpenAI supaya asisten tidak perlu tahu bedanya.
+ * Menerjemahkan percakapan format internal (role + parts) ⇄ format OpenAI supaya asisten tidak perlu tahu bedanya.
  */
 class GroqClient implements LlmClient
 {
     public const DEFAULT_MODEL = 'openai/gpt-oss-120b';
 
-    private const BASE = 'https://api.groq.com/openai/v1';
+    public const BASE = 'https://api.groq.com/openai/v1';
 
     public function __construct(private readonly string $apiKey, private readonly string $model) {}
 
@@ -138,7 +138,7 @@ class GroqClient implements LlmClient
     }
 
     /**
-     * Percakapan format Gemini → pesan OpenAI.
+     * Percakapan format internal → pesan OpenAI.
      *
      * @param  list<array<string, mixed>>  $contents
      * @return list<array<string, mixed>>
@@ -174,7 +174,7 @@ class GroqClient implements LlmClient
         return $messages;
     }
 
-    /** Skema gaya Gemini (OBJECT/STRING, properties kosong = stdClass) → JSON Schema huruf kecil. */
+    /** Skema gaya internal (OBJECT/STRING, properties kosong = stdClass) → JSON Schema huruf kecil. */
     public static function schema(mixed $s): mixed
     {
         if (! is_array($s)) {

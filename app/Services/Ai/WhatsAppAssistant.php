@@ -28,12 +28,8 @@ class WhatsAppAssistant
 {
     private const MAX_TOOL_ROUNDS = 6;
 
-    /** Bawaan Gemini; bila Google menolak model ini (404), model flash terbaru dipilih otomatis dari daftar model key. */
-    public const DEFAULT_MODEL = 'gemini-3.8-flash';
-
-    /** Provider AI: key (terenkripsi) & model per provider di pengaturan pppoe. */
+    /** Provider AI (hanya Groq): key (terenkripsi) & model di pengaturan pppoe. */
     public const PROVIDERS = [
-        'gemini' => ['label' => 'Google Gemini', 'key' => 'ai_gemini_key', 'model' => 'ai_model', 'default' => self::DEFAULT_MODEL],
         'groq' => ['label' => 'Groq (gratis)', 'key' => 'ai_groq_key', 'model' => 'ai_groq_model', 'default' => GroqClient::DEFAULT_MODEL],
     ];
 
@@ -204,7 +200,7 @@ class WhatsAppAssistant
 
     /**
      * Satu putaran dengan cadangan: model dipensiunkan → pindah permanen ke model terbaik provider itu;
-     * model sibuk → model lain di provider yang sama, lalu provider lain (bila key-nya ada), untuk perintah ini saja.
+     * model sibuk → model Groq lain, untuk perintah ini saja.
      *
      * @param  list<array<string, mixed>>  $contents
      * @param  list<string>  $tried  provider:model yang sudah gagal (dipakai lintas putaran)
@@ -233,12 +229,10 @@ class WhatsAppAssistant
         }
     }
 
-    /** Provider utama: gemini atau groq. */
+    /** Provider AI: hanya Groq. */
     public function provider(): string
     {
-        $p = $this->settings->get('pppoe', 'ai_provider', 'gemini');
-
-        return array_key_exists($p, self::PROVIDERS) ? $p : 'gemini';
+        return 'groq';
     }
 
     public function hasKey(string $provider): bool
@@ -258,12 +252,12 @@ class WhatsAppAssistant
         $key = (string) $this->settings->secret('pppoe', self::PROVIDERS[$provider]['key']);
         $model ??= $this->model($provider);
 
-        return $provider === 'groq' ? new GroqClient($key, $model) : new GeminiClient($key, $model);
+        return new GroqClient($key, $model);
     }
 
     private function providerOf(LlmClient $client): string
     {
-        return $client instanceof GroqClient ? 'groq' : 'gemini';
+        return 'groq';
     }
 
     private function label(LlmClient $client): string
@@ -283,7 +277,7 @@ class WhatsAppAssistant
     private function switchModel(string $provider): ?LlmClient
     {
         $models = $this->client($provider)->models();
-        $best = $provider === 'groq' ? GroqClient::bestModel($models) : GeminiClient::bestModel($models);
+        $best = GroqClient::bestModel($models);
         $old = $this->model($provider);
         if (! $best || $best === $old) {
             return null;
@@ -294,7 +288,7 @@ class WhatsAppAssistant
         return $this->client($provider, $best);
     }
 
-    /** Cadangan saat sibuk: model lain di provider utama, lalu model utama provider lain (bila key-nya ada). */
+    /** Cadangan saat sibuk: model Groq lain untuk perintah ini saja. */
     private function fallbackClient(array $tried): ?LlmClient
     {
         $primary = $this->provider();
@@ -304,7 +298,7 @@ class WhatsAppAssistant
             }
             $candidates = [$this->model($provider)];
             $models = $this->availableModels($provider);
-            $candidates[] = $provider === 'groq' ? GroqClient::fallbackModel($models, $this->model($provider)) : GeminiClient::fallbackModel($models, $this->model($provider));
+            $candidates[] = GroqClient::fallbackModel($models, $this->model($provider));
             foreach (array_filter($candidates) as $model) {
                 if (! in_array("{$provider}:{$model}", $tried, true)) {
                     return $this->client($provider, $model);

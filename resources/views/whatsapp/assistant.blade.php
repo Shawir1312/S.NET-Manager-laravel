@@ -1,6 +1,6 @@
 @extends('layouts.app')
 @section('title', 'Asisten AI WhatsApp')
-@section('subtitle', 'Tanya kondisi pelanggan & jaringan, analisa gangguan, dan ganti WiFi dari grup WhatsApp yang ditandai (Google Gemini).')
+@section('subtitle', 'Tanya kondisi pelanggan & jaringan, analisa gangguan, dan ganti WiFi dari grup WhatsApp yang ditandai (Groq).')
 @section('content')
 @include('partials.errors')
 <div class="row g-4">
@@ -14,17 +14,9 @@
                     <label class="form-check-label fw-semibold" for="aiEnabled">Aktifkan asisten AI di grup WhatsApp</label>
                 </div>
 
-                <div class="form-label fw-semibold">Provider AI utama</div>
-                @foreach ($providers as $id => $p)
-                    <div class="form-check form-check-inline">
-                        <input class="form-check-input" type="radio" name="ai_provider" value="{{ $id }}" id="prov_{{ $id }}" @checked(old('ai_provider', $provider) === $id)>
-                        <label class="form-check-label" for="prov_{{ $id }}">{{ $p['label'] }} @if ($p['hasKey'])<span class="badge text-bg-success">key ada</span>@endif</label>
-                    </div>
-                @endforeach
-                <div class="form-text mb-2">Bila provider utama sibuk/kena batas, asisten otomatis memakai model lain lalu provider satunya (bila key-nya diisi).</div>
+                <div class="form-text mb-2">Bila model sibuk/kena batas, asisten otomatis memakai model Groq lain.</div>
 
                 @php($hints = [
-                    'gemini' => ['aistudio.google.com → Get API key. Langganan Google AI Plus/Pro tidak termasuk API; key ini memakai kuota API (Free tier bila billing belum aktif).', 'AIza... / AQ...'],
                     'groq' => ['console.groq.com → API Keys → Create API Key. Gratis tanpa kartu kredit (±30 permintaan/menit, ±1.000/hari).', 'gsk_...'],
                 ])
                 @foreach ($providers as $id => $p)
@@ -40,7 +32,7 @@
                         <input class="form-control font-monospace" id="model_{{ $id }}" name="{{ $p['model'] }}" list="models_{{ $id }}" value="{{ old($p['model'], $p['current']) }}">
                         <datalist id="models_{{ $id }}">@foreach ($p['models'] as $m)<option value="{{ $m }}">@endforeach</datalist>
                         @if ($p['models'] !== [] && ! in_array($p['current'], $p['models'], true))
-                            <div class="form-text text-warning"><i class="bi bi-exclamation-triangle"></i> <code>{{ $p['current'] }}</code> tidak ada di daftar model key ini. Disarankan: <code>{{ $id === 'groq' ? \App\Services\Ai\GroqClient::bestModel($p['models']) : \App\Services\Ai\GeminiClient::bestModel($p['models']) }}</code>.</div>
+                            <div class="form-text text-warning"><i class="bi bi-exclamation-triangle"></i> <code>{{ $p['current'] }}</code> tidak ada di daftar model key ini. Disarankan: <code>{{ \App\Services\Ai\GroqClient::bestModel($p['models']) }}</code>.</div>
                         @endif
                         <div class="form-text">{{ count($p['models']) ? count($p['models']).' model tersedia untuk key ini.' : 'Isi key dulu untuk melihat daftar model.' }} Bawaan: <code>{{ $p['default'] }}</code>.</div>
                     </div>
@@ -79,7 +71,7 @@
                     <input class="form-check-input" type="checkbox" role="switch" name="ai_show_wifi_pass" value="1" id="aiShowPass" @checked(old('ai_show_wifi_pass', $s['ai_show_wifi_pass'] ?? '1') === '1')>
                     <label class="form-check-label" for="aiShowPass">Boleh menampilkan password WiFi pelanggan di grup (mis. <code>{{ $trigger }} password wifi budi</code>)</label>
                 </div>
-                <div class="form-text">Password ditempel langsung oleh aplikasi, <strong>tidak dikirim ke Gemini/Groq</strong>, dan setiap permintaan tercatat di Audit Log.</div>
+                <div class="form-text">Password ditempel langsung oleh aplikasi, <strong>tidak dikirim ke Groq</strong>, dan setiap permintaan tercatat di Audit Log.</div>
             </div>
             <div class="card-footer d-flex justify-content-end"><button class="btn btn-primary"><i class="bi bi-save me-1"></i>Simpan</button></div>
         </form>
@@ -104,7 +96,7 @@
                 <ul class="ps-3 mb-0">
                     <li>AI hanya membaca data lewat alat yang disediakan: cari & detail pelanggan, ringkasan jaringan & ONT. Password PPPoE/WiFi/portal tidak pernah dikirim ke AI — password WiFi yang diminta admin ditempel oleh aplikasi sendiri.</li>
                     <li>Ganti WiFi tidak langsung dijalankan: bot memberi kode, lalu dibalas <code>{{ $trigger }} ya KODE</code> dalam 10 menit.</li>
-                    <li>Data pelanggan yang ditanyakan dikirim ke Google (Gemini API). Di paket gratis AI Studio, Google dapat memakai data itu untuk peningkatan layanan — pakai billing bila tidak mau.</li>
+                    <li>Data pelanggan yang ditanyakan dikirim ke Groq untuk diproses AI.</li>
                     <li>Semua perintah & perubahan tercatat di Audit Log.</li>
                 </ul>
             </div>

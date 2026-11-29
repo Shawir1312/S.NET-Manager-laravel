@@ -36,19 +36,23 @@ class WhatsAppAssistantTest extends TestCase
         parent::setUp();
         $this->app->instance(MikrotikConnector::class, new FakeMikrotik);
         app(SnetSettings::class)->put('pppoe', [
-            'ai_enabled' => '1', 'ai_gemini_key' => 'AIzaTESTKEY', 'ai_model' => 'gemini-2.5-flash', 'ai_trigger' => '/ai',
+            'ai_enabled' => '1', 'ai_groq_key' => 'gsk_TESTKEY', 'ai_groq_model' => 'openai/gpt-oss-120b', 'ai_trigger' => '/ai',
             'ai_groups' => json_encode([self::GROUP]), 'ai_admin_numbers' => '',
         ]);
     }
 
-    /** Gemini palsu: tiap panggilan generateContent mengambil balasan berikutnya dari antrean. */
-    private function fakeGemini(array ...$replies): void
+    /** Groq palsu: tiap panggilan chat/completions mengambil balasan berikutnya (parts: text / functionCall) dari antrean. */
+    private function fakeAi(array ...$replies): void
     {
         $seq = Http::sequence();
-        foreach ($replies as $parts) {
-            $seq->push(['candidates' => [['content' => ['role' => 'model', 'parts' => $parts]]]]);
+        foreach ($replies as $i => $parts) {
+            $text = implode("\n", array_column($parts, 'text'));
+            $calls = array_map(fn ($p, $j) => ['id' => "call_{$i}_{$j}", 'type' => 'function', 'function' => [
+                'name' => $p['functionCall']['name'], 'arguments' => json_encode((object) ($p['functionCall']['args'] ?? [])),
+            ]], $fc = array_values(array_filter($parts, fn ($p) => isset($p['functionCall']))), array_keys($fc));
+            $seq->push(['choices' => [['message' => array_filter(['role' => 'assistant', 'content' => $text ?: null, 'tool_calls' => $calls ?: null])]]]);
         }
-        Http::fake(['generativelanguage.googleapis.com/*' => $seq, '*' => Http::response(['success' => true])]);
+        Http::fake([GroqClient::BASE.'/chat/completions' => $seq, '*' => Http::response(['success' => true])]);
     }
 
     private function webhook(array $data, array $server = [])
@@ -77,11 +81,11 @@ class WhatsAppAssistantTest extends TestCase
         $this->webhook([])->assertJson(['skipped' => 'group']);
     }
 
-    public function test_assistant_uses_tools_and_never_sends_passwords_to_gemini(): void
+    public function test_assistant_uses_tools_and_never_sends_passwords_to_ai(): void
     {
         $router = Router::factory()->create();
         PppoeCustomer::factory()->for($router)->create(['full_name' => 'Budi Santoso', 'pppoe_username' => 'budi@snet', 'ont_wifi_pass' => 'rahasia-wifi-lama']);
-        $this->fakeGemini(
+        $this->fakeAi(
             [['functionCall' => ['name' => 'cari_pelanggan', 'args' => ['kata_kunci' => 'budi']]]],
             [['text' => '*Budi Santoso* (budi@snet) sedang offline.']],
         );
@@ -89,9 +93,9 @@ class WhatsAppAssistantTest extends TestCase
         $reply = app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'Teknisi A', '/ai cek budi');
 
         $this->assertSame('*Budi Santoso* (budi@snet) sedang offline.', $reply);
-        $sent = collect(Http::recorded())->map(fn ($r) => $r[0])->filter(fn (Request $r) => str_contains($r->url(), 'generativelanguage'));
+        $sent = collect(Http::recorded())->map(fn ($r) => $r[0])->filter(fn (Request $r) => str_contains($r->url(), 'chat/completions'));
         $this->assertCount(2, $sent);
-        $this->assertSame('AIzaTESTKEY', $sent->first()->header('x-goog-api-key')[0]);
+        $this->assertSame('Bearer gsk_TESTKEY', $sent->first()->header('Authorization')[0]);
         $this->assertStringContainsString('budi@snet', json_encode($sent->last()->data()), 'hasil alat dikirim balik ke model');
         $this->assertStringNotContainsString('rahasia-wifi-lama', json_encode($sent->map->data()));
     }
@@ -100,7 +104,7 @@ class WhatsAppAssistantTest extends TestCase
     {
         $router = Router::factory()->create();
         $c = PppoeCustomer::factory()->for($router)->create(['full_name' => 'Siti', 'ont_sn' => 'ZTEGC1234567']);
-        $this->fakeGemini(
+        $this->fakeAi(
             [['functionCall' => ['name' => 'usul_ganti_wifi', 'args' => ['id' => $c->id, 'password_baru' => 'wifibaru123']]]],
             [['text' => 'Siap, saya siapkan perubahan WiFi Siti.']],
         );
@@ -130,43 +134,42 @@ class WhatsAppAssistantTest extends TestCase
         Http::fake(['*/api/groups' => Http::response(['groups' => [['jid' => self::GROUP, 'subject' => 'Teknisi S.NET'], ['jid' => '2@g.us', 'subject' => 'Keluarga']]])]);
         $admin = User::factory()->admin()->create();
 
-        $this->actingAs($admin)->get('/whatsapp/asisten-ai')->assertOk()->assertSee('Teknisi S.NET')->assertSee('Keluarga')->assertDontSee('AIzaTESTKEY');
-        $this->actingAs($admin)->put('/whatsapp/asisten-ai', ['ai_enabled' => 1, 'ai_gemini_key' => 'AIzaBARU', 'ai_model' => 'gemini-2.5-flash', 'ai_trigger' => '/Bot', 'ai_groups' => ['2@g.us'], 'ai_admin_numbers' => '0812-111, 62813'])
+        $this->actingAs($admin)->get('/whatsapp/asisten-ai')->assertOk()->assertSee('Teknisi S.NET')->assertSee('Keluarga')->assertDontSee('gsk_TESTKEY');
+        $this->actingAs($admin)->put('/whatsapp/asisten-ai', ['ai_enabled' => 1, 'ai_groq_key' => 'gsk_BARU', 'ai_groq_model' => 'llama-3.3-70b-versatile', 'ai_trigger' => '/Bot', 'ai_groups' => ['2@g.us'], 'ai_admin_numbers' => '0812-111, 62813'])
             ->assertRedirect()->assertSessionHasNoErrors();
 
         $s = app(SnetSettings::class);
-        $this->assertSame('AIzaBARU', $s->secret('pppoe', 'ai_gemini_key'));
-        $this->assertNotSame('AIzaBARU', $s->get('pppoe', 'ai_gemini_key'), 'key disimpan terenkripsi');
+        $this->assertSame('gsk_BARU', $s->secret('pppoe', 'ai_groq_key'));
+        $this->assertNotSame('gsk_BARU', $s->get('pppoe', 'ai_groq_key'), 'key disimpan terenkripsi');
+        $this->assertSame('llama-3.3-70b-versatile', $s->get('pppoe', 'ai_groq_model'));
         $assistant = app(WhatsAppAssistant::class);
         $this->assertSame(['2@g.us'], $assistant->groups());
         $this->assertSame('/bot', $assistant->trigger());
         $this->assertSame(['0812111', '62813'], $assistant->adminNumbers());
 
-        // Format key baru Google (AQ.… dengan titik) juga diterima, dengan spasi di ujung dibuang.
-        $this->actingAs($admin)->put('/whatsapp/asisten-ai', ['ai_gemini_key' => '  AQ.Ab8Test_key-123.xyz ', 'ai_model' => 'gemini-2.5-flash', 'ai_trigger' => '/ai'])->assertSessionHasNoErrors();
-        $this->assertSame('AQ.Ab8Test_key-123.xyz', app(SnetSettings::class)->secret('pppoe', 'ai_gemini_key'));
+        // Spasi di ujung key dibuang; centang "hapus" menghapus key.
+        $this->actingAs($admin)->put('/whatsapp/asisten-ai', ['ai_groq_key' => '  gsk_Test-123 ', 'ai_trigger' => '/ai'])->assertSessionHasNoErrors();
+        $this->assertSame('gsk_Test-123', app(SnetSettings::class)->secret('pppoe', 'ai_groq_key'));
+        $this->actingAs($admin)->put('/whatsapp/asisten-ai', ['remove_groq_key' => 1, 'ai_trigger' => '/ai'])->assertSessionHasNoErrors();
+        $this->assertFalse(app(WhatsAppAssistant::class)->hasKey('groq'));
 
         $this->actingAs(User::factory()->teknisi()->create())->get('/whatsapp/asisten-ai')->assertForbidden();
     }
 
-    public function test_retired_model_switches_to_newest_flash_automatically(): void
+    public function test_retired_model_switches_to_best_available_model_automatically(): void
     {
-        app(SnetSettings::class)->put('pppoe', ['ai_model' => 'gemini-2.5-flash']);
+        app(SnetSettings::class)->put('pppoe', ['ai_groq_model' => 'llama3-70b-8192']);
         Http::fake([
-            'generativelanguage.googleapis.com/v1beta/models?*' => Http::response(['models' => [
-                ['name' => 'models/gemini-2.5-flash', 'supportedGenerationMethods' => ['generateContent']],
-                ['name' => 'models/gemini-3.8-flash', 'supportedGenerationMethods' => ['generateContent', 'countTokens']],
-                ['name' => 'models/gemini-3.8-flash-lite', 'supportedGenerationMethods' => ['generateContent']],
-                ['name' => 'models/text-embedding-9', 'supportedGenerationMethods' => ['embedContent']],
-            ]]),
-            'generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent' => Http::response(['error' => ['message' => 'This model models/gemini-2.5-flash is no longer available to new users.']], 404),
-            'generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent' => Http::response(['candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => 'Jaringan normal.']]]]]]),
+            GroqClient::BASE.'/models' => Http::response(['data' => [['id' => 'openai/gpt-oss-120b'], ['id' => 'whisper-large-v3']]]),
+            GroqClient::BASE.'/chat/completions' => fn (Request $r) => $r['model'] === 'llama3-70b-8192'
+                ? Http::response(['error' => ['message' => 'The model has been decommissioned.', 'code' => 'model_decommissioned']], 400)
+                : Http::response(['choices' => [['message' => ['role' => 'assistant', 'content' => 'Jaringan normal.']]]]),
         ]);
 
         $reply = app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'Teknisi A', '/ai ringkasan');
 
         $this->assertSame('Jaringan normal.', $reply);
-        $this->assertSame('gemini-3.8-flash', app(SnetSettings::class)->get('pppoe', 'ai_model'), 'model baru disimpan');
+        $this->assertSame('openai/gpt-oss-120b', app(SnetSettings::class)->get('pppoe', 'ai_groq_model'), 'model baru disimpan');
         $this->assertDatabaseHas('audit_logs', ['action' => 'ai.model_switched']);
     }
 
@@ -174,22 +177,18 @@ class WhatsAppAssistantTest extends TestCase
     private function busySetup(): array
     {
         Sleep::fake();
-        app(SnetSettings::class)->put('pppoe', ['ai_model' => 'gemini-3.8-flash']);
 
         return [
-            ['candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => 'Beres.']]]]]],
-            Http::response(['error' => ['message' => 'This model is currently experiencing high demand.']], 503),
-            Http::response(['models' => [
-                ['name' => 'models/gemini-3.8-flash', 'supportedGenerationMethods' => ['generateContent']],
-                ['name' => 'models/gemini-3.8-flash-lite', 'supportedGenerationMethods' => ['generateContent']],
-            ]]),
+            ['choices' => [['message' => ['role' => 'assistant', 'content' => 'Beres.']]]],
+            Http::response(['error' => ['message' => 'Rate limit reached.']], 429),
+            Http::response(['data' => [['id' => 'openai/gpt-oss-120b'], ['id' => 'llama-3.3-70b-versatile']]]),
         ];
     }
 
     public function test_busy_model_is_retried_without_switching(): void
     {
         [$ok, $busy] = $this->busySetup();
-        Http::fake(['*/models/gemini-3.8-flash:generateContent' => Http::sequence()->pushResponse($busy)->push($ok)]);
+        Http::fake([GroqClient::BASE.'/chat/completions' => Http::sequence()->pushResponse($busy)->push($ok)]);
 
         $this->assertSame('Beres.', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'A', '/ai ringkasan'));
         Sleep::assertSleptTimes(2); // 0 ms lalu 1 dtk
@@ -199,19 +198,18 @@ class WhatsAppAssistantTest extends TestCase
     {
         [$ok, $busy, $models] = $this->busySetup();
         Http::fake([
-            '*/v1beta/models?*' => $models,
-            '*/models/gemini-3.8-flash:generateContent' => $busy,
-            '*/models/gemini-3.8-flash-lite:generateContent' => Http::response($ok),
+            GroqClient::BASE.'/models' => $models,
+            GroqClient::BASE.'/chat/completions' => fn (Request $r) => $r['model'] === 'openai/gpt-oss-120b' ? $busy : Http::response($ok),
         ]);
 
         $this->assertSame('Beres.', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'A', '/ai ringkasan'));
-        $this->assertSame('gemini-3.8-flash', app(SnetSettings::class)->get('pppoe', 'ai_model'), 'model utama tidak diubah');
+        $this->assertSame('openai/gpt-oss-120b', app(SnetSettings::class)->get('pppoe', 'ai_groq_model'), 'model utama tidak diubah');
     }
 
     public function test_everything_busy_gives_friendly_try_later_message(): void
     {
         [, $busy, $models] = $this->busySetup();
-        Http::fake(['*/v1beta/models?*' => $models, '*:generateContent' => $busy]);
+        Http::fake([GroqClient::BASE.'/models' => $models, GroqClient::BASE.'/chat/completions' => $busy]);
 
         $this->assertSame('⏳ Server AI sedang sibuk. Coba kirim perintahnya lagi 1-2 menit lagi.', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'A', '/ai ringkasan'));
     }
@@ -220,7 +218,7 @@ class WhatsAppAssistantTest extends TestCase
     {
         $router = Router::factory()->create();
         PppoeCustomer::factory()->for($router)->create(['full_name' => 'Budi Santoso', 'pppoe_username' => 'budi@snet']);
-        app(SnetSettings::class)->put('pppoe', ['ai_provider' => 'groq', 'ai_groq_key' => 'gsk_TEST', 'ai_gemini_key' => '']);
+        app(SnetSettings::class)->put('pppoe', ['ai_groq_key' => 'gsk_TEST']);
         Http::fake(['api.groq.com/openai/v1/chat/completions' => Http::sequence()
             ->push(['choices' => [['message' => ['role' => 'assistant', 'content' => null, 'tool_calls' => [
                 ['id' => 'call_abc', 'type' => 'function', 'function' => ['name' => 'cari_pelanggan', 'arguments' => '{"kata_kunci":"budi"}']],
@@ -229,13 +227,13 @@ class WhatsAppAssistantTest extends TestCase
         ]);
 
         $assistant = app(WhatsAppAssistant::class);
-        $this->assertTrue($assistant->enabled(), 'aktif cukup dengan key provider utama');
+        $this->assertTrue($assistant->enabled(), 'aktif cukup dengan key Groq');
         $this->assertSame('Budi Santoso ditemukan.', $assistant->handle(self::GROUP, '6281', 'A', '/ai cek budi'));
 
         $sent = collect(Http::recorded())->map(fn ($r) => $r[0])->filter(fn (Request $r) => str_contains($r->url(), 'groq'))->values();
         $this->assertSame('Bearer gsk_TEST', $sent[0]->header('Authorization')[0]);
         $this->assertSame('openai/gpt-oss-120b', $sent[0]['model']);
-        $this->assertSame('object', $sent[0]['tools'][0]['function']['parameters']['type'], 'skema Gemini diubah ke JSON Schema');
+        $this->assertSame('object', $sent[0]['tools'][0]['function']['parameters']['type'], 'skema alat diubah ke JSON Schema');
         $second = $sent[1]['messages'];
         $this->assertSame('assistant', $second[2]['role']);
         $this->assertSame('call_abc', $second[2]['tool_calls'][0]['id']);
@@ -243,24 +241,9 @@ class WhatsAppAssistantTest extends TestCase
         $this->assertStringContainsString('budi@snet', $second[3]['content']);
     }
 
-    public function test_busy_gemini_falls_back_to_groq_when_its_key_is_set(): void
-    {
-        Sleep::fake();
-        app(SnetSettings::class)->put('pppoe', ['ai_provider' => 'gemini', 'ai_model' => 'gemini-3.8-flash', 'ai_groq_key' => 'gsk_TEST']);
-        Http::fake([
-            '*/v1beta/models?*' => Http::response(['models' => [['name' => 'models/gemini-3.8-flash', 'supportedGenerationMethods' => ['generateContent']]]]),
-            '*:generateContent' => Http::response(['error' => ['message' => 'high demand']], 503),
-            'api.groq.com/openai/v1/models' => Http::response(['data' => [['id' => 'openai/gpt-oss-120b'], ['id' => 'whisper-large-v3']]]),
-            'api.groq.com/openai/v1/chat/completions' => Http::response(['choices' => [['message' => ['role' => 'assistant', 'content' => 'Dijawab Groq.']]]]),
-        ]);
-
-        $this->assertSame('Dijawab Groq.', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'A', '/ai ringkasan'));
-        $this->assertSame('gemini', app(WhatsAppAssistant::class)->provider(), 'provider utama tidak diubah');
-    }
-
     public function test_job_shows_typing_then_replies_quoting_the_question(): void
     {
-        $this->fakeGemini([['text' => 'Saya Asisten AI S.NET.']]);
+        $this->fakeAi([['text' => 'Saya Asisten AI S.NET.']]);
         Http::fake(['*/api/typing' => Http::response(['success' => true]), '*/api/send' => Http::response(['success' => true])]);
 
         (new HandleWaAssistantMessage(self::GROUP, '6281', 'Teknisi A', '/ai kamu siapa?', 'MSGID123', '6281@s.whatsapp.net'))
@@ -275,7 +258,7 @@ class WhatsAppAssistantTest extends TestCase
             [$send['phone'], $send['message'], $send['quoted_id'], $send['quoted_participant'], $send['quoted_text']]);
 
         // Model diberi tahu identitasnya sebagai Asisten AI S.NET milik perusahaan.
-        $prompt = collect(Http::recorded())->map(fn ($r) => $r[0])->first(fn (Request $r) => str_contains($r->url(), 'generativelanguage'))['systemInstruction']['parts'][0]['text'];
+        $prompt = collect(Http::recorded())->map(fn ($r) => $r[0])->first(fn (Request $r) => str_contains($r->url(), 'chat/completions'))['messages'][0]['content'];
         $this->assertStringContainsString('Asisten AI S.NET', $prompt);
         $this->assertStringContainsString(config('snet.company'), $prompt);
     }
@@ -324,8 +307,8 @@ class WhatsAppAssistantTest extends TestCase
     {
         $router = Router::factory()->create();
         $c = PppoeCustomer::factory()->for($router)->create(['full_name' => 'Budi', 'ont_wifi_ssid' => 'S.NET - Budi', 'ont_wifi_pass' => 'RahasiaBudi99']);
-        // 4 pertanyaan x (panggil alat lalu jawab) = 8 balasan Gemini, diantrekan sekaligus.
-        $this->fakeGemini(...array_merge(...array_fill(0, 4, [
+        // 4 pertanyaan x (panggil alat lalu jawab) = 8 balasan AI, diantrekan sekaligus.
+        $this->fakeAi(...array_merge(...array_fill(0, 4, [
             [['functionCall' => ['name' => 'lihat_password_wifi', 'args' => ['id' => $c->id]]]],
             [['text' => 'Ini data WiFi Budi.']],
         ])));
@@ -372,7 +355,7 @@ class WhatsAppAssistantTest extends TestCase
         $this->assertSame(['default', '10Mbps'], $pk['router'][0]['paket_pppoe'], 'profil isolir tidak ditawarkan');
         $bad = app(AssistantTools::class)->call('usul_tambah_pelanggan', ['nama' => 'Andi', 'paket' => '50Mbps', 'harga' => 1], ['group' => self::GROUP, 'sender' => '1']);
         $this->assertSame('Paket "50Mbps" tidak ada di MikroTik MT-PUSAT. Paket tersedia: default, 10Mbps.', $bad['error']);
-        $this->fakeGemini(
+        $this->fakeAi(
             [['functionCall' => ['name' => 'usul_tambah_pelanggan', 'args' => ['nama' => 'Siti Aminah', 'paket' => '10 mbps', 'harga' => 150000, 'jatuh_tempo' => 5, 'password_wifi' => 'wifisiti99']]]],
             [['text' => 'Siap, usulan pelanggan baru sudah saya buat.']],
         );
@@ -432,7 +415,7 @@ class WhatsAppAssistantTest extends TestCase
     public function test_add_flow_continues_without_trigger_and_remembers_conversation(): void
     {
         Queue::fake();
-        $this->fakeGemini(
+        $this->fakeAi(
             [['functionCall' => ['name' => 'cek_sn_ont', 'args' => ['sn' => 'ZTEG00000000']]]],
             [['text' => 'SN tidak ditemukan. Benar ONT ini?']],
             [['text' => 'Pilih jenis: 1. Voucher/Hotspot atau 2. Rumahan.']],
@@ -447,8 +430,8 @@ class WhatsAppAssistantTest extends TestCase
         $this->webhook(['text' => 'ya benar', 'sender_phone' => '6281'])->assertJson(['queued' => 'assistant']);
 
         app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'Teknisi A', 'ya benar');
-        $last = collect(Http::recorded())->map(fn ($r) => $r[0])->filter(fn (Request $r) => str_contains($r->url(), 'generativelanguage'))->last();
-        $texts = collect($last['contents'])->flatMap(fn ($c) => array_column($c['parts'], 'text'))->implode(' | ');
+        $last = collect(Http::recorded())->map(fn ($r) => $r[0])->filter(fn (Request $r) => str_contains($r->url(), 'chat/completions'))->last();
+        $texts = collect($last['messages'])->pluck('content')->filter(fn ($c) => is_string($c))->implode(' | ');
         $this->assertStringContainsString('tambah pelanggan ZTEG00000000', $texts, 'riwayat percakapan ikut dikirim');
         $this->assertStringContainsString('ya benar', $texts);
 
@@ -459,18 +442,17 @@ class WhatsAppAssistantTest extends TestCase
     public function test_photo_of_barcode_is_downloaded_and_sent_to_ai(): void
     {
         Http::fake(['*/api/media' => Http::response(['success' => true, 'mimetype' => 'image/jpeg', 'base64' => base64_encode('JPEGDATA'),
-            'codes' => [['format' => 'QRCode', 'text' => 'SN:ZTEGC1234567;MAC:AA:BB']]])]);
-        $this->fakeGemini([['text' => 'SN terbaca: HWTC79FC699D']]);
+            'codes' => [['format' => 'QRCode', 'text' => 'SN:ZTEGC1234567;MAC:AA:BB']]]),
+            GroqClient::BASE.'/models' => Http::response(['data' => [['id' => 'meta-llama/llama-4-scout-17b-16e-instruct']]])]);
+        $this->fakeAi([['text' => 'SN terbaca: HWTC79FC699D']]);
 
         (new HandleWaAssistantMessage(self::GROUP, '6281', 'A', '/ai cek sn ini', 'IMG1', '', true))
             ->handle(app(WhatsAppAssistant::class), app(WaServiceClient::class));
 
-        $gemini = collect(Http::recorded())->map(fn ($r) => $r[0])->first(fn (Request $r) => str_contains($r->url(), 'generativelanguage'));
-        $this->assertSame(['mimeType' => 'image/jpeg', 'data' => base64_encode('JPEGDATA')], $gemini['contents'][0]['parts'][0]['inlineData']);
-        $this->assertStringContainsString('Kode terbaca otomatis dari foto (akurat): QRCode: SN:ZTEGC1234567;MAC:AA:BB', $gemini['contents'][0]['parts'][1]['text'], 'hasil pembaca QR diberikan ke AI');
-        // Format Groq: gambar jadi image_url data URI.
-        $msgs = GroqClient::toMessages([['role' => 'user', 'parts' => [['inlineData' => ['mimeType' => 'image/png', 'data' => 'AAA']], ['text' => 'baca']]]]);
-        $this->assertSame('data:image/png;base64,AAA', $msgs[0]['content'][1]['image_url']['url']);
+        $chat = collect(Http::recorded())->map(fn ($r) => $r[0])->first(fn (Request $r) => str_contains($r->url(), 'chat/completions'));
+        $content = json_encode(collect($chat['messages'])->last()['content']);
+        $this->assertStringContainsString(json_encode('data:image/jpeg;base64,'.base64_encode('JPEGDATA')), $content, 'foto dikirim sebagai image_url');
+        $this->assertStringContainsString('Kode terbaca otomatis dari foto (akurat): QRCode: SN:ZTEGC1234567;MAC:AA:BB', $content, 'hasil pembaca QR diberikan ke AI');
     }
 
     public function test_delete_customer_only_after_confirmation(): void
@@ -492,9 +474,8 @@ class WhatsAppAssistantTest extends TestCase
         $this->assertArrayNotHasKey('budihapus@snet', $fake->secrets);
     }
 
-    public function test_groq_uses_vision_model_for_photos_and_falls_back_to_gemini_without_one(): void
+    public function test_groq_uses_vision_model_for_photos(): void
     {
-        app(SnetSettings::class)->put('pppoe', ['ai_provider' => 'groq', 'ai_groq_key' => 'gsk_TEST', 'ai_groq_model' => 'openai/gpt-oss-120b']);
         $photo = ['mime' => 'image/jpeg', 'data' => base64_encode('QR')];
 
         // 1) Groq punya model vision → dipakai untuk pesan berfoto.
@@ -507,17 +488,12 @@ class WhatsAppAssistantTest extends TestCase
         $this->assertSame('meta-llama/llama-4-scout-17b-16e-instruct', $chat['model']);
     }
 
-    public function test_groq_without_vision_model_hands_photo_to_gemini(): void
+    public function test_photo_without_groq_vision_model_gives_busy_message(): void
     {
         Sleep::fake();
-        app(SnetSettings::class)->put('pppoe', ['ai_provider' => 'groq', 'ai_groq_key' => 'gsk_TEST', 'ai_groq_model' => 'openai/gpt-oss-120b', 'ai_model' => 'gemini-3.8-flash']);
-        Http::fake([
-            'api.groq.com/openai/v1/models' => Http::response(['data' => [['id' => 'openai/gpt-oss-120b']]]),
-            '*/models/gemini-3.8-flash:generateContent' => Http::response(['candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => 'Dibaca Gemini.']]]]]]),
-            '*/v1beta/models?*' => Http::response(['models' => []]),
-        ]);
+        Http::fake([GroqClient::BASE.'/models' => Http::response(['data' => [['id' => 'openai/gpt-oss-120b']]])]);
 
-        $this->assertSame('Dibaca Gemini.', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'A', '/ai baca sn', ['mime' => 'image/jpeg', 'data' => 'AAA']));
+        $this->assertStringContainsString('sibuk', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'A', '/ai baca sn', ['mime' => 'image/jpeg', 'data' => 'AAA']));
         $this->assertFalse(collect(Http::recorded())->contains(fn ($r) => str_contains($r[0]->url(), 'chat/completions')), 'foto tidak dikirim ke model teks Groq');
     }
 }

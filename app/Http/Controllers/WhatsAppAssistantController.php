@@ -12,7 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
-/** Pengaturan asisten AI WhatsApp: key Gemini, model, kata pemicu, grup yang ditandai, nomor admin. */
+/** Pengaturan asisten AI WhatsApp: key Groq, model, kata pemicu, grup yang ditandai, nomor admin. */
 class WhatsAppAssistantController extends Controller
 {
     public function edit(SnetSettings $settings, WaServiceClient $wa, WhatsAppAssistant $assistant): View
@@ -22,7 +22,6 @@ class WhatsAppAssistantController extends Controller
 
         return view('whatsapp.assistant', [
             's' => $settings->all('pppoe'),
-            'provider' => $assistant->provider(),
             // Per provider: key tersimpan?, model aktif, dan daftar model yang bisa dipakai key-nya.
             'providers' => collect(WhatsAppAssistant::PROVIDERS)->map(fn ($p, $id) => $p + [
                 'hasKey' => $assistant->hasKey($id), 'current' => $assistant->model($id), 'models' => $assistant->availableModels($id),
@@ -40,36 +39,29 @@ class WhatsAppAssistantController extends Controller
         $d = $request->validate([
             'ai_enabled' => ['sometimes', 'boolean'],
             'ai_show_wifi_pass' => ['sometimes', 'boolean'],
-            'ai_provider' => ['sometimes', 'in:'.implode(',', array_keys(WhatsAppAssistant::PROVIDERS))],
-            'ai_gemini_key' => ['nullable', 'string', 'max:200', 'regex:/^[A-Za-z0-9._\-]+$/'], // format lama AIza… dan baru AQ.…
             'ai_groq_key' => ['nullable', 'string', 'max:200', 'regex:/^[A-Za-z0-9._\-]+$/'],
-            'ai_model' => ['nullable', 'string', 'max:80', 'regex:/^[a-z0-9.\-]+$/'],
             'ai_groq_model' => ['nullable', 'string', 'max:80', 'regex:/^[A-Za-z0-9.\/_\-]+$/'],
             'ai_trigger' => ['required', 'string', 'max:20', 'regex:/^\S+$/u'],
             'ai_groups' => ['array'], 'ai_groups.*' => ['string', 'max:100', 'regex:/@g\.us$/'],
             'ai_admin_numbers' => ['nullable', 'string', 'max:500', 'regex:/^[0-9,\s+\-]*$/'],
-        ], [], ['ai_gemini_key' => 'API key Gemini', 'ai_groq_key' => 'API key Groq', 'ai_trigger' => 'kata pemicu', 'ai_admin_numbers' => 'nomor admin']);
+        ], [], ['ai_groq_key' => 'API key Groq', 'ai_trigger' => 'kata pemicu', 'ai_admin_numbers' => 'nomor admin']);
 
         $values = [
             'ai_enabled' => $request->boolean('ai_enabled') ? '1' : '0',
             'ai_show_wifi_pass' => $request->boolean('ai_show_wifi_pass', true) ? '1' : '0',
-            'ai_provider' => $d['ai_provider'] ?? 'gemini',
-            'ai_model' => $d['ai_model'] ?? WhatsAppAssistant::DEFAULT_MODEL,
             'ai_groq_model' => $d['ai_groq_model'] ?? GroqClient::DEFAULT_MODEL,
             'ai_trigger' => mb_strtolower($d['ai_trigger']),
             'ai_groups' => json_encode(array_values(array_unique($d['ai_groups'] ?? []))),
             'ai_admin_numbers' => implode(',', array_filter(array_map(fn ($n) => preg_replace('/\D/', '', $n), explode(',', (string) ($d['ai_admin_numbers'] ?? ''))))),
         ];
         // Key kosong = tetap; dicentang "hapus" = dihapus.
-        foreach (['gemini' => 'ai_gemini_key', 'groq' => 'ai_groq_key'] as $p => $field) {
-            if ($request->boolean("remove_{$p}_key") || ($p === 'gemini' && $request->boolean('remove_key'))) {
-                $values[$field] = '';
-            } elseif (filled($d[$field] ?? null)) {
-                $values[$field] = $d[$field];
-            }
+        if ($request->boolean('remove_groq_key')) {
+            $values['ai_groq_key'] = '';
+        } elseif (filled($d['ai_groq_key'] ?? null)) {
+            $values['ai_groq_key'] = $d['ai_groq_key'];
         }
         $settings->put('pppoe', $values);
-        $audit->log('ai.settings_updated', null, ['enabled' => $values['ai_enabled'], 'provider' => $values['ai_provider'], 'groups' => count($d['ai_groups'] ?? [])]);
+        $audit->log('ai.settings_updated', null, ['enabled' => $values['ai_enabled'], 'groups' => count($d['ai_groups'] ?? [])]);
 
         return back()->with('status', 'Pengaturan asisten AI disimpan.');
     }

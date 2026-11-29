@@ -3,15 +3,15 @@
 namespace App\Services\Ai;
 
 /**
- * Penyedia AI untuk asisten (Gemini, Groq). Percakapan memakai format Gemini (role user/model + parts:
+ * Penyedia AI untuk asisten (Groq). Percakapan memakai format internal (role user/model + parts:
  * text / functionCall / functionResponse); klien lain menerjemahkannya sendiri.
  */
 interface LlmClient
 {
     /**
      * @param  list<array<string, mixed>>  $contents
-     * @param  list<array<string, mixed>>  $functions  deklarasi alat (skema gaya Gemini: OBJECT/STRING/INTEGER)
-     * @return array<string, mixed> balasan model dalam format Gemini (role model + parts)
+     * @param  list<array<string, mixed>>  $functions  deklarasi alat (skema gaya internal: OBJECT/STRING/INTEGER)
+     * @return array<string, mixed> balasan model dalam format internal (role model + parts)
      *
      * @throws ModelUnavailableException model tidak ada / dipensiunkan
      * @throws ModelBusyException sibuk / kena batas setelah diulang
