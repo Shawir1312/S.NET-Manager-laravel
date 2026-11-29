@@ -1,4 +1,4 @@
-@extends(request()->routeIs('field.*') ? 'layouts.field' : 'layouts.app')
+@extends('layouts.app')
 @section('title', 'Setting ONT Hotspot')
 @section('page-header')
 <div class="page-header">
@@ -102,7 +102,7 @@
     const URL_SEARCH = @json(route('api.ont.search'));
     const URL_ONLINE = @json(url('/api/ont/__ID__/check-online'));
     const URL_APPLY = @json(route('ont-hotspot.apply'));
-    const DONE_URL = @json(route(request()->routeIs('field.*') ? 'field.add' : 'customers.add'));
+    const DONE_URL = @json(route('customers.add'));
     const $ = id => document.getElementById(id);
     let device = null;
 
@@ -231,7 +231,6 @@
 
     $('btnScan').addEventListener('click', startScan);
     $('btnStopScan').addEventListener('click', stopScan);
-    // "Coba lagi" dari beranda lapangan: ?sn=... langsung dicari.
     // Dari Tambah Pelanggan / "Coba lagi": SN sudah diisi -> langkah SN diringkas, ONT langsung dicari.
     const params = new URLSearchParams(location.search), presetSn = params.get('sn');
     if (presetSn) {

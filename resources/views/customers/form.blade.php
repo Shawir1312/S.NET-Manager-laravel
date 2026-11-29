@@ -1,10 +1,9 @@
-@extends(request()->routeIs('field.*') ? 'layouts.field' : 'layouts.app')
+@extends('layouts.app')
 @section('title', $customer->exists ? 'Edit Pelanggan' : 'Tambah Pelanggan PPPoE')
 @section('content')
 @include('partials.errors')
 @php($edit = $customer->exists)
 <form method="POST" action="{{ $edit ? route('customers.update', $customer) : route('customers.store') }}" autocomplete="off" id="customerForm">
-    @if (request()->routeIs('field.*'))<input type="hidden" name="from_field" value="1">@endif
     @csrf @if ($edit) @method('PUT') @endif
     <div class="row g-3">
         <div class="col-lg-6">
@@ -14,7 +13,7 @@
                     @if ($routers->isEmpty())<div class="form-text text-danger">Belum ada router. Tambahkan di menu Router & NAS.</div>@endif</div>
                 <div class="col-12"><label class="form-label">Nama lengkap *</label><input class="form-control form-control-lg" name="full_name" id="fullName" value="{{ old('full_name', $customer->full_name) }}" required maxlength="150"></div>
                 <div class="col-md-6"><label class="form-label">No. WhatsApp</label><input class="form-control" name="phone" inputmode="tel" value="{{ old('phone', $customer->phone) }}" placeholder="08xxxxxxxxxx"></div>
-                <div class="col-md-6 field-hide"><label class="form-label">Status</label><select class="form-select" name="status">
+                <div class="col-md-6"><label class="form-label">Status</label><select class="form-select" name="status">
                     @foreach (['active' => 'Aktif', 'isolated' => 'Isolir', 'suspended' => 'Suspend'] as $v => $l)<option value="{{ $v }}" @selected(old('status', $customer->status) === $v)>{{ $l }}</option>@endforeach</select></div>
                 <div class="col-12"><label class="form-label">Alamat</label><textarea class="form-control" name="address" rows="2">{{ old('address', $customer->address) }}</textarea></div>
                 <div class="col-12"><label class="form-label">ODP</label><select class="form-select" name="odp_id" id="odpId">
@@ -22,7 +21,7 @@
                     @foreach ($odps as $o)<option value="{{ $o->id }}" data-router="{{ $o->router_id }}" @selected((int) old('odp_id', $customer->odp_id) === $o->id)>{{ $o->name }}</option>@endforeach
                 </select><div class="form-text">Untuk garis pelanggan → ODP → server di Peta Jaringan.</div></div>
                 @include('partials.geo-fields', ['lat' => $customer->latitude, 'lng' => $customer->longitude])
-                <div class="col-12 field-hide"><label class="form-label">Catatan</label><textarea class="form-control" name="notes" rows="2" placeholder="Port ODP, teknisi, dll.">{{ old('notes', $customer->notes) }}</textarea></div>
+                <div class="col-12"><label class="form-label">Catatan</label><textarea class="form-control" name="notes" rows="2" placeholder="Port ODP, teknisi, dll.">{{ old('notes', $customer->notes) }}</textarea></div>
             </div></div>
         </div>
 
@@ -32,15 +31,15 @@
                     <datalist id="profileList">@foreach ($profiles as $p)<option value="{{ $p }}">@endforeach</datalist></div>
                 <div class="col-md-6"><label class="form-label">Harga bulanan (Rp)</label><input class="form-control" type="number" min="0" name="monthly_price" id="price" value="{{ old('monthly_price', $customer->monthly_price) }}"></div>
                 <div class="col-md-6"><label class="form-label">Jatuh tempo (tgl) *</label><input class="form-control" type="number" min="1" max="28" name="due_day" value="{{ old('due_day', $customer->due_day) }}" required></div>
-                <div class="col-12 field-hide"><div class="form-check form-switch"><input type="hidden" name="is_free" value="0"><input class="form-check-input" type="checkbox" role="switch" name="is_free" value="1" id="isFree" @checked(old('is_free', $customer->is_free))><label class="form-check-label" for="isFree">Pelanggan gratis (tanpa tagihan)</label></div></div>
+                <div class="col-12"><div class="form-check form-switch"><input type="hidden" name="is_free" value="0"><input class="form-check-input" type="checkbox" role="switch" name="is_free" value="1" id="isFree" @checked(old('is_free', $customer->is_free))><label class="form-check-label" for="isFree">Pelanggan gratis (tanpa tagihan)</label></div></div>
 
                 <div class="col-12"><hr class="my-1"><div class="small fw-semibold text-body-secondary">AKUN PPPoE & PORTAL</div></div>
                 <div class="col-md-6"><label class="form-label">Username PPPoE *</label><input class="form-control font-monospace" name="pppoe_username" id="pppoeUser" value="{{ old('pppoe_username', $customer->pppoe_username) }}" required></div>
                 <div class="col-md-6"><label class="form-label">Password PPPoE {{ $edit ? '(kosong = tetap)' : '' }}</label>
                     <div class="input-group"><input class="form-control font-monospace" name="pppoe_password" id="pppoePass" value="{{ old('pppoe_password', $suggestedPassword) }}" autocomplete="new-password">
                     <button class="btn btn-outline-secondary" type="button" id="btnRandom" title="Acak"><i class="bi bi-shuffle"></i></button></div></div>
-                <div class="col-md-6 field-hide"><label class="form-label">Username portal</label><input class="form-control font-monospace" name="portal_username" id="portalUser" value="{{ old('portal_username', $customer->portal_username) }}" placeholder="= username PPPoE"></div>
-                <div class="col-md-6 field-hide"><label class="form-label">Password portal {{ $edit ? '(kosong = tetap)' : '' }}</label><input class="form-control font-monospace" name="portal_password" autocomplete="new-password" placeholder="{{ $edit ? '' : '= password PPPoE' }}"></div>
+                <div class="col-md-6"><label class="form-label">Username portal</label><input class="form-control font-monospace" name="portal_username" id="portalUser" value="{{ old('portal_username', $customer->portal_username) }}" placeholder="= username PPPoE"></div>
+                <div class="col-md-6"><label class="form-label">Password portal {{ $edit ? '(kosong = tetap)' : '' }}</label><input class="form-control font-monospace" name="portal_password" autocomplete="new-password" placeholder="{{ $edit ? '' : '= password PPPoE' }}"></div>
             </div></div>
         </div>
 
@@ -61,9 +60,9 @@
                     <div class="col-md-4"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" name="push_ont" value="1" id="pushOnt" @checked(old('push_ont', ! $edit))>
                         <label class="form-check-label fw-semibold" for="pushOnt">Konfigurasi ONT otomatis</label></div>
                         <div class="form-text">Pakai mesin provisioning (preview, backup, verifikasi, rollback).</div></div>
-                    <div class="col-md-4 field-hide"><label class="form-label">Template PPPoE</label><select class="form-select" name="pppoe_template_id"><option value="">Template default</option>
+                    <div class="col-md-4"><label class="form-label">Template PPPoE</label><select class="form-select" name="pppoe_template_id"><option value="">Template default</option>
                         @foreach ($templates->where('service_type', \App\Enums\ServiceType::Pppoe) as $t)<option value="{{ $t->id }}" @selected((int) old('pppoe_template_id') === $t->id)>{{ $t->name }}{{ filled($t->payload['hotspot'] ?? null) ? ' + Hotspot' : '' }}{{ $t->is_default ? ' (default)' : '' }}</option>@endforeach</select></div>
-                    <div class="col-md-4 field-hide d-flex align-items-end"><div class="form-text"><i class="bi bi-broadcast-pin me-1"></i>Hotspot ikut terpasang bila template PPPoE punya seksi Hotspot.</div></div>
+                    <div class="col-md-4 d-flex align-items-end"><div class="form-text"><i class="bi bi-broadcast-pin me-1"></i>Hotspot ikut terpasang bila template PPPoE punya seksi Hotspot.</div></div>
                 @endcan
                 @unless ($edit)
                     <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="send_welcome" value="1" id="sendWelcome" @checked(old('send_welcome', true))><label class="form-check-label" for="sendWelcome">Kirim WA selamat datang + akun portal</label></div></div>
@@ -73,7 +72,7 @@
     </div>
 
     <div class="d-flex gap-2 justify-content-end mt-3 position-sticky bottom-0 py-2 bg-body">
-        <a href="{{ request()->routeIs('field.*') ? route('field.home') : ($edit ? route('customers.show', $customer) : route('customers.index')) }}" class="btn btn-outline-secondary">Batal</a>
+        <a href="{{ $edit ? route('customers.show', $customer) : route('customers.index') }}" class="btn btn-outline-secondary">Batal</a>
         <button class="btn btn-primary px-4"><i class="bi bi-save"></i> Simpan</button>
     </div>
 </form>

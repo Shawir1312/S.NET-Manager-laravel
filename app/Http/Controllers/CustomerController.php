@@ -213,10 +213,10 @@ class CustomerController extends Controller
             return back()->withInput()->withErrors(['router_id' => $e->getMessage()]);
         }
 
-        // Dari aplikasi lapangan: kembali ke beranda lapangan, bukan halaman admin. Progres setting ONT tampil sebagai pop-up.
-        return ($request->boolean('from_field') ? redirect()->route('field.home') : redirect()->route('customers.show', $r['customer']))
+        // Progres setting ONT tampil sebagai pop-up di halaman pelanggan.
+        return redirect()->route('customers.show', $r['customer'])
             ->with('status', implode(' ', $r['notes']))
-            ->with('job_progress', self::progressFor($r['job'], $request->boolean('from_field') ? 'field.add' : 'customers.add'));
+            ->with('job_progress', self::progressFor($r['job'], 'customers.add'));
     }
 
     public function show(PppoeCustomer $customer): View

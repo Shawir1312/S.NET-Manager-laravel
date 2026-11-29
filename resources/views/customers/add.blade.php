@@ -1,6 +1,5 @@
-@extends(request()->routeIs('field.*') ? 'layouts.field' : 'layouts.app')
+@extends('layouts.app')
 @section('title', 'Tambah Pelanggan')
-@php($field = request()->routeIs('field.*'))
 @section('content')
 <div class="row justify-content-center">
     <div class="col-12 col-lg-7">
@@ -23,13 +22,13 @@
             <div class="card-header fw-semibold"><span class="badge bg-primary rounded-circle me-2">2</span>Pilih jenis pelanggan</div>
             <div class="card-body d-grid gap-2">
                 @can('operate')
-                <a class="btn btn-lg btn-success text-start js-go" data-url="{{ route($field ? 'field.customers.create' : 'customers.create') }}" href="{{ route($field ? 'field.customers.create' : 'customers.create') }}">
+                <a class="btn btn-lg btn-success text-start js-go" data-url="{{ route('customers.create') }}" href="{{ route('customers.create') }}">
                     <i class="bi bi-house-door me-2"></i>Pelanggan Rumahan (PPPoE)
                     <div class="small fw-normal opacity-75">Data pelanggan, paket & tagihan, akun PPPoE. Hotspot ikut bila ada di template PPPoE.</div>
                 </a>
                 @endcan
                 @can('configure-ont')
-                <a class="btn btn-lg btn-outline-primary text-start js-go" data-url="{{ route($field ? 'field.hotspot' : 'ont-hotspot.index') }}" href="{{ route($field ? 'field.hotspot' : 'ont-hotspot.index') }}">
+                <a class="btn btn-lg btn-outline-primary text-start js-go" data-url="{{ route('ont-hotspot.index') }}" href="{{ route('ont-hotspot.index') }}">
                     <i class="bi bi-broadcast-pin me-2"></i>Hotspot saja
                     <div class="small fw-normal opacity-75">Isi nama pemilik (jadi tag ONT di GenieACS), semua setting dari template hotspot.</div>
                 </a>

@@ -125,14 +125,13 @@ class CustomerTest extends TestCase
 
     public function test_single_add_page_passes_sn_to_rumahan_or_hotspot(): void
     {
-        foreach (['/tambah-pelanggan', '/lapangan/tambah'] as $url) {
+        foreach (['/tambah-pelanggan'] as $url) {
             $this->actingAs($this->operator)->get($url)->assertOk()
                 ->assertSee('Pelanggan Rumahan (PPPoE)')->assertSee('Hotspot saja')
                 ->assertHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
         }
         // Langkah berikutnya menerima SN dari halaman pilih jenis.
         $this->actingAs($this->operator)->get('/customers/create?sn=hwtc79fc699d')->assertOk()->assertSee('value="HWTC79FC699D"', false);
-        $this->actingAs($this->operator)->get('/lapangan/pelanggan/baru?sn=HWTC79FC699D')->assertOk()->assertSee('value="HWTC79FC699D"', false);
     }
 
     public function test_new_customer_opens_realtime_progress_popup_for_pppoe_and_hotspot_jobs(): void
