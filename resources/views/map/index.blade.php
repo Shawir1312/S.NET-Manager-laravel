@@ -50,6 +50,21 @@
     <div class="col-12 col-xl-3">
         <div class="card shadow-sm"><div class="card-header fw-semibold"><i class="bi bi-exclamation-triangle text-danger me-1"></i>Bermasalah</div>
             <div class="list-group list-group-flush nm-problems" id="problemList"></div></div>
+        @can('manage-settings')
+        <div class="card shadow-sm mt-3">
+            <div class="card-header fw-semibold"><a class="text-decoration-none text-body" data-bs-toggle="collapse" href="#mapSources" role="button" aria-expanded="false"><i class="bi bi-globe-asia-australia me-1"></i>Sumber peta satelit <i class="bi bi-chevron-down small"></i></a></div>
+            <div class="collapse" id="mapSources"><form method="POST" action="{{ route('map.sources') }}" class="card-body small">@csrf
+                <p class="text-body-secondary">Esri gratis tanpa key. Untuk foto yang mungkin lebih baru, tambahkan key provider (ada kuota gratis). Batasi key ke domain <code>{{ request()->getHost() }}</code> di dashboard provider.</p>
+                @foreach (['maptiler' => ['MapTiler', 'cloud.maptiler.com — paket gratis, tanpa kartu kredit'], 'mapbox' => ['Mapbox', 'account.mapbox.com — kuota gratis bulanan'], 'google' => ['Google (Map Tiles API)', 'console.cloud.google.com — wajib billing aktif']] as $p => [$label, $hint])
+                    <label class="form-label fw-semibold mb-1 mt-2" for="key_{{ $p }}">{{ $label }} @if ($mapKeys[$p])<span class="badge text-bg-success">aktif</span>@endif</label>
+                    <input class="form-control form-control-sm font-monospace" id="key_{{ $p }}" name="{{ $p }}" autocomplete="off" placeholder="{{ $mapKeys[$p] ? 'tersimpan — kosongkan bila tidak diubah' : 'API key' }}">
+                    <div class="d-flex justify-content-between"><span class="form-text mt-0">{{ $hint }}</span>
+                        @if ($mapKeys[$p])<div class="form-check small mb-0"><input class="form-check-input" type="checkbox" name="remove_{{ $p }}" value="1" id="rm_{{ $p }}"><label class="form-check-label" for="rm_{{ $p }}">hapus</label></div>@endif</div>
+                @endforeach
+                <button class="btn btn-sm btn-primary mt-3 w-100"><i class="bi bi-save me-1"></i>Simpan sumber peta</button>
+            </form></div>
+        </div>
+        @endcan
     </div>
 </div>
 @endif
@@ -63,7 +78,7 @@
     const $ = id => document.getElementById(id);
     const routerId = {{ $selected->id }};
     const nm = NetworkMap.init({
-        el: 'map', editable: true, routerId, listEl: $('problemList'),
+        el: 'map', editable: true, routerId, listEl: $('problemList'), layers: @json($tileLayers),
         dataUrl: @json(route('map.data', $selected)),
         urls: {
             nodeStore: @json(url('/peta-jaringan/__TYPE__')),

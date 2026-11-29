@@ -88,7 +88,7 @@
         // Peta baru per cabang (Leaflet tidak bisa dipasang dua kali di elemen yang sama).
         if (current) { current.map.remove(); $('map').replaceWith(Object.assign(document.createElement('div'), { id: 'map', className: 'nm-map' })); }
         current = NetworkMap.init({
-            el: 'map', editable: false, listEl: $('problemList'), dataUrl: DATA_URL.replace('__R__', id), urls: {},
+            el: 'map', editable: false, listEl: $('problemList'), layers: @json($tileLayers), dataUrl: DATA_URL.replace('__R__', id), urls: {},
             onData: d => {
                 const s = d.summary;
                 $('mapSummary').innerHTML = `<span class="text-success">● ${s.online} terhubung</span> · <span class="text-danger">● ${s.offline} putus</span>`

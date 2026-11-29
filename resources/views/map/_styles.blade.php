@@ -9,6 +9,7 @@
     /* Mode atur jalur: titik belok (putih) & titik tengah (tambah belokan). */
     .nm-vertex { width: 100%; height: 100%; border-radius: 50%; background: #fff; border: 3px solid #f59e0b; box-shadow: 0 1px 4px rgba(0,0,0,.5); cursor: grab; }
     .nm-vertex.nm-mid { background: #f59e0b; border: 2px solid #fff; opacity: .85; }
+    .nm-datebox { background: rgba(255,255,255,.92); color: #0f172a; border-radius: 6px; padding: 3px 8px; font-size: 12px; }
     .nm-editbar { background: var(--bs-body-bg, #fff); border-radius: 10px; padding: 10px 12px; max-width: 300px; }
     .nm-odp { background: var(--c); font-size: 13px; }
     .nm-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--c); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }

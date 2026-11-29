@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Settings\SnetSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\Support\FakeMikrotik;
 use Tests\TestCase;
 
@@ -221,5 +222,29 @@ class NetworkMapTest extends TestCase
         $this->actingAs($this->tech)->putJson("/peta-jaringan/jalur/customer/{$c->id}", ['path' => [[95, 1]]])->assertUnprocessable();
         $this->actingAs($this->tech)->putJson("/peta-jaringan/jalur/customer/{$c->id}", ['path' => []])->assertOk();
         $this->assertNull($c->fresh()->map_path, 'kosong = garis lurus');
+    }
+
+    public function test_admin_adds_satellite_sources_shown_on_admin_and_public_map(): void
+    {
+        Http::fake(['tile.googleapis.com/v1/createSession*' => Http::response(['session' => 'SES123', 'expiry' => (string) now()->addDays(14)->getTimestamp()])]);
+        $admin = User::factory()->admin()->create();
+
+        $this->actingAs($this->tech)->post('/peta-jaringan/sumber-peta', ['maptiler' => 'abc'])->assertForbidden();
+        $this->actingAs($admin)->post('/peta-jaringan/sumber-peta', ['maptiler' => 'MTKEY123', 'google' => 'GKEY456'])->assertRedirect();
+
+        $page = $this->actingAs($admin)->get('/peta-jaringan')->assertOk()->assertSee('Sumber peta satelit')->getContent();
+        $this->assertStringContainsString('api.maptiler.com', $page);
+        $this->assertStringContainsString('session=SES123', $page, 'token sesi Google dibuat server-side');
+        $this->assertStringNotContainsString('api.mapbox.com', $page, 'Mapbox belum diisi');
+
+        // Isian kosong = key lama tetap; centang hapus = provider dimatikan.
+        $this->actingAs($admin)->post('/peta-jaringan/sumber-peta', ['maptiler' => '', 'remove_google' => 1])->assertRedirect();
+        $token = (string) app(SnetSettings::class)->get('pppoe', 'map_public_token');
+        auth()->logout();
+        $public = $this->get("/peta/{$token}")->assertOk()->getContent();
+        $this->assertStringContainsString('MTKEY123', $public);
+        $this->assertStringNotContainsString('tile.googleapis.com', $public);
+
+        $this->actingAs($admin)->post('/peta-jaringan/sumber-peta', ['mapbox' => 'bad key!'])->assertSessionHasErrors('mapbox');
     }
 }

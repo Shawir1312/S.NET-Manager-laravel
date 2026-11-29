@@ -8,6 +8,7 @@ use App\Models\PppoeCustomer;
 use App\Models\Router;
 use App\Models\Splitter;
 use App\Services\Audit\AuditLogger;
+use App\Services\Network\MapTileSources;
 use App\Services\Network\NetworkCapacity;
 use App\Services\Network\NetworkMapData;
 use App\Services\Settings\SnetSettings;
@@ -35,7 +36,7 @@ class NetworkMapController extends Controller
 
     public function __construct(private readonly AuditLogger $audit) {}
 
-    public function index(Request $request, SnetSettings $settings): View
+    public function index(Request $request, SnetSettings $settings, MapTileSources $sources): View
     {
         Gate::authorize('operate');
         $routers = Router::orderBy('name')->get(['id', 'name', 'latitude', 'longitude']);
@@ -44,7 +45,25 @@ class NetworkMapController extends Controller
             'routers' => $routers,
             'selected' => $routers->firstWhere('id', $request->integer('router_id')) ?? $routers->first(),
             'publicUrl' => route('public-map.show', self::publicToken($settings)),
+            'tileLayers' => $sources->layers(),
+            'mapKeys' => array_map('filled', $sources->keys()),
         ]);
+    }
+
+    /** Simpan API key sumber satelit tambahan (kosong = dimatikan). */
+    public function saveSources(Request $request, MapTileSources $sources): RedirectResponse
+    {
+        Gate::authorize('manage-settings');
+        $d = $request->validate(collect(MapTileSources::KEYS)->mapWithKeys(fn ($s, $p) => [$p => ['nullable', 'string', 'max:255', 'regex:/^[A-Za-z0-9._\-]+$/']])->all());
+        // Isian kosong = key lama tetap; centang "hapus" = matikan provider.
+        $current = $sources->keys();
+        foreach (array_keys(MapTileSources::KEYS) as $p) {
+            $d[$p] = $request->boolean("remove_{$p}") ? '' : (filled($d[$p] ?? null) ? $d[$p] : $current[$p]);
+        }
+        $sources->saveKeys($d);
+        $this->audit->log('map.sources_updated', null, ['enabled' => array_keys(array_filter($d))]);
+
+        return back()->with('status', 'Sumber peta satelit disimpan.');
     }
 
     public function data(Router $router, NetworkMapData $map): JsonResponse

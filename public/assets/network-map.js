@@ -30,11 +30,45 @@ window.NetworkMap = (() => {
         // Sumber gratis tanpa API key. Citra Esri umumnya tersedia s.d. zoom 18 di Indonesia; OpenStreetMap s.d. 19.
         const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { ...ref, maxNativeZoom: 18, attribution: 'Citra &copy; Esri, Maxar, Earthstar Geographics' });
         const streets = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { ...ref, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap contributors' });
+        // Sumber satelit tambahan dengan API key milik ISP (MapTiler / Mapbox / Google), diatur di menu Peta Jaringan.
+        const bases = { satellite: ['Satelit Esri (gratis)', satellite] };
+        (opts.layers || []).forEach(l => { bases[l.id] = [l.name, L.tileLayer(l.url, { ...ref, maxNativeZoom: l.maxNativeZoom, attribution: l.attribution })]; });
+        bases.streets = ['Peta jalan (OpenStreetMap)', streets];
         const saved = (() => { try { return localStorage.getItem('snet-map-layer'); } catch (e) { return null; } })();
-        (saved === 'streets' ? streets : satellite).addTo(map);
-        L.control.layers({ 'Satelit': satellite, 'Peta jalan (OpenStreetMap)': streets }, null, { position: 'topright' }).addTo(map);
-        map.on('baselayerchange', e => { try { localStorage.setItem('snet-map-layer', e.layer === streets ? 'streets' : 'satellite'); } catch (err) { /* abaikan */ } });
+        // Bawaan: sumber ber-key pertama (biasanya citra lebih baru), kalau tidak ada Esri.
+        const start = bases[saved] ? saved : (opts.layers?.[0]?.id || 'satellite');
+        bases[start][1].addTo(map);
+        L.control.layers(Object.fromEntries(Object.values(bases)), null, { position: 'topright' }).addTo(map);
+        map.on('baselayerchange', e => {
+            const id = Object.keys(bases).find(k => bases[k][1] === e.layer);
+            try { localStorage.setItem('snet-map-layer', id); } catch (err) { /* abaikan */ }
+            imageryDate();
+        });
         L.control.scale({ imperial: false }).addTo(map);
+
+        // Tanggal pemotretan citra Esri di tengah layar, supaya jelas seberapa baru fotonya di lokasi itu.
+        const DateBox = L.Control.extend({ onAdd() { const d = L.DomUtil.create('div', 'nm-datebox shadow-sm'); d.style.display = 'none'; return d; } });
+        const dateBox = new DateBox({ position: 'bottomleft' }).addTo(map);
+        let dateTimer = null;
+        function imageryDate() {
+            clearTimeout(dateTimer);
+            const box = dateBox.getContainer();
+            if (!map.hasLayer(satellite)) { box.style.display = 'none'; return; }
+            dateTimer = setTimeout(async () => {
+                const c = map.getCenter(), b = map.getBounds(), sz = map.getSize();
+                const q = new URLSearchParams({ geometry: `${c.lng},${c.lat}`, geometryType: 'esriGeometryPoint', sr: '4326', layers: 'all', tolerance: '1', returnGeometry: 'false', f: 'json',
+                    mapExtent: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].join(','), imageDisplay: `${sz.x},${sz.y},96` });
+                try {
+                    const r = await fetch('https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/identify?' + q, { referrerPolicy: 'strict-origin-when-cross-origin' }).then(x => x.json());
+                    const meta = (r.results || []).find(x => /Metadata/.test(x.layerName) && x.attributes?.SRC_DATE2 && x.attributes.SRC_DATE2 !== 'Null');
+                    if (!meta) { box.style.display = 'none'; return; }
+                    const [m, d, y] = meta.attributes.SRC_DATE2.split('/').map(Number);
+                    box.innerHTML = `<i class="bi bi-camera me-1"></i>Foto satelit di sini: <strong>${new Date(y, m - 1, d).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}</strong>`;
+                    box.style.display = '';
+                } catch (e) { box.style.display = 'none'; }
+            }, 700);
+        }
+        map.on('moveend', imageryDate);
         // Jalan belum ada di peta jalan? Buka editor OpenStreetMap tepat di lokasi yang sedang dilihat.
         const FixMap = L.Control.extend({
             onAdd() {
