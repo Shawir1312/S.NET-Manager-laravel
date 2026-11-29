@@ -27,9 +27,12 @@ class MonitoringController extends Controller
     {
         Gate::authorize('operate');
         $routers = Router::orderBy('name')->get();
+        // Halaman terpisah: User Aktif hotspot (bawaan) dan User Aktif PPPoE.
+        $type = $request->query('type') === 'pppoe' ? 'pppoe' : 'hotspot';
         if (! $request->wantsJson() && $request->query('format') !== 'json') {
-            return view('monitoring.active', ['all_routers' => $routers, 'filter_router' => $request->integer('router_id')]);
+            return view('monitoring.active', ['all_routers' => $routers, 'filter_router' => $request->integer('router_id'), 'type' => $type]);
         }
+        $pppoeUsers = DB::table('pppoe_customers')->pluck('pppoe_username');
         $router = $routers->firstWhere('id', $request->integer('router_id'));
         $rows = DB::table('radacct as ra')
             ->leftJoin('vouchers as v', 'v.username', '=', 'ra.username')
@@ -37,6 +40,9 @@ class MonitoringController extends Controller
             ->leftJoin('pppoe_customers as c', 'c.pppoe_username', '=', 'ra.username')
             ->whereNull('ra.acctstoptime')
             ->when($router, fn ($q) => $q->whereIn('ra.nasipaddress', $this->nasIps($router)))
+            // PPPoE = framed-protocol PPP dari NAS, atau username milik pelanggan PPPoE.
+            ->when($type === 'pppoe', fn ($q) => $q->where(fn ($w) => $w->where('ra.framedprotocol', 'PPP')->orWhereIn('ra.username', $pppoeUsers)))
+            ->when($type === 'hotspot', fn ($q) => $q->where(fn ($w) => $w->whereNull('ra.framedprotocol')->orWhere('ra.framedprotocol', '!=', 'PPP'))->whereNotIn('ra.username', $pppoeUsers))
             ->orderByDesc('ra.acctstarttime')->limit(1000)
             ->get(['ra.radacctid', 'ra.username', 'ra.framedipaddress', 'ra.callingstationid', 'ra.nasipaddress', 'ra.acctstarttime',
                 'ra.acctinputoctets', 'ra.acctoutputoctets', 'v.expired_at', 'p.name as profile_name', 'p.duration_value', 'p.duration_unit', 'c.profile as pppoe_profile']);
@@ -76,7 +82,7 @@ class MonitoringController extends Controller
         $liveRows = $this->liveSessions($router ? collect([$router]) : $routers->where('status', 'active'));
         $profiles = $this->profilesFor(array_column($liveRows, 'username'));
         foreach ($liveRows as $live) {
-            if ($known->has($live['username'])) {
+            if ($known->has($live['username']) || $live['type'] !== $type) {
                 continue;
             }
             $users->push([

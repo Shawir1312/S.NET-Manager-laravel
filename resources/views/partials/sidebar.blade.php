@@ -6,7 +6,8 @@
             ['Dashboard', 'bi-speedometer2', 'dashboard', null],
         ],
         'Monitoring' => [
-            ['User Aktif', 'bi-wifi', 'monitoring.active', 'operate'],
+            ['User Aktif Hotspot', 'bi-wifi', 'monitoring.active', 'operate', ['type' => 'hotspot']],
+            ['User Aktif PPPoE', 'bi-ethernet', 'monitoring.active', 'operate', ['type' => 'pppoe']],
             ['Daftar MAC', 'bi-laptop', 'monitoring.mac', 'operate'],
         ],
         ($user->isAdmin() ? 'Broadband (PPPoE)' : 'Pelanggan') => [
@@ -54,7 +55,9 @@
         ],
     ];
 
-    $isActive = fn (array $item): bool => request()->routeIs(...explode('|', $item[5] ?? $item[2]));
+    // Menu dengan route sama dibedakan dari query (mis. User Aktif ?type=hotspot / ?type=pppoe; tanpa type = hotspot).
+    $isActive = fn (array $item): bool => request()->routeIs(...explode('|', $item[5] ?? $item[2]))
+        && collect($item[4] ?? [])->only('type')->every(fn ($v) => request()->query('type', 'hotspot') === $v);
 @endphp
 <aside id="sidebar">
     <div class="sidebar-brand d-flex align-items-center justify-content-between">

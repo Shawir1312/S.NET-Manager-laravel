@@ -1,10 +1,10 @@
 @extends('layouts.app')
-@section('title', 'User Aktif')
+@section('title', $type === 'pppoe' ? 'User Aktif PPPoE' : 'User Aktif Hotspot')
 @section('page-header')
 <div class="page-header">
     <div>
-        <h1 class="page-title">User Aktif</h1>
-        <p class="page-subtitle">Sesi hotspot yang sedang berlangsung (real-time dari radacct)</p>
+        <h1 class="page-title">{{ $type === 'pppoe' ? 'User Aktif PPPoE' : 'User Aktif Hotspot' }}</h1>
+        <p class="page-subtitle">{{ $type === 'pppoe' ? 'Sesi PPPoE pelanggan rumahan' : 'Sesi hotspot / voucher' }} yang sedang berlangsung (RADIUS + langsung dari MikroTik)</p>
     </div>
     <div class="d-flex align-items-center gap-2 flex-wrap">
         <div class="d-flex align-items-center gap-2 me-auto">
@@ -49,6 +49,7 @@
 </div>
 
 <script>
+const ACTIVE_TYPE = @json($type);
 const ACTIVE_URL = @json(route('monitoring.active')), ACTION_URL = @json(route('monitoring.active.action')), DISCONNECT_URL = @json(route('monitoring.disconnect'));
 const CSRF = document.querySelector('meta[name="csrf-token"]')?.content;
 const postJson = (url, data) => fetch(url, {method: 'POST', headers: {'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json', 'Content-Type': 'application/json'}, body: JSON.stringify(data)}).then(r => r.json());
@@ -56,7 +57,7 @@ const postJson = (url, data) => fetch(url, {method: 'POST', headers: {'X-CSRF-TO
 function refreshActiveUsers() {
     const router = document.getElementById('filter-router')?.value || '';
     const tbody = document.querySelector('#active-users-table tbody');
-    fetch(`${ACTIVE_URL}?format=json&router_id=${encodeURIComponent(router)}&_t=${Date.now()}`, {headers: {'Accept': 'application/json'}})
+    fetch(`${ACTIVE_URL}?format=json&type=${ACTIVE_TYPE}&router_id=${encodeURIComponent(router)}&_t=${Date.now()}`, {headers: {'Accept': 'application/json'}})
         .then(r => r.json())
         .then(data => {
             document.getElementById('active-count').textContent = data.count || 0;

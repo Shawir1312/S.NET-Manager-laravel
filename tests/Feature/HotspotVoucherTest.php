@@ -124,19 +124,27 @@ class HotspotVoucherTest extends TestCase
         $fake->responses['/ip/hotspot/active/print'] = [['.id' => '*1', 'user' => 'VC1234', 'address' => '10.5.0.9', 'mac-address' => 'AA:BB:CC:DD:EE:FF', 'uptime' => '1h2m', 'bytes-out' => '2097152', 'bytes-in' => '1024']];
         DB::table('radacct')->insert(['acctsessionid' => 's1', 'acctuniqueid' => 'u1', 'username' => 'radius-user', 'nasipaddress' => $router->ip_address, 'acctstarttime' => now()]);
 
-        $res = $this->actingAs($this->operator)->getJson('/monitoring/active?format=json')->assertOk()->assertJsonPath('count', 3);
+        DB::table('radacct')->insert(['acctsessionid' => 's2', 'acctuniqueid' => 'u2', 'username' => 'andi@snet', 'nasipaddress' => $router->ip_address, 'acctstarttime' => now(), 'framedprotocol' => 'PPP']);
+
+        // Halaman User Aktif = hotspot saja; PPPoE dipisah ke ?type=pppoe.
+        $res = $this->actingAs($this->operator)->getJson('/monitoring/active?format=json')->assertOk()->assertJsonPath('count', 2);
         $users = collect($res->json('users'))->keyBy('username');
-        $this->assertSame(['pppoe', 'MT-PUSAT', '10.10.0.2'], [$users['budi@snet']['type'], $users['budi@snet']['router_name'], $users['budi@snet']['framedipaddress']]);
+        $this->assertEqualsCanonicalizing(['VC1234', 'radius-user'], $users->keys()->all());
+        $ppp = collect($this->actingAs($this->operator)->getJson('/monitoring/active?format=json&type=pppoe')->assertJsonPath('count', 2)->json('users'))->keyBy('username');
+        $this->assertEqualsCanonicalizing(['budi@snet', 'andi@snet'], $ppp->keys()->all());
+        $this->assertSame(['pppoe', 'MT-PUSAT', '10.10.0.2'], [$ppp['budi@snet']['type'], $ppp['budi@snet']['router_name'], $ppp['budi@snet']['framedipaddress']]);
+        $this->actingAs($this->operator)->get('/monitoring/active?type=pppoe')->assertOk()->assertSee('User Aktif PPPoE');
+        $this->actingAs($this->operator)->get('/monitoring/active')->assertOk()->assertSee('User Aktif Hotspot');
         $this->assertSame(['10.5.0.9', 'AA:BB:CC:DD:EE:FF', '2 MB'], [$users['VC1234']['framedipaddress'], $users['VC1234']['callingstationid'], $users['VC1234']['dl']]);
         $this->assertNotSame('-', $users['VC1234']['duration'], 'lama online dihitung dari uptime MikroTik');
         $this->assertSame(3720, MonitoringController::uptimeSeconds('1h2m'));
-        $this->assertSame('', $users['budi@snet']['radacctid']);
+        $this->assertSame('', $ppp['budi@snet']['radacctid']);
         $this->assertArrayNotHasKey('source', $users['radius-user'], 'sesi RADIUS tetap dari radacct (tidak dobel)');
 
         // Disconnect sesi yang hanya ada di MikroTik: lewat username + router.
         $this->actingAs($this->operator)->postJson('/monitoring/disconnect', ['username' => 'budi@snet', 'router_id' => $router->id])->assertJsonPath('success', true);
         $this->assertSame([], $fake->active);
-        $this->actingAs($this->operator)->getJson('/monitoring/active?format=json')->assertJsonPath('count', 2);
+        $this->actingAs($this->operator)->getJson('/monitoring/active?format=json&type=pppoe')->assertJsonPath('count', 1);
     }
 
     public function test_sales_report_and_rebuild(): void
