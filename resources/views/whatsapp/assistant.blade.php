@@ -23,8 +23,12 @@
 
                 <div class="row g-3 mt-1">
                     <div class="col-md-6"><label class="form-label" for="aiModel">Model</label>
-                        <input class="form-control font-monospace" id="aiModel" name="ai_model" value="{{ old('ai_model', $s['ai_model'] ?? \App\Services\Ai\WhatsAppAssistant::DEFAULT_MODEL) }}" required>
-                        <div class="form-text">Default <code>{{ \App\Services\Ai\WhatsAppAssistant::DEFAULT_MODEL }}</code> (cepat & murah). Bisa diganti model Gemini lain dari AI Studio.</div></div>
+                        <input class="form-control font-monospace" id="aiModel" name="ai_model" list="aiModels" value="{{ old('ai_model', $model) }}" required>
+                        <datalist id="aiModels">@foreach ($models as $m)<option value="{{ $m }}">@endforeach</datalist>
+                        @if ($models !== [] && ! in_array($model, $models, true))
+                            <div class="form-text text-warning"><i class="bi bi-exclamation-triangle"></i> <code>{{ $model }}</code> tidak ada di daftar model key ini. Disarankan: <code>{{ \App\Services\Ai\GeminiClient::bestModel($models) }}</code>.</div>
+                        @endif
+                        <div class="form-text">Pilih dari daftar ({{ count($models) ?: 'isi key dulu untuk melihat' }} model tersedia). Bila model dipensiunkan Google, asisten otomatis pindah ke model <em>flash</em> terbaru.</div></div>
                     <div class="col-md-6"><label class="form-label" for="aiTrigger">Kata pemicu</label>
                         <input class="form-control font-monospace" id="aiTrigger" name="ai_trigger" value="{{ old('ai_trigger', $trigger) }}" required maxlength="20">
                         <div class="form-text">Hanya pesan yang diawali kata ini yang diproses, mis. <code>{{ $trigger }} cek pelanggan budi</code>. Obrolan biasa di grup tidak dikirim ke AI.</div></div>

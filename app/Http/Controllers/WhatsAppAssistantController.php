@@ -26,6 +26,8 @@ class WhatsAppAssistantController extends Controller
             'waError' => isset($res['groups']) ? null : ($res['message'] ?? 'Daftar grup tidak bisa diambil dari wa-service.'),
             'selected' => $assistant->groups(),
             'trigger' => $assistant->trigger(),
+            'model' => $assistant->model(),
+            'models' => $assistant->availableModels(),
         ]);
     }
 

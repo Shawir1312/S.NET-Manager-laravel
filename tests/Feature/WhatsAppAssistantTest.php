@@ -141,4 +141,25 @@ class WhatsAppAssistantTest extends TestCase
 
         $this->actingAs(User::factory()->teknisi()->create())->get('/whatsapp/asisten-ai')->assertForbidden();
     }
+
+    public function test_retired_model_switches_to_newest_flash_automatically(): void
+    {
+        app(SnetSettings::class)->put('pppoe', ['ai_model' => 'gemini-2.5-flash']);
+        Http::fake([
+            'generativelanguage.googleapis.com/v1beta/models?*' => Http::response(['models' => [
+                ['name' => 'models/gemini-2.5-flash', 'supportedGenerationMethods' => ['generateContent']],
+                ['name' => 'models/gemini-3.8-flash', 'supportedGenerationMethods' => ['generateContent', 'countTokens']],
+                ['name' => 'models/gemini-3.8-flash-lite', 'supportedGenerationMethods' => ['generateContent']],
+                ['name' => 'models/text-embedding-9', 'supportedGenerationMethods' => ['embedContent']],
+            ]]),
+            'generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent' => Http::response(['error' => ['message' => 'This model models/gemini-2.5-flash is no longer available to new users.']], 404),
+            'generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent' => Http::response(['candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => 'Jaringan normal.']]]]]]),
+        ]);
+
+        $reply = app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'Teknisi A', '/ai ringkasan');
+
+        $this->assertSame('Jaringan normal.', $reply);
+        $this->assertSame('gemini-3.8-flash', app(SnetSettings::class)->get('pppoe', 'ai_model'), 'model baru disimpan');
+        $this->assertDatabaseHas('audit_logs', ['action' => 'ai.model_switched']);
+    }
 }

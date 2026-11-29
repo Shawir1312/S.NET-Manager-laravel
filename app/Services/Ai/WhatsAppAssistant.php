@@ -20,7 +20,8 @@ class WhatsAppAssistant
 
     public const SETTINGS = ['ai_enabled', 'ai_gemini_key', 'ai_model', 'ai_trigger', 'ai_groups', 'ai_admin_numbers'];
 
-    public const DEFAULT_MODEL = 'gemini-2.5-flash';
+    /** Bawaan; bila Google menolak model ini (404), model flash terbaru dipilih otomatis dari daftar model key. */
+    public const DEFAULT_MODEL = 'gemini-3.8-flash';
 
     public function __construct(
         private readonly SnetSettings $settings,
@@ -104,11 +105,19 @@ class WhatsAppAssistant
     /** Percakapan dengan Gemini + pemanggilan alat sampai model memberi jawaban teks. */
     private function ask(string $command, array $ctx, string $senderName): string
     {
-        $gemini = new GeminiClient((string) $this->settings->secret('pppoe', 'ai_gemini_key'), $this->settings->get('pppoe', 'ai_model', self::DEFAULT_MODEL));
+        $gemini = $this->client();
         $contents = [['role' => 'user', 'parts' => [['text' => "Dari {$senderName}: {$command}"]]]];
 
         for ($round = 0; $round < self::MAX_TOOL_ROUNDS; $round++) {
-            $content = $gemini->generate($this->systemPrompt(), $contents, AssistantTools::declarations());
+            try {
+                $content = $gemini->generate($this->systemPrompt(), $contents, AssistantTools::declarations());
+            } catch (ModelUnavailableException $e) {
+                // Model dipensiunkan Google: pindah ke model flash terbaru yang tersedia untuk key ini, sekali.
+                if ($round > 0 || ! ($gemini = $this->switchModel())) {
+                    throw $e;
+                }
+                $content = $gemini->generate($this->systemPrompt(), $contents, AssistantTools::declarations());
+            }
             $contents[] = $content;
             $calls = array_values(array_filter($content['parts'], fn ($p) => isset($p['functionCall'])));
             if ($calls === []) {
@@ -121,6 +130,36 @@ class WhatsAppAssistant
         }
 
         return 'Pertanyaan terlalu rumit untuk diproses sekaligus. Coba perintah yang lebih spesifik.';
+    }
+
+    public function model(): string
+    {
+        return $this->settings->get('pppoe', 'ai_model', self::DEFAULT_MODEL);
+    }
+
+    private function client(): GeminiClient
+    {
+        return new GeminiClient((string) $this->settings->secret('pppoe', 'ai_gemini_key'), $this->model());
+    }
+
+    /** @return list<string> model yang bisa dipakai key yang tersimpan (kosong bila belum ada key / gagal) */
+    public function availableModels(): array
+    {
+        return filled($this->settings->secret('pppoe', 'ai_gemini_key')) ? rescue(fn () => $this->client()->models(), [], report: false) : [];
+    }
+
+    /** Ganti ke model terbaik yang tersedia, simpan ke pengaturan, dan kembalikan kliennya (null bila tidak ada pilihan). */
+    private function switchModel(): ?GeminiClient
+    {
+        $best = GeminiClient::bestModel($this->client()->models());
+        if (! $best || $best === $this->model()) {
+            return null;
+        }
+        $old = $this->model();
+        $this->settings->put('pppoe', ['ai_model' => $best]);
+        $this->audit->log('ai.model_switched', null, ['from' => $old, 'to' => $best]);
+
+        return $this->client();
     }
 
     private function confirm(string $groupJid, string $sender, string $code): string
