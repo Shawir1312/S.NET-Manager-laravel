@@ -31,4 +31,33 @@ class RouterTest extends TestCase
         $this->actingAs($admin)->post('/routers/sync-radius')->assertRedirect()->assertSessionHas('status');
         $this->assertDatabaseHas('nas', ['nasname' => '0.0.0.0/0', 'secret' => 'sekret']);
     }
+
+    public function test_dashboard_shows_real_online_offline_not_just_the_active_setting(): void
+    {
+        $fake = new FakeMikrotik;
+        $this->app->instance(MikrotikConnector::class, $fake);
+        $admin = User::factory()->admin()->create();
+        $router = Router::factory()->create(['name' => 'MT-CABANG', 'status' => 'active']);
+
+        $this->actingAs($admin)->get('/dashboard')->assertSee('Belum dicek');
+
+        $fake->offline = true;
+        $this->artisan('snet:routers-check')->expectsOutput('Router online: 0/1')->assertSuccessful();
+        $router->refresh();
+        $this->assertFalse($router->is_online);
+        $this->assertSame('offline', $router->connectionState());
+        $this->actingAs($admin)->get('/dashboard')->assertSee('Offline')->assertDontSee('Belum dicek');
+        $this->actingAs($admin)->get('/routers')->assertSee('Offline');
+
+        $fake->offline = false;
+        $this->artisan('snet:routers-check')->expectsOutput('Router online: 1/1');
+        $this->assertSame('online', $router->fresh()->connectionState());
+        $this->assertNotNull($router->fresh()->last_seen);
+
+        // Hasil cek basi (cron mati) tidak boleh terus menampilkan Online.
+        $this->travel(10)->minutes();
+        $this->assertSame('unknown', $router->fresh()->connectionState());
+        $router->update(['status' => 'inactive']);
+        $this->assertSame('disabled', $router->fresh()->connectionState());
+    }
 }

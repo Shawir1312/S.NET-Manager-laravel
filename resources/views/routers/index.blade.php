@@ -35,7 +35,8 @@
                 </td>
                 <td class="font-mono">{{ $r->ip_address }}@if ($r->nas_ip && $r->nas_ip !== $r->ip_address)<div class="text-muted" style="font-size:.72rem;">NAS: {{ $r->nas_ip }}</div>@endif</td>
                 <td class="text-muted">{{ $r->location ?: '-' }}</td>
-                <td>@if ($r->status === 'active')<span class="badge bg-success">Aktif</span>@else<span class="badge bg-secondary">Nonaktif</span>@endif</td>
+                <td>@include('routers._state', ['router' => $r])
+                    @if ($r->connectionState() === 'offline' && $r->last_seen)<div class="text-muted" style="font-size:.72rem;">terakhir online {{ $r->last_seen->diffForHumans() }}</div>@endif</td>
                 <td>
                     <span class="router-status-badge badge bg-secondary"><span class="status-dot"></span>Cek...</span>
                     <span class="router-users-count text-muted ms-1" style="font-size:.73rem;"></span>

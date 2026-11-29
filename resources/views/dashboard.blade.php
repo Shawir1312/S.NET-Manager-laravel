@@ -110,17 +110,17 @@
                 @else
                     <div class="row g-3">
                         @foreach ($routers as $router)
-                            @php($seen = $router->last_seen && $router->last_seen->gt(now()->subMinutes(15)))
                             <div class="col-sm-6 col-md-4">
-                                <div class="router-card {{ $router->isActive() ? ($seen ? 'online' : '') : 'offline' }}">
+                                <div class="router-card {{ ['online' => 'online', 'offline' => 'offline', 'disabled' => 'offline'][$router->connectionState()] ?? '' }}">
                                     <div class="d-flex justify-content-between align-items-start mb-2">
                                         <div>
                                             <div class="router-name">{{ $router->name }}</div>
                                             <div class="router-ip">{{ $router->ip_address }}</div>
                                         </div>
-                                        <span class="badge {{ $router->isActive() ? 'bg-success' : 'bg-secondary' }}"><span class="status-dot {{ $router->isActive() ? 'online' : 'offline' }}"></span>{{ $router->isActive() ? 'Aktif' : 'Nonaktif' }}</span>
+                                        @include('routers._state', ['router' => $router])
                                     </div>
                                     @if ($router->location)<div class="text-muted" style="font-size:.72rem;"><i class="bi bi-geo-alt me-1"></i>{{ $router->location }}</div>@endif
+                                    @if ($router->connectionState() === 'offline')<div class="text-danger" style="font-size:.72rem;"><i class="bi bi-exclamation-triangle me-1"></i>Offline{{ $router->last_seen ? ' · terakhir online '.$router->last_seen->diffForHumans() : '' }}</div>@endif
                                     <div class="router-users mt-2"><i class="bi bi-wifi me-1"></i>{{ $activeByRouter[$router->id] ?? 0 }} user aktif</div>
                                 </div>
                             </div>

@@ -1,9 +1,11 @@
 <?php
 
 use App\Models\GenieAcsSetting;
+use App\Models\Router;
 use App\Services\GenieACS\Exceptions\GenieACSException;
 use App\Services\GenieACS\GenieACSService;
 use App\Services\Hotspot\VoucherService;
+use App\Services\Mikrotik\RouterHealth;
 use App\Services\Network\OntRemoteService;
 use App\Services\ONT\OntLookupService;
 use App\Services\Pppoe\BillingService;
@@ -58,6 +60,14 @@ Artisan::command('snet:ont-remote-cleanup', function (OntRemoteService $remotes)
 })->purpose('Tutup port-forward remote ONT yang sudah lewat 15 menit');
 
 Schedule::command('snet:ont-remote-cleanup')->everyMinute()->withoutOverlapping();
+
+Artisan::command('snet:routers-check', function (RouterHealth $health) {
+    $routers = Router::where('status', 'active')->get();
+    $online = $routers->filter(fn (Router $r) => $health->check($r))->count();
+    $this->info("Router online: {$online}/{$routers->count()}");
+})->purpose('Cek koneksi API tiap router aktif (status Online/Offline di dashboard & daftar router)');
+
+Schedule::command('snet:routers-check')->everyMinute()->withoutOverlapping();
 
 Artisan::command('snet:backup', function (BackupService $backups) {
     $this->info('Backup dibuat: '.$backups->create());

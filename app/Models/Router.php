@@ -21,7 +21,7 @@ class Router extends Model
     /** @return array<string, string> */
     protected function casts(): array
     {
-        return ['api_password' => 'encrypted', 'last_seen' => 'datetime', 'latitude' => 'float', 'longitude' => 'float', 'olt_pon_ports' => 'integer'];
+        return ['api_password' => 'encrypted', 'last_seen' => 'datetime', 'latitude' => 'float', 'longitude' => 'float', 'olt_pon_ports' => 'integer', 'is_online' => 'boolean', 'last_checked_at' => 'datetime'];
     }
 
     /** @var list<string> */
@@ -55,5 +55,18 @@ class Router extends Model
     public function isActive(): bool
     {
         return $this->status === 'active';
+    }
+
+    /**
+     * Status tampilan: disabled (Nonaktif di setelan), online, offline, unknown (belum pernah dicek / hasil cek basi).
+     * Hasil cek dianggap basi setelah 5 menit (penjadwal tidak jalan).
+     */
+    public function connectionState(): string
+    {
+        return match (true) {
+            ! $this->isActive() => 'disabled',
+            $this->is_online === null || ! $this->last_checked_at || $this->last_checked_at->lt(now()->subMinutes(5)) => 'unknown',
+            default => $this->is_online ? 'online' : 'offline',
+        };
     }
 }

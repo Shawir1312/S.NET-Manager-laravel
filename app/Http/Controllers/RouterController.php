@@ -17,6 +17,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -96,12 +97,14 @@ class RouterController extends Controller
                 $api->comm('/system/identity/print')[0]['name'] ?? '?',
                 count($api->comm('/ip/hotspot/active/print')) + count($api->comm('/ppp/active/print')),
             ]);
-            $router->forceFill(['last_seen' => now()])->save();
+            $router->forceFill(['last_seen' => now(), 'is_online' => true, 'last_checked_at' => now(), 'last_error' => null])->save();
             $message = "Terhubung ke {$router->name} (identity: {$identity}).";
 
             return $request->wantsJson() ? response()->json(['success' => true, 'online' => true, 'identity' => $identity, 'users' => $users, 'message' => $message])
                 : back()->with('status', $message);
         } catch (MikrotikException $e) {
+            $router->forceFill(['is_online' => false, 'last_checked_at' => now(), 'last_error' => Str::limit($e->getMessage(), 250, '')])->save();
+
             return $request->wantsJson() ? response()->json(['success' => false, 'online' => false, 'message' => $e->getMessage()])
                 : back()->withErrors(['router' => $e->getMessage()]);
         }
