@@ -14,21 +14,39 @@
                     <label class="form-check-label fw-semibold" for="aiEnabled">Aktifkan asisten AI di grup WhatsApp</label>
                 </div>
 
-                <label class="form-label fw-semibold" for="aiKey">API key Gemini @if ($hasKey)<span class="badge text-bg-success">tersimpan</span>@endif</label>
-                <input class="form-control font-monospace" id="aiKey" name="ai_gemini_key" autocomplete="off" placeholder="{{ $hasKey ? 'tersimpan (terenkripsi) — kosongkan bila tidak diubah' : 'AIza...' }}">
-                <div class="d-flex justify-content-between">
-                    <div class="form-text">Buat di <strong>aistudio.google.com</strong> → <em>Get API key</em>. Langganan Google AI Plus / aplikasi Gemini <strong>tidak</strong> memberi API key.</div>
-                    @if ($hasKey)<div class="form-check small mt-1"><input class="form-check-input" type="checkbox" name="remove_key" value="1" id="rmKey"><label class="form-check-label" for="rmKey">hapus</label></div>@endif
-                </div>
+                <div class="form-label fw-semibold">Provider AI utama</div>
+                @foreach ($providers as $id => $p)
+                    <div class="form-check form-check-inline">
+                        <input class="form-check-input" type="radio" name="ai_provider" value="{{ $id }}" id="prov_{{ $id }}" @checked(old('ai_provider', $provider) === $id)>
+                        <label class="form-check-label" for="prov_{{ $id }}">{{ $p['label'] }} @if ($p['hasKey'])<span class="badge text-bg-success">key ada</span>@endif</label>
+                    </div>
+                @endforeach
+                <div class="form-text mb-2">Bila provider utama sibuk/kena batas, asisten otomatis memakai model lain lalu provider satunya (bila key-nya diisi).</div>
+
+                @php($hints = [
+                    'gemini' => ['aistudio.google.com → Get API key. Langganan Google AI Plus/Pro tidak termasuk API; key ini memakai kuota API (Free tier bila billing belum aktif).', 'AIza... / AQ...'],
+                    'groq' => ['console.groq.com → API Keys → Create API Key. Gratis tanpa kartu kredit (±30 permintaan/menit, ±1.000/hari).', 'gsk_...'],
+                ])
+                @foreach ($providers as $id => $p)
+                    <div class="border rounded p-3 mb-3">
+                        <div class="fw-semibold mb-2">{{ $p['label'] }}</div>
+                        <label class="form-label small" for="key_{{ $id }}">API key @if ($p['hasKey'])<span class="badge text-bg-success">tersimpan</span>@endif</label>
+                        <input class="form-control font-monospace" id="key_{{ $id }}" name="{{ $p['key'] }}" autocomplete="off" placeholder="{{ $p['hasKey'] ? 'tersimpan (terenkripsi) — kosongkan bila tidak diubah' : $hints[$id][1] }}">
+                        <div class="d-flex justify-content-between">
+                            <div class="form-text">{{ $hints[$id][0] }}</div>
+                            @if ($p['hasKey'])<div class="form-check small mt-1"><input class="form-check-input" type="checkbox" name="remove_{{ $id }}_key" value="1" id="rm_{{ $id }}"><label class="form-check-label" for="rm_{{ $id }}">hapus</label></div>@endif
+                        </div>
+                        <label class="form-label small mt-2" for="model_{{ $id }}">Model</label>
+                        <input class="form-control font-monospace" id="model_{{ $id }}" name="{{ $p['model'] }}" list="models_{{ $id }}" value="{{ old($p['model'], $p['current']) }}">
+                        <datalist id="models_{{ $id }}">@foreach ($p['models'] as $m)<option value="{{ $m }}">@endforeach</datalist>
+                        @if ($p['models'] !== [] && ! in_array($p['current'], $p['models'], true))
+                            <div class="form-text text-warning"><i class="bi bi-exclamation-triangle"></i> <code>{{ $p['current'] }}</code> tidak ada di daftar model key ini. Disarankan: <code>{{ $id === 'groq' ? \App\Services\Ai\GroqClient::bestModel($p['models']) : \App\Services\Ai\GeminiClient::bestModel($p['models']) }}</code>.</div>
+                        @endif
+                        <div class="form-text">{{ count($p['models']) ? count($p['models']).' model tersedia untuk key ini.' : 'Isi key dulu untuk melihat daftar model.' }} Bawaan: <code>{{ $p['default'] }}</code>.</div>
+                    </div>
+                @endforeach
 
                 <div class="row g-3 mt-1">
-                    <div class="col-md-6"><label class="form-label" for="aiModel">Model</label>
-                        <input class="form-control font-monospace" id="aiModel" name="ai_model" list="aiModels" value="{{ old('ai_model', $model) }}" required>
-                        <datalist id="aiModels">@foreach ($models as $m)<option value="{{ $m }}">@endforeach</datalist>
-                        @if ($models !== [] && ! in_array($model, $models, true))
-                            <div class="form-text text-warning"><i class="bi bi-exclamation-triangle"></i> <code>{{ $model }}</code> tidak ada di daftar model key ini. Disarankan: <code>{{ \App\Services\Ai\GeminiClient::bestModel($models) }}</code>.</div>
-                        @endif
-                        <div class="form-text">Pilih dari daftar ({{ count($models) ?: 'isi key dulu untuk melihat' }} model tersedia). Bila model dipensiunkan Google, asisten otomatis pindah ke model <em>flash</em> terbaru.</div></div>
                     <div class="col-md-6"><label class="form-label" for="aiTrigger">Kata pemicu</label>
                         <input class="form-control font-monospace" id="aiTrigger" name="ai_trigger" value="{{ old('ai_trigger', $trigger) }}" required maxlength="20">
                         <div class="form-text">Hanya pesan yang diawali kata ini yang diproses, mis. <code>{{ $trigger }} cek pelanggan budi</code>. Obrolan biasa di grup tidak dikirim ke AI.</div></div>

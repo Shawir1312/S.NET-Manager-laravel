@@ -208,6 +208,48 @@ class WhatsAppAssistantTest extends TestCase
         [, $busy, $models] = $this->busySetup();
         Http::fake(['*/v1beta/models?*' => $models, '*:generateContent' => $busy]);
 
-        $this->assertSame('⏳ Server Google AI sedang sibuk. Coba kirim perintahnya lagi 1-2 menit lagi.', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'A', '/ai ringkasan'));
+        $this->assertSame('⏳ Server AI sedang sibuk. Coba kirim perintahnya lagi 1-2 menit lagi.', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'A', '/ai ringkasan'));
+    }
+
+    public function test_groq_provider_with_tool_call_round_trip(): void
+    {
+        $router = Router::factory()->create();
+        PppoeCustomer::factory()->for($router)->create(['full_name' => 'Budi Santoso', 'pppoe_username' => 'budi@snet']);
+        app(SnetSettings::class)->put('pppoe', ['ai_provider' => 'groq', 'ai_groq_key' => 'gsk_TEST', 'ai_gemini_key' => '']);
+        Http::fake(['api.groq.com/openai/v1/chat/completions' => Http::sequence()
+            ->push(['choices' => [['message' => ['role' => 'assistant', 'content' => null, 'tool_calls' => [
+                ['id' => 'call_abc', 'type' => 'function', 'function' => ['name' => 'cari_pelanggan', 'arguments' => '{"kata_kunci":"budi"}']],
+            ]], 'finish_reason' => 'tool_calls']]])
+            ->push(['choices' => [['message' => ['role' => 'assistant', 'content' => 'Budi Santoso ditemukan.'], 'finish_reason' => 'stop']]]),
+        ]);
+
+        $assistant = app(WhatsAppAssistant::class);
+        $this->assertTrue($assistant->enabled(), 'aktif cukup dengan key provider utama');
+        $this->assertSame('Budi Santoso ditemukan.', $assistant->handle(self::GROUP, '6281', 'A', '/ai cek budi'));
+
+        $sent = collect(Http::recorded())->map(fn ($r) => $r[0])->filter(fn (Request $r) => str_contains($r->url(), 'groq'))->values();
+        $this->assertSame('Bearer gsk_TEST', $sent[0]->header('Authorization')[0]);
+        $this->assertSame('openai/gpt-oss-120b', $sent[0]['model']);
+        $this->assertSame('object', $sent[0]['tools'][0]['function']['parameters']['type'], 'skema Gemini diubah ke JSON Schema');
+        $second = $sent[1]['messages'];
+        $this->assertSame('assistant', $second[2]['role']);
+        $this->assertSame('call_abc', $second[2]['tool_calls'][0]['id']);
+        $this->assertSame(['role' => 'tool', 'tool_call_id' => 'call_abc'], array_intersect_key($second[3], array_flip(['role', 'tool_call_id'])));
+        $this->assertStringContainsString('budi@snet', $second[3]['content']);
+    }
+
+    public function test_busy_gemini_falls_back_to_groq_when_its_key_is_set(): void
+    {
+        Sleep::fake();
+        app(SnetSettings::class)->put('pppoe', ['ai_provider' => 'gemini', 'ai_model' => 'gemini-3.8-flash', 'ai_groq_key' => 'gsk_TEST']);
+        Http::fake([
+            '*/v1beta/models?*' => Http::response(['models' => [['name' => 'models/gemini-3.8-flash', 'supportedGenerationMethods' => ['generateContent']]]]),
+            '*:generateContent' => Http::response(['error' => ['message' => 'high demand']], 503),
+            'api.groq.com/openai/v1/models' => Http::response(['data' => [['id' => 'openai/gpt-oss-120b'], ['id' => 'whisper-large-v3']]]),
+            'api.groq.com/openai/v1/chat/completions' => Http::response(['choices' => [['message' => ['role' => 'assistant', 'content' => 'Dijawab Groq.']]]]),
+        ]);
+
+        $this->assertSame('Dijawab Groq.', app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'A', '/ai ringkasan'));
+        $this->assertSame('gemini', app(WhatsAppAssistant::class)->provider(), 'provider utama tidak diubah');
     }
 }

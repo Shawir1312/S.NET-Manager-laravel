@@ -18,10 +18,14 @@ class WhatsAppAssistant
 {
     private const MAX_TOOL_ROUNDS = 6;
 
-    public const SETTINGS = ['ai_enabled', 'ai_gemini_key', 'ai_model', 'ai_trigger', 'ai_groups', 'ai_admin_numbers'];
-
-    /** Bawaan; bila Google menolak model ini (404), model flash terbaru dipilih otomatis dari daftar model key. */
+    /** Bawaan Gemini; bila Google menolak model ini (404), model flash terbaru dipilih otomatis dari daftar model key. */
     public const DEFAULT_MODEL = 'gemini-3.8-flash';
+
+    /** Provider AI: key (terenkripsi) & model per provider di pengaturan pppoe. */
+    public const PROVIDERS = [
+        'gemini' => ['label' => 'Google Gemini', 'key' => 'ai_gemini_key', 'model' => 'ai_model', 'default' => self::DEFAULT_MODEL],
+        'groq' => ['label' => 'Groq (gratis)', 'key' => 'ai_groq_key', 'model' => 'ai_groq_model', 'default' => GroqClient::DEFAULT_MODEL],
+    ];
 
     public function __construct(
         private readonly SnetSettings $settings,
@@ -32,7 +36,7 @@ class WhatsAppAssistant
 
     public function enabled(): bool
     {
-        return $this->settings->get('pppoe', 'ai_enabled') === '1' && filled($this->settings->secret('pppoe', 'ai_gemini_key'));
+        return $this->settings->get('pppoe', 'ai_enabled') === '1' && $this->hasKey($this->provider());
     }
 
     public function trigger(): string
@@ -102,78 +106,141 @@ class WhatsAppAssistant
         return $reply;
     }
 
-    /** Percakapan dengan Gemini + pemanggilan alat sampai model memberi jawaban teks. */
+    /** Percakapan dengan AI + pemanggilan alat sampai model memberi jawaban teks. */
     private function ask(string $command, array $ctx, string $senderName): string
     {
-        $gemini = $this->client();
-        $usedFallback = false;
+        $client = $this->client($this->provider());
+        $tried = [];
         $contents = [['role' => 'user', 'parts' => [['text' => "Dari {$senderName}: {$command}"]]]];
 
         for ($round = 0; $round < self::MAX_TOOL_ROUNDS; $round++) {
-            try {
-                $content = $gemini->generate($this->systemPrompt(), $contents, AssistantTools::declarations());
-            } catch (ModelUnavailableException $e) {
-                // Model dipensiunkan Google: pindah permanen ke model flash terbaru yang tersedia untuk key ini, sekali.
-                if ($round > 0 || ! ($gemini = $this->switchModel())) {
-                    throw $e;
-                }
-                $content = $gemini->generate($this->systemPrompt(), $contents, AssistantTools::declarations());
-            } catch (ModelBusyException $e) {
-                // Model sibuk sesaat: pakai model cadangan untuk perintah ini saja (pengaturan tidak diubah).
-                $fallback = $usedFallback ? null : GeminiClient::fallbackModel($this->availableModels(), $this->model());
-                if (! $fallback) {
-                    throw new ModelBusyException('Server Google AI sedang sibuk. Coba kirim perintahnya lagi 1-2 menit lagi.');
-                }
-                $usedFallback = true;
-                $gemini = new GeminiClient((string) $this->settings->secret('pppoe', 'ai_gemini_key'), $fallback);
-                try {
-                    $content = $gemini->generate($this->systemPrompt(), $contents, AssistantTools::declarations());
-                } catch (ModelBusyException) {
-                    throw new ModelBusyException('Server Google AI sedang sibuk. Coba kirim perintahnya lagi 1-2 menit lagi.');
-                }
-            }
+            $content = $this->generate($client, $contents, $tried);
             $contents[] = $content;
             $calls = array_values(array_filter($content['parts'], fn ($p) => isset($p['functionCall'])));
             if ($calls === []) {
                 return trim(implode("\n", array_column($content['parts'], 'text'))) ?: 'Tidak ada jawaban.';
             }
-            $contents[] = ['role' => 'user', 'parts' => array_map(fn ($p) => ['functionResponse' => [
+            $contents[] = ['role' => 'user', 'parts' => array_map(fn ($p) => ['functionResponse' => array_filter([
+                'id' => $p['functionCall']['id'] ?? null,
                 'name' => $p['functionCall']['name'],
                 'response' => ['hasil' => $this->tools->call($p['functionCall']['name'], (array) ($p['functionCall']['args'] ?? []), $ctx)],
-            ]], $calls)];
+            ], fn ($v) => $v !== null)], $calls)];
         }
 
         return 'Pertanyaan terlalu rumit untuk diproses sekaligus. Coba perintah yang lebih spesifik.';
     }
 
-    public function model(): string
+    /**
+     * Satu putaran dengan cadangan: model dipensiunkan → pindah permanen ke model terbaik provider itu;
+     * model sibuk → model lain di provider yang sama, lalu provider lain (bila key-nya ada), untuk perintah ini saja.
+     *
+     * @param  list<array<string, mixed>>  $contents
+     * @param  list<string>  $tried  provider:model yang sudah gagal (dipakai lintas putaran)
+     * @return array<string, mixed>
+     */
+    private function generate(LlmClient &$client, array $contents, array &$tried): array
     {
-        return $this->settings->get('pppoe', 'ai_model', self::DEFAULT_MODEL);
+        while (true) {
+            try {
+                return $client->generate($this->systemPrompt(), $contents, AssistantTools::declarations());
+            } catch (ModelUnavailableException $e) {
+                $tried[] = $this->label($client);
+                $next = $this->switchModel($this->providerOf($client));
+                if (! $next || in_array($this->label($next), $tried, true)) {
+                    throw $e;
+                }
+                $client = $next;
+            } catch (ModelBusyException $e) {
+                $tried[] = $this->label($client);
+                $next = $this->fallbackClient($tried);
+                if (! $next) {
+                    throw new ModelBusyException('Server AI sedang sibuk. Coba kirim perintahnya lagi 1-2 menit lagi.');
+                }
+                $client = $next;
+            }
+        }
     }
 
-    private function client(): GeminiClient
+    /** Provider utama: gemini atau groq. */
+    public function provider(): string
     {
-        return new GeminiClient((string) $this->settings->secret('pppoe', 'ai_gemini_key'), $this->model());
+        $p = $this->settings->get('pppoe', 'ai_provider', 'gemini');
+
+        return array_key_exists($p, self::PROVIDERS) ? $p : 'gemini';
     }
 
-    /** @return list<string> model yang bisa dipakai key yang tersimpan (kosong bila belum ada key / gagal) */
-    public function availableModels(): array
+    public function hasKey(string $provider): bool
     {
-        return filled($this->settings->secret('pppoe', 'ai_gemini_key')) ? rescue(fn () => $this->client()->models(), [], report: false) : [];
+        return filled($this->settings->secret('pppoe', self::PROVIDERS[$provider]['key']));
     }
 
-    /** Ganti ke model terbaik yang tersedia, simpan ke pengaturan, dan kembalikan kliennya (null bila tidak ada pilihan). */
-    private function switchModel(): ?GeminiClient
+    public function model(?string $provider = null): string
     {
-        $best = GeminiClient::bestModel($this->client()->models());
-        if (! $best || $best === $this->model()) {
+        $p = self::PROVIDERS[$provider ?? $this->provider()];
+
+        return $this->settings->get('pppoe', $p['model'], $p['default']);
+    }
+
+    private function client(string $provider, ?string $model = null): LlmClient
+    {
+        $key = (string) $this->settings->secret('pppoe', self::PROVIDERS[$provider]['key']);
+        $model ??= $this->model($provider);
+
+        return $provider === 'groq' ? new GroqClient($key, $model) : new GeminiClient($key, $model);
+    }
+
+    private function providerOf(LlmClient $client): string
+    {
+        return $client instanceof GroqClient ? 'groq' : 'gemini';
+    }
+
+    private function label(LlmClient $client): string
+    {
+        return $this->providerOf($client).':'.$client->model();
+    }
+
+    /** @return list<string> model yang bisa dipakai key provider itu (kosong bila belum ada key / gagal) */
+    public function availableModels(?string $provider = null): array
+    {
+        $provider ??= $this->provider();
+
+        return $this->hasKey($provider) ? rescue(fn () => $this->client($provider)->models(), [], report: false) : [];
+    }
+
+    /** Ganti model provider ke yang terbaik & simpan (model lama dipensiunkan). */
+    private function switchModel(string $provider): ?LlmClient
+    {
+        $models = $this->client($provider)->models();
+        $best = $provider === 'groq' ? GroqClient::bestModel($models) : GeminiClient::bestModel($models);
+        $old = $this->model($provider);
+        if (! $best || $best === $old) {
             return null;
         }
-        $old = $this->model();
-        $this->settings->put('pppoe', ['ai_model' => $best]);
-        $this->audit->log('ai.model_switched', null, ['from' => $old, 'to' => $best]);
+        $this->settings->put('pppoe', [self::PROVIDERS[$provider]['model'] => $best]);
+        $this->audit->log('ai.model_switched', null, ['provider' => $provider, 'from' => $old, 'to' => $best]);
 
-        return $this->client();
+        return $this->client($provider, $best);
+    }
+
+    /** Cadangan saat sibuk: model lain di provider utama, lalu model utama provider lain (bila key-nya ada). */
+    private function fallbackClient(array $tried): ?LlmClient
+    {
+        $primary = $this->provider();
+        foreach ([$primary, ...array_diff(array_keys(self::PROVIDERS), [$primary])] as $provider) {
+            if (! $this->hasKey($provider)) {
+                continue;
+            }
+            $candidates = [$this->model($provider)];
+            $models = $this->availableModels($provider);
+            $candidates[] = $provider === 'groq' ? GroqClient::fallbackModel($models, $this->model($provider)) : GeminiClient::fallbackModel($models, $this->model($provider));
+            foreach (array_filter($candidates) as $model) {
+                if (! in_array("{$provider}:{$model}", $tried, true)) {
+                    return $this->client($provider, $model);
+                }
+            }
+        }
+
+        return null;
     }
 
     private function confirm(string $groupJid, string $sender, string $code): string

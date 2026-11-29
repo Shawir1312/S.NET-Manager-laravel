@@ -11,9 +11,14 @@ use RuntimeException;
  * Klien Gemini API (Google AI Studio) dengan function calling.
  * Key dibuat di aistudio.google.com → Get API key (bukan langganan Google AI Plus / Gemini app).
  */
-class GeminiClient
+class GeminiClient implements LlmClient
 {
     public function __construct(private readonly string $apiKey, private readonly string $model) {}
+
+    public function model(): string
+    {
+        return $this->model;
+    }
 
     /**
      * Model yang bisa dipakai key ini untuk generateContent (nama tanpa awalan "models/").
