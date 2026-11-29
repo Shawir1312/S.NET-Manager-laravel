@@ -4,9 +4,11 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\WaInboxWebhookController;
 use App\Jobs\HandleWaAssistantMessage;
+use App\Models\OntDevice;
 use App\Models\PppoeCustomer;
 use App\Models\Router;
 use App\Models\User;
+use App\Services\Ai\AssistantTools;
 use App\Services\Ai\WhatsAppAssistant;
 use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Pppoe\OntWifiService;
@@ -281,5 +283,38 @@ class WhatsAppAssistantTest extends TestCase
         Queue::fake();
         $this->webhook(['message_id' => 'ABC', 'participant' => '6281234567890@s.whatsapp.net'])->assertOk();
         Queue::assertPushed(HandleWaAssistantMessage::class, fn ($job) => $job->messageId === 'ABC' && $job->participant === '6281234567890@s.whatsapp.net');
+    }
+
+    public function test_ont_tools_see_all_genieacs_onts_even_without_pppoe_customers(): void
+    {
+        $mk = fn (string $sn, ?int $minutesAgo, array $snap = []) => OntDevice::create([
+            'genieacs_id' => "X-{$sn}", 'serial_number' => $sn, 'product_class' => 'F670', 'manufacturer' => 'ZTE',
+            'last_inform_at' => $minutesAgo === null ? null : now()->subMinutes($minutesAgo), 'ip_address' => '10.20.30.1', 'parameters_snapshot' => $snap,
+        ]);
+        $mk('ZTEGD4CA5D6E', 1, ['rx' => '-26.98', 'acs_tag' => 'S.NET', 'ssid_24' => 'S.NET']);
+        $mk('HWTC9C7E19F0', 2, ['rx' => '-29.5', 'acs_tag' => 'Warung Ani']);
+        $mk('CDTCAF8D7514', 60, ['rx' => '-20']);
+        $this->assertSame(0, PppoeCustomer::count(), 'tidak ada pelanggan PPPoE, tapi ONT ada');
+
+        $tools = app(AssistantTools::class);
+        $sum = $tools->call('ringkasan_ont', [], ['group' => self::GROUP, 'sender' => '1']);
+        $this->assertSame([3, 2, 1, 1], [$sum['total'], $sum['online'], $sum['offline'], $sum['rx_buruk_jumlah']]);
+        $this->assertSame('CDTCAF8D7514', $sum['ont_offline'][0]['sn']);
+        $this->assertSame('Warung Ani', $sum['rx_buruk'][0]['nama_tag']);
+
+        $found = $tools->call('cari_ont', ['kata_kunci' => 'warung'], ['group' => self::GROUP, 'sender' => '1']);
+        $this->assertSame(1, $found['jumlah']);
+        $this->assertTrue($found['ont'][0]['online']);
+        // SN bentuk hex (label Huawei) menemukan ONT yang tersimpan sebagai HWTC….
+        $this->assertSame(1, $tools->call('cari_ont', ['kata_kunci' => '485754439C7E19F0'], ['group' => self::GROUP, 'sender' => '1'])['jumlah']);
+
+        $net = $tools->call('ringkasan_jaringan', [], ['group' => self::GROUP, 'sender' => '1']);
+        $this->assertSame(['total' => 3, 'online' => 2, 'offline' => 1, 'rx_buruk_jumlah' => 1], $net['ont']);
+    }
+
+    public function test_markdown_from_model_is_converted_to_whatsapp_format(): void
+    {
+        $this->assertSame("*Ringkasan*\n• *Router*: TEST\n• *ONT online*: 37\nteks _miring_",
+            WhatsAppAssistant::whatsappFormat("## Ringkasan\n- **Router**: TEST\n* **ONT online**: 37\nteks __miring__"));
     }
 }

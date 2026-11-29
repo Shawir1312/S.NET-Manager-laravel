@@ -2,11 +2,16 @@
 
 namespace App\Services\Ai;
 
+use App\Http\Controllers\OntMonitorController;
 use App\Models\ConfigurationJob;
+use App\Models\GenieAcsSetting;
+use App\Models\OntDevice;
 use App\Models\PppoeCustomer;
 use App\Models\PppoePayment;
 use App\Models\Router;
+use App\Services\GenieACS\GenieACSService;
 use App\Services\Network\NetworkMapData;
+use App\Services\ONT\OntLookupService;
 use App\Services\Pppoe\CustomerLiveStatus;
 use App\Support\SerialNumber;
 use Illuminate\Support\Facades\Cache;
@@ -38,6 +43,10 @@ class AssistantTools
                 'parameters' => ['type' => 'OBJECT', 'properties' => ['id' => ['type' => 'INTEGER', 'description' => 'id pelanggan dari cari_pelanggan']], 'required' => ['id']]],
             ['name' => 'ringkasan_jaringan', 'description' => 'Ringkasan sistem: status tiap router/cabang (online/offline), jumlah pelanggan online/putus/isolir, ODP/ODC/splitter yang semua pelanggannya putus, dan tagihan belum bayar bulan ini.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
+            ['name' => 'ringkasan_ont', 'description' => 'Ringkasan SEMUA ONT/modem di GenieACS (termasuk ONT hotspot yang bukan pelanggan PPPoE), sama seperti menu Monitor ONT: jumlah total/online/offline per server, daftar ONT offline, dan ONT dengan redaman RX buruk.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
+            ['name' => 'cari_ont', 'description' => 'Cari ONT di GenieACS berdasarkan SN, nama/tag ONT (mis. nama pemilik hotspot), SSID, IP, atau model. Mengembalikan maksimal 10 ONT beserta status online, inform terakhir, IP, redaman RX/TX, SSID, dan pelanggan terkait.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => ['kata_kunci' => $str('SN / nama tag / SSID / IP / model')], 'required' => ['kata_kunci']]],
             ['name' => 'usul_ganti_wifi', 'description' => 'Buat USULAN ganti nama dan/atau password WiFi ONT pelanggan. Tidak langsung dijalankan: menghasilkan kode konfirmasi yang harus dibalas admin. Password minimal 8 karakter.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => [
                     'id' => ['type' => 'INTEGER', 'description' => 'id pelanggan'],
@@ -58,6 +67,8 @@ class AssistantTools
             'cari_pelanggan' => $this->search((string) ($args['kata_kunci'] ?? '')),
             'detail_pelanggan' => $this->detail((int) ($args['id'] ?? 0)),
             'ringkasan_jaringan' => $this->summary(),
+            'ringkasan_ont' => $this->ontSummary(),
+            'cari_ont' => $this->searchOnt((string) ($args['kata_kunci'] ?? '')),
             'usul_ganti_wifi' => $this->proposeWifi((int) ($args['id'] ?? 0), $args['password_baru'] ?? null, $args['nama_wifi_baru'] ?? null, $ctx),
             default => ['error' => "Alat {$name} tidak dikenal."],
         };
@@ -143,7 +154,87 @@ class AssistantTools
             'pelanggan_online' => $active->filter(fn ($u) => $online->has($u))->count(),
             'pelanggan_isolir' => PppoeCustomer::where('status', 'isolated')->count(),
             'belum_bayar_bulan_ini' => PppoeCustomer::where('status', 'active')->where('is_free', false)->whereNotIn('id', $paidIds)->count(),
+            'ont' => array_intersect_key($this->ontSummary(), array_flip(['total', 'online', 'offline', 'rx_buruk_jumlah'])),
         ];
+    }
+
+    /**
+     * Ringkasan ONT dari data Monitor ONT (disegarkan dari GenieACS bila sinkron terakhir > 5 menit).
+     *
+     * @return array<string, mixed>
+     */
+    private function ontSummary(): array
+    {
+        $this->freshOnts();
+        $since = now()->subSeconds((int) config('ontconfig.online_threshold_seconds'));
+        $devices = OntDevice::with('genieAcsSetting:id,name')->get();
+        $online = fn (OntDevice $d) => $d->last_inform_at && $d->last_inform_at->gte($since);
+        $offline = $devices->reject($online)->sortByDesc('last_inform_at');
+        $badRx = $devices->filter(fn (OntDevice $d) => is_numeric($rx = $d->parameters_snapshot['rx'] ?? null) && (float) $rx < -27)->sortBy(fn ($d) => (float) $d->parameters_snapshot['rx']);
+
+        return [
+            'total' => $devices->count(),
+            'online' => $devices->filter($online)->count(),
+            'offline' => $offline->count(),
+            'per_server' => $devices->groupBy(fn ($d) => $d->genieAcsSetting?->name ?? '-')
+                ->map(fn ($g) => ['total' => $g->count(), 'online' => $g->filter($online)->count()])->all(),
+            'ont_offline' => $offline->take(20)->map(fn (OntDevice $d) => $this->ontRow($d, false))->values()->all(),
+            'rx_buruk_jumlah' => $badRx->count(),
+            'rx_buruk' => $badRx->take(10)->map(fn (OntDevice $d) => $this->ontRow($d, $online($d)))->values()->all(),
+            'catatan' => 'Online = inform ke GenieACS dalam '.(int) config('ontconfig.online_threshold_seconds').' detik terakhir. RX lebih buruk dari -27 dBm = redaman tinggi.',
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function searchOnt(string $q): array
+    {
+        $q = trim($q);
+        if (mb_strlen($q) < 2) {
+            return ['error' => 'Kata kunci terlalu pendek.'];
+        }
+        $this->freshOnts();
+        $since = now()->subSeconds((int) config('ontconfig.online_threshold_seconds'));
+        $needle = mb_strtolower($q);
+        $variants = array_map('strtoupper', SerialNumber::variants($q));
+        $found = OntDevice::all()->filter(function (OntDevice $d) use ($needle, $variants) {
+            $snap = (array) $d->parameters_snapshot;
+            $hay = mb_strtolower(implode(' ', array_filter([$d->serial_number, $d->ip_address, $d->product_class, $d->manufacturer,
+                $snap['ssid_24'] ?? null, $snap['ssid_5g'] ?? null, $snap['acs_tag'] ?? null, implode(' ', (array) ($snap['tags'] ?? []))])));
+
+            return in_array(strtoupper((string) $d->serial_number), $variants, true) || str_contains($hay, $needle);
+        })->take(10);
+
+        return ['jumlah' => $found->count(), 'ont' => $found->map(fn (OntDevice $d) => $this->ontRow($d, $d->last_inform_at && $d->last_inform_at->gte($since)))->values()->all()];
+    }
+
+    /** @return array<string, mixed> */
+    private function ontRow(OntDevice $d, bool $online): array
+    {
+        $snap = (array) $d->parameters_snapshot;
+        $customer = PppoeCustomer::whereIn('ont_sn', SerialNumber::variants((string) $d->serial_number))->first(['full_name', 'pppoe_username']);
+
+        return array_filter([
+            'sn' => $d->serial_number, 'nama_tag' => $snap['acs_tag'] ?? (($snap['tags'] ?? [])[0] ?? null),
+            'model' => trim($d->manufacturer.' '.$d->product_class) ?: null, 'online' => $online,
+            'inform_terakhir' => $d->last_inform_at?->diffForHumans(), 'ip' => $d->ip_address,
+            'rx_dbm' => $snap['rx'] ?? null, 'tx_dbm' => $snap['tx'] ?? null, 'ssid' => $snap['ssid_24'] ?? null,
+            'pelanggan_pppoe' => $customer ? "{$customer->full_name} ({$customer->pppoe_username})" : null,
+        ], fn ($v) => $v !== null && $v !== '');
+    }
+
+    /** Segarkan data ONT dari GenieACS bila sinkron terakhir server lebih dari 5 menit lalu (seperti tombol Sinkron di Monitor ONT). */
+    private function freshOnts(): void
+    {
+        foreach (GenieAcsSetting::where('is_active', true)->get() as $server) {
+            if ((int) Cache::get(OntMonitorController::syncKey($server->id)) > now()->subMinutes(5)->getTimestamp()) {
+                continue;
+            }
+            GenieACSService::use($server);
+            rescue(function () use ($server) {
+                app(OntLookupService::class)->syncAll();
+                Cache::put(OntMonitorController::syncKey($server->id), now()->getTimestamp(), now()->addDay());
+            }, report: false);
+        }
     }
 
     /**

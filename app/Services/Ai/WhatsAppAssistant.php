@@ -118,7 +118,7 @@ class WhatsAppAssistant
             $contents[] = $content;
             $calls = array_values(array_filter($content['parts'], fn ($p) => isset($p['functionCall'])));
             if ($calls === []) {
-                return trim(implode("\n", array_column($content['parts'], 'text'))) ?: 'Tidak ada jawaban.';
+                return self::whatsappFormat(trim(implode("\n", array_column($content['parts'], 'text')))) ?: 'Tidak ada jawaban.';
             }
             $contents[] = ['role' => 'user', 'parts' => array_map(fn ($p) => ['functionResponse' => array_filter([
                 'id' => $p['functionCall']['id'] ?? null,
@@ -276,6 +276,17 @@ class WhatsAppAssistant
         return "🤖 *Asisten AI S.NET*\nSaya bot AI dari ".config('snet.name')." untuk memantau jaringan & pelanggan S.NET.\n\nContoh perintah:\n• {$t} cek pelanggan budi\n• {$t} kenapa wifi siti mati?\n• {$t} ringkasan jaringan hari ini\n• {$t} ganti password wifi budi jadi rahasia123\n\nPerubahan WiFi selalu minta konfirmasi kode.";
     }
 
+    /** Markdown dari model → format WhatsApp: **tebal** → *tebal*, judul # → *judul*, daftar - → •. */
+    public static function whatsappFormat(string $text): string
+    {
+        $text = preg_replace('/\*\*(.+?)\*\*/su', '*$1*', $text);
+        $text = preg_replace('/__(.+?)__/su', '_$1_', $text);
+        $text = preg_replace('/^#{1,6}\s*(.+?)\s*#*$/mu', '*$1*', $text);
+        $text = preg_replace('/^(\s*)[-*]\s+/mu', '$1• ', $text);
+
+        return (string) $text;
+    }
+
     private function systemPrompt(): string
     {
         $identity = sprintf(
@@ -290,7 +301,9 @@ class WhatsAppAssistant
 
         return $identity.<<<'TXT'
 Jawab dalam Bahasa Indonesia, singkat, jelas, pakai format WhatsApp (*tebal*, daftar dengan •). Jangan pakai tabel markdown.
-Selalu ambil data lewat alat (jangan mengarang). Bila nama pelanggan ambigu, panggil cari_pelanggan lalu tanyakan yang dimaksud atau pilih yang paling cocok bila jelas.
+Selalu ambil data lewat alat (jangan mengarang). Bedakan dua jenis data:
+• Pelanggan rumahan PPPoE (cari_pelanggan, detail_pelanggan, ringkasan_jaringan).
+• Semua ONT/modem di GenieACS, termasuk ONT hotspot yang bukan pelanggan PPPoE (ringkasan_ont, cari_ont). Untuk pertanyaan "cek semua ONT", "ONT online/offline", redaman, atau ONT hotspot, pakai ringkasan_ont/cari_ont — jangan menyimpulkan tidak ada ONT hanya dari jumlah pelanggan PPPoE. Bila nama pelanggan ambigu, panggil cari_pelanggan lalu tanyakan yang dimaksud atau pilih yang paling cocok bila jelas.
 Analisa gangguan pelanggan dengan data detail_pelanggan:
 • Router offline → masalah di server/cabang, bukan di pelanggan.
 • ONT offline dan PPPoE offline → listrik ONT mati, kabel fiber putus, atau adaptor rusak; cek ODP-nya (bila banyak pelanggan satu ODP putus, kemungkinan kabel/ODP).
