@@ -63,6 +63,13 @@
                     <input type="text" class="form-control" name="location" value="{{ old('location', $router->location) }}" placeholder="Contoh: Gedung A Lantai 2">
                 </div>
                 @include('partials.geo-fields', ['lat' => $router->latitude, 'lng' => $router->longitude])
+                <div class="col-md-6">
+                    <label class="form-label">Port PON OLT</label>
+                    <select class="form-select" name="olt_pon_ports">
+                        @foreach ([1, 2, 4, 8, 16] as $n)<option value="{{ $n }}" @selected((int) old('olt_pon_ports', $router->olt_pon_ports ?? 1) === $n)>{{ $n }} PON</option>@endforeach
+                    </select>
+                    <div class="form-text">Untuk Peta Jaringan: tiap port PON bisa diberi splitter (default 1:2) ke ODC/ODP.</div>
+                </div>
 
                 @if ($genieServers->count() > 1)
                 <div class="col-md-6">

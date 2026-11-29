@@ -14,6 +14,7 @@ use App\Models\WaTemplate;
 use App\Services\Mikrotik\MikrotikConnection;
 use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Mikrotik\MikrotikException;
+use App\Services\Network\NetworkCapacity;
 use App\Services\Pppoe\CustomerLiveStatus;
 use App\Services\Pppoe\CustomerOntProvisioner;
 use App\Services\Pppoe\CustomerService;
@@ -367,7 +368,13 @@ class CustomerController extends Controller
             'ont_vlan' => ['nullable', 'integer', 'between:1,4094'],
             'ont_wifi_ssid' => ['nullable', 'string', 'max:32'],
             'ont_wifi_pass' => ['nullable', 'string', 'min:8', 'max:63'],
-            'odp_id' => ['nullable', Rule::exists('odps', 'id')->where('router_id', $request->integer('router_id'))],
+            'odp_id' => ['nullable', Rule::exists('odps', 'id')->where('router_id', $request->integer('router_id')),
+                // Port ODP penuh hanya menolak pelanggan yang baru dipasang ke ODP itu.
+                function (string $attr, mixed $value, \Closure $fail) use ($customer) {
+                    if ((int) $value !== $customer?->odp_id && ($odp = Odp::find($value)) && ($full = app(NetworkCapacity::class)->odpFull($odp))) {
+                        $fail($full);
+                    }
+                }],
             'latitude' => ['nullable', 'numeric', 'between:-90,90'],
             'longitude' => ['nullable', 'numeric', 'between:-180,180'],
         ], [], ['ont_wifi_pass' => 'password WiFi', 'ont_sn' => 'SN ONT']);

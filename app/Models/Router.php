@@ -16,12 +16,12 @@ class Router extends Model
     protected $table = 'routers';
 
     /** @var list<string> */
-    protected $fillable = ['name', 'ip_address', 'nas_id', 'nas_ip', 'api_user', 'api_password', 'api_port', 'radius_secret', 'location', 'status', 'genie_acs_setting_id', 'default_vlan', 'pppoe_template_id', 'hotspot_template_id', 'last_seen', 'latitude', 'longitude'];
+    protected $fillable = ['name', 'ip_address', 'nas_id', 'nas_ip', 'api_user', 'api_password', 'api_port', 'radius_secret', 'location', 'status', 'genie_acs_setting_id', 'default_vlan', 'pppoe_template_id', 'hotspot_template_id', 'last_seen', 'latitude', 'longitude', 'olt_pon_ports'];
 
     /** @return array<string, string> */
     protected function casts(): array
     {
-        return ['api_password' => 'encrypted', 'last_seen' => 'datetime', 'latitude' => 'float', 'longitude' => 'float'];
+        return ['api_password' => 'encrypted', 'last_seen' => 'datetime', 'latitude' => 'float', 'longitude' => 'float', 'olt_pon_ports' => 'integer'];
     }
 
     /** @var list<string> */

@@ -4,6 +4,12 @@
     .nm-node { width: 100%; height: 100%; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; box-shadow: 0 0 0 3px #fff, 0 2px 6px rgba(0,0,0,.35); }
     .nm-server { background: #1d4ed8; font-size: 17px; }
     .nm-odc { background: var(--c); font-size: 15px; border-radius: 8px; }
+    .nm-splitter { background: var(--c); font-size: 12px; border-radius: 4px; transform: rotate(45deg); }
+    .nm-splitter i { transform: rotate(-45deg); }
+    /* Mode atur jalur: titik belok (putih) & titik tengah (tambah belokan). */
+    .nm-vertex { width: 100%; height: 100%; border-radius: 50%; background: #fff; border: 3px solid #f59e0b; box-shadow: 0 1px 4px rgba(0,0,0,.5); cursor: grab; }
+    .nm-vertex.nm-mid { background: #f59e0b; border: 2px solid #fff; opacity: .85; }
+    .nm-editbar { background: var(--bs-body-bg, #fff); border-radius: 10px; padding: 10px 12px; max-width: 300px; }
     .nm-odp { background: var(--c); font-size: 13px; }
     .nm-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--c); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
     .nm-blink { animation: nmBlink 1.2s ease-in-out infinite; }

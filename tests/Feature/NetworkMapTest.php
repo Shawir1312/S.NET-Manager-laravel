@@ -6,6 +6,7 @@ use App\Models\Odc;
 use App\Models\Odp;
 use App\Models\PppoeCustomer;
 use App\Models\Router;
+use App\Models\Splitter;
 use App\Models\User;
 use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Settings\SnetSettings;
@@ -56,7 +57,7 @@ class NetworkMapTest extends TestCase
         $odps = collect($d['odps'])->keyBy('name');
         $this->assertSame('up', $odps['ODP-A']['status']);
         $this->assertSame('down', $odps['ODP-B']['status'], 'semua pelanggan aktif di ODP putus = ODP/kabel putus (isolir tidak dihitung)');
-        $this->assertSame(['online' => 1, 'offline' => 2, 'isolated' => 1, 'odp_down' => 1, 'odc_down' => 0, 'unplaced' => 1], $d['summary']);
+        $this->assertSame(['online' => 1, 'offline' => 2, 'isolated' => 1, 'odp_down' => 1, 'odc_down' => 0, 'splitter_down' => 0, 'unplaced' => 1], $d['summary']);
         $this->assertCount(1, $d['unplaced_list']);
     }
 
@@ -149,5 +150,76 @@ class NetworkMapTest extends TestCase
 
         $this->actingAs($this->tech)->deleteJson("/peta-jaringan/odc/{$odc}")->assertOk();
         $this->assertNull(Odp::find($odp)->odc_id, 'ODP dilepas dari ODC yang dihapus');
+    }
+
+    public function test_olt_pon_splitter_odc_odp_chain_with_default_ratio_and_status(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $this->actingAs($admin)->putJson("/peta-jaringan/server/{$this->router->id}", ['pon_ports' => 2])->assertOk();
+
+        $spl = $this->actingAs($this->tech)->postJson('/peta-jaringan/splitter', ['router_id' => $this->router->id, 'name' => 'SPL-01', 'lat' => 0.8, 'lng' => 127.4])
+            ->assertCreated()->json('id');
+        $this->assertSame([1, 2], [Splitter::find($spl)->pon_port, Splitter::find($spl)->ratio], 'default PON 1, splitter 1:2');
+        $this->actingAs($this->tech)->putJson("/peta-jaringan/splitter/{$spl}", ['pon_port' => 3])->assertUnprocessable(); // OLT hanya 2 PON
+        $this->actingAs($this->tech)->putJson("/peta-jaringan/splitter/{$spl}", ['pon_port' => 2])->assertOk();
+
+        // Splitter 1:2 -> satu ke ODC, satu langsung ke ODP; keluaran ketiga ditolak.
+        $odc = $this->actingAs($this->tech)->postJson('/peta-jaringan/odc', ['router_id' => $this->router->id, 'name' => 'ODC-01', 'lat' => 0.81, 'lng' => 127.41, 'splitter_id' => $spl])->assertCreated()->json('id');
+        $odpDirect = $this->actingAs($this->tech)->postJson('/peta-jaringan/odp', ['router_id' => $this->router->id, 'name' => 'ODP-S', 'lat' => 0.82, 'lng' => 127.42, 'splitter_id' => $spl])->assertCreated()->json('id');
+        $this->actingAs($this->tech)->postJson('/peta-jaringan/odp', ['router_id' => $this->router->id, 'name' => 'ODP-X', 'lat' => 0.82, 'lng' => 127.42, 'splitter_id' => $spl])
+            ->assertUnprocessable()->assertJsonPath('errors.splitter_id.0', 'Splitter SPL-01 (1:2) sudah penuh: 2/2 keluaran terpakai.');
+        $this->assertSame(4, Odc::find($odc)->capacity, 'default ODC 4 port');
+        $odp = $this->actingAs($this->tech)->postJson('/peta-jaringan/odp', ['router_id' => $this->router->id, 'name' => 'ODP-01', 'lat' => 0.83, 'lng' => 127.43, 'odc_id' => $odc])->assertCreated()->json('id');
+        $this->assertSame(8, Odp::find($odp)->capacity, 'default ODP 8 port');
+
+        $this->customer('on@snet', Odp::find($odp));
+        $this->customer('off@snet', Odp::find($odpDirect));
+        $this->mikrotik->active = ['on@snet'];
+        $d = $this->actingAs($this->tech)->getJson("/peta-jaringan/{$this->router->id}/data")->assertOk()->json();
+        $splitter = $d['splitters'][0];
+        $this->assertEquals(['pon_port' => 2, 'ratio' => 2, 'used' => 2, 'status' => 'up', 'total' => 2, 'online' => 1],
+            array_intersect_key($splitter, array_flip(['pon_port', 'ratio', 'used', 'status', 'total', 'online'])));
+        $this->assertSame('down', collect($d['odps'])->firstWhere('id', $odpDirect)['status']);
+        $this->assertEquals(['used' => 1, 'ports' => 4], array_intersect_key(collect($d['odcs'])->firstWhere('id', $odc), array_flip(['used', 'ports'])));
+        $this->assertSame(2, $d['server']['pon_ports']);
+
+        // PON tidak bisa dikurangi di bawah PON yang dipakai splitter; rasio tidak bisa dikecilkan di bawah yang terpakai.
+        $this->actingAs($admin)->putJson("/peta-jaringan/server/{$this->router->id}", ['pon_ports' => 1])->assertUnprocessable();
+        $this->actingAs($this->tech)->putJson("/peta-jaringan/odc/{$odc}", ['capacity' => 2])->assertOk();
+    }
+
+    public function test_odp_ports_are_enforced_for_customers(): void
+    {
+        $odp = Odp::factory()->for($this->router)->create(['name' => 'ODP-KECIL', 'capacity' => 2]);
+        $this->customer('a@snet', $odp);
+        $this->customer('b@snet', $odp);
+        $c = PppoeCustomer::factory()->for($this->router)->create();
+
+        $this->actingAs($this->tech)->putJson("/peta-jaringan/pelanggan/{$c->id}", ['odp_id' => $odp->id])
+            ->assertUnprocessable()->assertJsonPath('errors.odp_id.0', 'ODP-KECIL sudah penuh: 2/2 port terpakai.');
+        $this->actingAs($this->tech)->put("/customers/{$c->id}", [
+            'router_id' => $this->router->id, 'full_name' => $c->full_name, 'pppoe_username' => $c->pppoe_username, 'profile' => '10M',
+            'monthly_price' => 100000, 'due_day' => 5, 'status' => 'active', 'odp_id' => $odp->id,
+        ])->assertSessionHasErrors('odp_id');
+        $this->actingAs($this->tech)->putJson("/peta-jaringan/odp/{$odp->id}", ['capacity' => 2])->assertOk();
+        $this->actingAs($this->tech)->putJson("/peta-jaringan/odp/{$odp->id}", ['capacity' => 16])->assertOk();
+        $this->actingAs($this->tech)->putJson("/peta-jaringan/odp/{$odp->id}", ['capacity' => 3])->assertUnprocessable(); // bukan pilihan port
+    }
+
+    public function test_line_route_points_are_saved_and_returned(): void
+    {
+        $odp = Odp::factory()->for($this->router)->create();
+        $c = $this->customer('jalur@snet', $odp);
+        $route = [[0.7905, 127.3711], [0.7907, 127.3715]];
+
+        $this->actingAs($this->tech)->putJson("/peta-jaringan/jalur/customer/{$c->id}", ['path' => $route])->assertOk();
+        $this->actingAs($this->tech)->putJson("/peta-jaringan/jalur/odp/{$odp->id}", ['path' => [[0.8, 127.4]]])->assertOk();
+        $d = $this->actingAs($this->tech)->getJson("/peta-jaringan/{$this->router->id}/data")->json();
+        $this->assertSame($route, $d['customers'][0]['path']);
+        $this->assertSame([[0.8, 127.4]], $d['odps'][0]['path']);
+
+        $this->actingAs($this->tech)->putJson("/peta-jaringan/jalur/customer/{$c->id}", ['path' => [[95, 1]]])->assertUnprocessable();
+        $this->actingAs($this->tech)->putJson("/peta-jaringan/jalur/customer/{$c->id}", ['path' => []])->assertOk();
+        $this->assertNull($c->fresh()->map_path, 'kosong = garis lurus');
     }
 }

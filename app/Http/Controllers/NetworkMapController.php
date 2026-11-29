@@ -6,20 +6,33 @@ use App\Models\Odc;
 use App\Models\Odp;
 use App\Models\PppoeCustomer;
 use App\Models\Router;
+use App\Models\Splitter;
 use App\Services\Audit\AuditLogger;
+use App\Services\Network\NetworkCapacity;
 use App\Services\Network\NetworkMapData;
 use App\Services\Settings\SnetSettings;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
-/** Peta jaringan (admin/teknisi): kelola posisi server, ODC, ODP, pelanggan; status koneksi real-time. */
+/**
+ * Peta jaringan (admin/teknisi): server/OLT (PON) → splitter → ODC/ODP → pelanggan.
+ * Kelola posisi titik, induk tiap titik, jumlah port, dan jalur garis (titik belok mengikuti jalan).
+ */
 class NetworkMapController extends Controller
 {
+    /** Jenis titik yang dikelola lewat endpoint yang sama. */
+    private const NODES = ['splitter' => Splitter::class, 'odc' => Odc::class, 'odp' => Odp::class];
+
+    /** Pilihan port ODC/ODP. */
+    public const PORTS = [2, 4, 8, 16];
+
     public function __construct(private readonly AuditLogger $audit) {}
 
     public function index(Request $request, SnetSettings $settings): View
@@ -46,68 +59,56 @@ class NetworkMapController extends Controller
         return response()->json($data);
     }
 
-    public function storeOdp(Request $request): JsonResponse
+    /** POST /peta-jaringan/{splitter|odc|odp} */
+    public function storeNode(Request $request, string $type): JsonResponse
     {
         Gate::authorize('operate');
-        $odp = Odp::create($this->validatedPoint($request, true) + $this->validatedOdc($request, (int) $request->input('router_id')));
-        $this->audit->log('map.odp_created', $odp, ['name' => $odp->name]);
+        $router = Router::findOrFail($request->validate(['router_id' => ['required', 'exists:routers,id']])['router_id']);
+        $model = new (self::NODES[$type]);
+        $model->router_id = $router->id;
+        $model->fill($this->validatedNode($request, $type, $model, true))->save();
+        $this->audit->log("map.{$type}_created", $model, ['name' => $model->name]);
 
-        return response()->json(['id' => $odp->id], 201);
+        return response()->json(['id' => $model->id], 201);
     }
 
-    public function updateOdp(Request $request, Odp $odp): JsonResponse
+    /** PUT /peta-jaringan/{splitter|odc|odp}/{id} */
+    public function updateNode(Request $request, string $type, int $id): JsonResponse
     {
         Gate::authorize('operate');
-        $odp->update($this->validatedPoint($request, false) + $this->validatedOdc($request, $odp->router_id));
+        $model = self::NODES[$type]::findOrFail($id);
+        $model->update($this->validatedNode($request, $type, $model, false));
 
         return response()->json(['ok' => true]);
     }
 
-    public function destroyOdp(Odp $odp): JsonResponse
+    /** DELETE /peta-jaringan/{splitter|odc|odp}/{id} — anak-anaknya naik ke server (induk dilepas). */
+    public function destroyNode(string $type, int $id): JsonResponse
     {
         Gate::authorize('operate');
-        PppoeCustomer::where('odp_id', $odp->id)->update(['odp_id' => null]);
-        $odp->delete();
-        $this->audit->log('map.odp_deleted', $odp, ['name' => $odp->name]);
+        $model = self::NODES[$type]::findOrFail($id);
+        match ($type) {
+            'splitter' => [Odc::where('splitter_id', $id)->update(['splitter_id' => null]), Odp::where('splitter_id', $id)->update(['splitter_id' => null])],
+            'odc' => Odp::where('odc_id', $id)->update(['odc_id' => null]),
+            'odp' => PppoeCustomer::where('odp_id', $id)->update(['odp_id' => null]),
+        };
+        $model->delete();
+        $this->audit->log("map.{$type}_deleted", $model, ['name' => $model->name]);
 
         return response()->json(['ok' => true]);
     }
 
-    public function storeOdc(Request $request): JsonResponse
-    {
-        Gate::authorize('operate');
-        $odc = Odc::create($this->validatedPoint($request, true));
-        $this->audit->log('map.odc_created', $odc, ['name' => $odc->name]);
-
-        return response()->json(['id' => $odc->id], 201);
-    }
-
-    public function updateOdc(Request $request, Odc $odc): JsonResponse
-    {
-        Gate::authorize('operate');
-        $odc->update($this->validatedPoint($request, false));
-
-        return response()->json(['ok' => true]);
-    }
-
-    public function destroyOdc(Odc $odc): JsonResponse
-    {
-        Gate::authorize('operate');
-        Odp::where('odc_id', $odc->id)->update(['odc_id' => null]);
-        $odc->delete();
-        $this->audit->log('map.odc_deleted', $odc, ['name' => $odc->name]);
-
-        return response()->json(['ok' => true]);
-    }
-
-    /** Geser/tempatkan pelanggan di peta dan/atau pilih ODP-nya. */
-    public function updateCustomer(Request $request, PppoeCustomer $customer): JsonResponse
+    /** Geser/tempatkan pelanggan di peta dan/atau pilih ODP-nya (port ODP dicek). */
+    public function updateCustomer(Request $request, PppoeCustomer $customer, NetworkCapacity $capacity): JsonResponse
     {
         Gate::authorize('operate');
         $d = $request->validate([
             'lat' => ['sometimes', 'nullable', 'numeric', 'between:-90,90'], 'lng' => ['sometimes', 'nullable', 'numeric', 'between:-180,180'],
             'odp_id' => ['sometimes', 'nullable', Rule::exists('odps', 'id')->where('router_id', $customer->router_id)],
         ]);
+        if (filled($d['odp_id'] ?? null) && (int) $d['odp_id'] !== $customer->odp_id && ($full = $capacity->odpFull(Odp::find($d['odp_id'])))) {
+            throw ValidationException::withMessages(['odp_id' => $full]);
+        }
         $customer->update(array_filter([
             'latitude' => array_key_exists('lat', $d) ? $d['lat'] : false,
             'longitude' => array_key_exists('lng', $d) ? $d['lng'] : false,
@@ -117,11 +118,36 @@ class NetworkMapController extends Controller
         return response()->json(['ok' => true]);
     }
 
+    /** Letak server dan jumlah port PON OLT (1, 2, 4, 8, 16). */
     public function updateServer(Request $request, Router $router): JsonResponse
     {
         Gate::authorize('manage-settings');
-        $d = $request->validate(['lat' => ['required', 'numeric', 'between:-90,90'], 'lng' => ['required', 'numeric', 'between:-180,180']]);
-        $router->update(['latitude' => $d['lat'], 'longitude' => $d['lng']]);
+        $d = $request->validate([
+            'lat' => ['required_with:lng', 'numeric', 'between:-90,90'], 'lng' => ['required_with:lat', 'numeric', 'between:-180,180'],
+            'pon_ports' => ['sometimes', 'integer', Rule::in([1, 2, 4, 8, 16])],
+        ]);
+        if (isset($d['pon_ports']) && ($used = Splitter::where('router_id', $router->id)->max('pon_port')) > $d['pon_ports']) {
+            throw ValidationException::withMessages(['pon_ports' => "Masih ada splitter di PON {$used}. Pindahkan dulu splitternya."]);
+        }
+        $router->update(array_filter([
+            'latitude' => $d['lat'] ?? null, 'longitude' => $d['lng'] ?? null, 'olt_pon_ports' => $d['pon_ports'] ?? null,
+        ], fn ($v) => $v !== null));
+
+        return response()->json(['ok' => true]);
+    }
+
+    /** Jalur garis ke induk: titik belok (mis. mengikuti jalan). Kosong = garis lurus. */
+    public function updatePath(Request $request, string $type, int $id): JsonResponse
+    {
+        Gate::authorize('operate');
+        $d = $request->validate([
+            'path' => ['present', 'array', 'max:300'],
+            'path.*' => ['array', 'size:2'], 'path.*.0' => ['numeric', 'between:-90,90'], 'path.*.1' => ['numeric', 'between:-180,180'],
+        ]);
+        $path = array_map(fn ($p) => [round((float) $p[0], 7), round((float) $p[1], 7)], $d['path']) ?: null;
+        $type === 'customer'
+            ? PppoeCustomer::findOrFail($id)->update(['map_path' => $path])
+            : self::NODES[$type]::findOrFail($id)->update(['path' => $path]);
 
         return response()->json(['ok' => true]);
     }
@@ -147,37 +173,63 @@ class NetworkMapController extends Controller
         return $token;
     }
 
-    /** @return array<string, mixed> */
     /**
-     * ODC induk sebuah ODP (harus dari cabang yang sama); kosong = ODP langsung ke server.
+     * Isian titik: nama, koordinat, port/rasio, dan induknya (cabang sama, port induk belum penuh).
      *
      * @return array<string, mixed>
      */
-    private function validatedOdc(Request $request, int $routerId): array
-    {
-        $d = $request->validate(['odc_id' => ['sometimes', 'nullable', Rule::exists('odcs', 'id')->where('router_id', $routerId)]]);
-
-        return array_key_exists('odc_id', $d) ? ['odc_id' => $d['odc_id']] : [];
-    }
-
-    /** Nama, koordinat, kapasitas untuk ODC/ODP. */
-    private function validatedPoint(Request $request, bool $creating): array
+    private function validatedNode(Request $request, string $type, Model $model, bool $creating): array
     {
         $req = $creating ? 'required' : 'sometimes';
+        $router = Router::findOrFail($model->router_id);
+        $inRouter = fn (string $table) => Rule::exists($table, 'id')->where('router_id', $router->id);
         $d = $request->validate([
-            'router_id' => [$creating ? 'required' : 'prohibited', 'exists:routers,id'],
             'name' => [$req, 'string', 'max:100'],
             'lat' => [$req, 'numeric', 'between:-90,90'], 'lng' => [$req, 'numeric', 'between:-180,180'],
-            'capacity' => ['sometimes', 'nullable', 'integer', 'between:1,256'],
             'notes' => ['sometimes', 'nullable', 'string', 'max:255'],
+        ] + match ($type) {
+            'splitter' => [
+                'ratio' => ['sometimes', 'integer', Rule::in(Splitter::RATIOS)],
+                'pon_port' => ['sometimes', 'integer', 'between:1,'.max(1, (int) $router->olt_pon_ports)],
+            ],
+            'odc' => ['capacity' => ['sometimes', 'nullable', 'integer', Rule::in(self::PORTS)], 'splitter_id' => ['sometimes', 'nullable', $inRouter('splitters')]],
+            'odp' => [
+                'capacity' => ['sometimes', 'nullable', 'integer', Rule::in(self::PORTS)],
+                'splitter_id' => ['sometimes', 'nullable', $inRouter('splitters')],
+                'odc_id' => ['sometimes', 'nullable', $inRouter('odcs')],
+            ],
+        }, [], ['pon_port' => 'port PON', 'capacity' => 'jumlah port']);
+
+        foreach (['lat' => 'latitude', 'lng' => 'longitude'] as $in => $col) {
+            if (array_key_exists($in, $d)) {
+                $d[$col] = $d[$in];
+            }
+            unset($d[$in]);
+        }
+        if ($creating) {
+            // Default: splitter 1:2 di PON 1, ODC 4 port, ODP 8 port.
+            $d += match ($type) {
+                'splitter' => ['ratio' => 2, 'pon_port' => 1], 'odc' => ['capacity' => 4], 'odp' => ['capacity' => 8]
+            };
+        }
+        // ODP hanya punya satu induk: ODC atau splitter.
+        if ($type === 'odp' && filled($d['odc_id'] ?? null)) {
+            $d['splitter_id'] = null;
+        } elseif ($type === 'odp' && filled($d['splitter_id'] ?? null)) {
+            $d['odc_id'] = null;
+        }
+
+        $capacity = app(NetworkCapacity::class);
+        $errors = array_filter([
+            'splitter_id' => filled($d['splitter_id'] ?? null) && (int) $d['splitter_id'] !== $model->splitter_id
+                ? $capacity->splitterFull(Splitter::find($d['splitter_id'])) : null,
+            'odc_id' => filled($d['odc_id'] ?? null) && (int) $d['odc_id'] !== $model->odc_id ? $capacity->odcFull(Odc::find($d['odc_id'])) : null,
+            'capacity' => isset($d['capacity']) && $model->exists ? $capacity->shrinkBlocked($model, (int) $d['capacity']) : null,
+            'ratio' => isset($d['ratio']) && $model->exists ? $capacity->shrinkBlocked($model, (int) $d['ratio']) : null,
         ]);
-        if (isset($d['lat'])) {
-            $d['latitude'] = $d['lat'];
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
         }
-        if (isset($d['lng'])) {
-            $d['longitude'] = $d['lng'];
-        }
-        unset($d['lat'], $d['lng']);
 
         return $d;
     }

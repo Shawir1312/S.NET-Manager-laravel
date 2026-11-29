@@ -15,12 +15,17 @@ class Odp extends Model
     use HasFactory;
 
     /** @var list<string> */
-    protected $fillable = ['router_id', 'odc_id', 'name', 'latitude', 'longitude', 'capacity', 'notes'];
+    protected $fillable = ['router_id', 'splitter_id', 'path', 'odc_id', 'name', 'latitude', 'longitude', 'capacity', 'notes'];
 
     /** @return array<string, string> */
     protected function casts(): array
     {
-        return ['latitude' => 'float', 'longitude' => 'float', 'capacity' => 'integer'];
+        return ['latitude' => 'float', 'longitude' => 'float', 'capacity' => 'integer', 'path' => 'array'];
+    }
+
+    public function splitter(): BelongsTo
+    {
+        return $this->belongsTo(Splitter::class);
     }
 
     public function router(): BelongsTo

@@ -36,7 +36,7 @@
             @forelse ($routers as $r)
                 <div class="col-12 col-sm-6"><button type="button" class="card shadow-sm w-100 text-start branch-card border-0" data-branch="{{ $r->id }}">
                     <div class="card-body d-flex align-items-center gap-3"><i class="bi bi-hdd-rack-fill fs-2 text-primary"></i>
-                        <div><div class="fw-semibold">{{ $r->name }}</div><small class="text-body-secondary">Lihat peta server → ODC → ODP → pelanggan</small></div></div>
+                        <div><div class="fw-semibold">{{ $r->name }}</div><small class="text-body-secondary">Lihat peta server → splitter → ODC/ODP → pelanggan</small></div></div>
                 </button></div>
             @empty
                 <div class="col-12"><div class="alert alert-warning">Belum ada cabang aktif.</div></div>
@@ -92,6 +92,7 @@
             onData: d => {
                 const s = d.summary;
                 $('mapSummary').innerHTML = `<span class="text-success">● ${s.online} terhubung</span> · <span class="text-danger">● ${s.offline} putus</span>`
+                    + (s.splitter_down ? ` · <span class="text-danger fw-semibold">${s.splitter_down} splitter putus</span>` : '')
                     + (s.odc_down ? ` · <span class="text-danger fw-semibold">${s.odc_down} ODC putus</span>` : '')
                     + (s.odp_down ? ` · <span class="text-danger fw-semibold">${s.odp_down} ODP putus</span>` : '');
                 $('updatedAt').textContent = 'Diperbarui ' + new Date(d.updated_at).toLocaleTimeString('id-ID') + ' · otomatis tiap 30 detik';
