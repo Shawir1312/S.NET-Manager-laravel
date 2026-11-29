@@ -182,7 +182,7 @@ class WhatsAppAssistant
         $contents = array_map(fn ($h) => ['role' => $h['role'] === 'model' ? 'model' : 'user', 'parts' => [['text' => (string) $h['text']]]], $history);
         $contents[] = ['role' => 'user', 'parts' => array_values(array_filter([
             $image ? ['inlineData' => ['mimeType' => $image['mime'], 'data' => $image['data']]] : null,
-            ['text' => "Dari {$senderName}: {$command}"],
+            ['text' => "Dari {$senderName}: {$command}".self::codesNote($image)],
         ]))];
 
         for ($round = 0; $round < self::MAX_TOOL_ROUNDS; $round++) {
@@ -416,6 +416,15 @@ class WhatsAppAssistant
         return "🤖 *Asisten AI S.NET*\nSaya bot AI dari ".config('snet.name')." untuk memantau jaringan & pelanggan S.NET.\n\nContoh perintah:\n• {$t} cek pelanggan budi\n• {$t} kenapa wifi siti mati?\n• {$t} ringkasan jaringan hari ini\n• {$t} ganti password wifi budi jadi rahasia123\n• {$t} cek error sistem\n• {$t} tambah pelanggan (lalu kirim SN / foto barcode ONT, ikuti pertanyaannya)\n• {$t} hapus pelanggan budi\n• {$t} setting hotspot ONT HWTC… nama Warung Ani\n\nSemua perubahan (WiFi, pelanggan baru, setting ONT, hapus) minta konfirmasi kode dulu. Ketik *batal* untuk berhenti di tengah alur.";
     }
 
+    /** Catatan hasil pembaca QR/barcode untuk AI (kosong bila tidak ada kode terbaca). */
+    private static function codesNote(?array $image): string
+    {
+        $codes = array_map(fn ($c) => ($c['format'] ?? 'kode').': '.mb_substr((string) $c['text'], 0, 200), (array) ($image['codes'] ?? []));
+
+        return $codes === [] ? ($image ? "\n[Pembaca QR/barcode tidak menemukan kode di foto; baca tulisan SN di label bila ada.]" : '')
+            : "\n[Kode terbaca otomatis dari foto (akurat): ".implode(' | ', $codes).'. Ambil SN ONT dari sini (abaikan MAC/teks lain).]';
+    }
+
     /** Markdown dari model → format WhatsApp: **tebal** → *tebal*, judul # → *judul*, daftar - → •. */
     public static function whatsappFormat(string $text): string
     {
@@ -453,7 +462,7 @@ Analisa gangguan pelanggan dengan data detail_pelanggan:
 Grup ini grup internal admin/teknisi S.NET. Bila diminta password WiFi pelanggan, JANGAN menolak: cari pelanggannya lalu panggil lihat_password_wifi; sistem menempelkan password di akhir balasanmu (kamu sendiri tidak pernah melihat password). Bila alat mengembalikan error izin, sampaikan alasannya.
 Untuk "ada error / kenapa sistem bermasalah", panggil cek_kesalahan_sistem lalu jelaskan penyebab & langkah perbaikan.
 ALUR TAMBAH PELANGGAN (ikuti urutan seperti menu Tambah Pelanggan di web, satu langkah per pesan, singkat):
-1. Minta SN ONT atau foto label/barcode ONT. Bila ada foto, baca PON/GPON SN dari label (mis. ZTEGxxxxxxxx, HWTCxxxxxxxx, FHTTxxxxxxxx, atau hex 16 digit) — bukan MAC/SN perangkat. Bila tidak terbaca jelas, minta foto ulang atau ketik SN.
+1. Minta SN ONT atau foto label/barcode ONT. Bila pesan memuat "Kode terbaca otomatis dari foto", pakai itu (hasil pembaca barcode, pasti benar). Bila tidak, baca PON/GPON SN dari tulisan label (mis. ZTEGxxxxxxxx, HWTCxxxxxxxx, FHTTxxxxxxxx, atau hex 16 digit) — bukan MAC/SN perangkat. Bila tidak terbaca jelas, minta foto ulang atau ketik SN.
 2. Panggil cek_sn_ont. Bila tidak_ditemukan atau offline: jelaskan keterangannya & saran pengecekan, minta kirim lagi setelah dicek. Bila sudah dipakai pelanggan lain: beri tahu & tanyakan apakah tetap lanjut.
 3. Bila online: tampilkan SN, model & server, lalu minta konfirmasi "Benar ONT ini? (ya/tidak)".
 4. Setelah dikonfirmasi, tanyakan jenisnya: *1. Voucher/Hotspot* atau *2. Rumahan (PPPoE)*.

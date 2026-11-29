@@ -458,7 +458,8 @@ class WhatsAppAssistantTest extends TestCase
 
     public function test_photo_of_barcode_is_downloaded_and_sent_to_ai(): void
     {
-        Http::fake(['*/api/media' => Http::response(['success' => true, 'mimetype' => 'image/jpeg', 'base64' => base64_encode('JPEGDATA')])]);
+        Http::fake(['*/api/media' => Http::response(['success' => true, 'mimetype' => 'image/jpeg', 'base64' => base64_encode('JPEGDATA'),
+            'codes' => [['format' => 'QRCode', 'text' => 'SN:ZTEGC1234567;MAC:AA:BB']]])]);
         $this->fakeGemini([['text' => 'SN terbaca: HWTC79FC699D']]);
 
         (new HandleWaAssistantMessage(self::GROUP, '6281', 'A', '/ai cek sn ini', 'IMG1', '', true))
@@ -466,6 +467,7 @@ class WhatsAppAssistantTest extends TestCase
 
         $gemini = collect(Http::recorded())->map(fn ($r) => $r[0])->first(fn (Request $r) => str_contains($r->url(), 'generativelanguage'));
         $this->assertSame(['mimeType' => 'image/jpeg', 'data' => base64_encode('JPEGDATA')], $gemini['contents'][0]['parts'][0]['inlineData']);
+        $this->assertStringContainsString('Kode terbaca otomatis dari foto (akurat): QRCode: SN:ZTEGC1234567;MAC:AA:BB', $gemini['contents'][0]['parts'][1]['text'], 'hasil pembaca QR diberikan ke AI');
         // Format Groq: gambar jadi image_url data URI.
         $msgs = GroqClient::toMessages([['role' => 'user', 'parts' => [['inlineData' => ['mimeType' => 'image/png', 'data' => 'AAA']], ['text' => 'baca']]]]);
         $this->assertSame('data:image/png;base64,AAA', $msgs[0]['content'][1]['image_url']['url']);

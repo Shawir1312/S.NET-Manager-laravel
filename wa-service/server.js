@@ -1314,14 +1314,37 @@ app.post('/api/send', async (req, res) => {
 // ── Unduh gambar pesan grup (foto label/barcode ONT untuk asisten AI) ──
 const recentImages = new Map();
 
-/** POST /api/media - { message_id } → { mimetype, base64 } (maks 5 MB, hanya 100 gambar grup terakhir) */
+// Pembaca QR & barcode (zxing-wasm, WASM dimuat dari file lokal — tanpa CDN). Dimuat saat pertama dipakai.
+let zxingReader = null;
+function barcodeReader() {
+    if (!zxingReader) {
+        const zx = require('zxing-wasm/reader');
+        const wasm = fs.readFileSync(path.resolve(path.dirname(require.resolve('zxing-wasm/reader')), '../../reader/zxing_reader.wasm'));
+        zx.prepareZXingModule({ overrides: { wasmBinary: wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength) }, fireImmediately: true });
+        zxingReader = zx;
+    }
+    return zxingReader;
+}
+
+/** Baca semua QR/barcode di gambar (JPEG/PNG). Gagal baca = daftar kosong, bukan error. */
+async function decodeCodes(buffer) {
+    try {
+        const res = await barcodeReader().readBarcodes(new Uint8Array(buffer), { formats: [], tryHarder: true, tryRotate: true, tryInvert: true, maxNumberOfSymbols: 8 });
+        return [...new Map(res.filter(r => r.text).map(r => [r.text, { format: r.format, text: r.text }])).values()];
+    } catch (e) {
+        console.warn('>>> [WA-GATEWAY] Gagal membaca barcode:', e?.message || e);
+        return [];
+    }
+}
+
+/** POST /api/media - { message_id } → { mimetype, base64, codes: [{format, text}] } (maks 5 MB, hanya 100 gambar grup terakhir) */
 app.post('/api/media', async (req, res) => {
     const msg = recentImages.get(String(req.body.message_id || ''));
     if (!msg) return res.status(404).json({ success: false, message: 'Gambar tidak ditemukan (sudah lama atau bukan gambar grup).' });
     try {
         const buffer = await Baileys.downloadMediaMessage(msg, 'buffer', {}, { reuploadRequest: sock?.updateMediaMessage });
         if (buffer.length > 5 * 1024 * 1024) return res.status(413).json({ success: false, message: 'Gambar terlalu besar (maks 5 MB).' });
-        res.json({ success: true, mimetype: msg.message?.imageMessage?.mimetype || 'image/jpeg', base64: buffer.toString('base64') });
+        res.json({ success: true, mimetype: msg.message?.imageMessage?.mimetype || 'image/jpeg', base64: buffer.toString('base64'), codes: await decodeCodes(buffer) });
     } catch (e) {
         res.status(500).json({ success: false, message: 'Gagal mengunduh gambar: ' + (e?.message || String(e)) });
     }

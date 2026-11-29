@@ -37,7 +37,11 @@ class HandleWaAssistantMessage implements ShouldBeEncrypted, ShouldQueue
         try {
             // Foto (mis. label/barcode ONT) diunduh dari wa-service lalu dikirim ke AI untuk dibaca.
             $media = $this->hasImage && $this->messageId !== '' ? $wa->call('POST', '/api/media', ['message_id' => $this->messageId], 30) : [];
-            $image = filled($media['base64'] ?? null) ? ['mime' => (string) ($media['mimetype'] ?? 'image/jpeg'), 'data' => (string) $media['base64']] : null;
+            $image = filled($media['base64'] ?? null) ? [
+                'mime' => (string) ($media['mimetype'] ?? 'image/jpeg'), 'data' => (string) $media['base64'],
+                // QR/barcode yang sudah dibaca pasti oleh wa-service (zxing), lebih akurat dari tebakan AI.
+                'codes' => array_values(array_filter((array) ($media['codes'] ?? []), fn ($c) => is_array($c) && filled($c['text'] ?? null))),
+            ] : null;
             $reply = $assistant->handle($this->groupJid, $this->sender, $this->senderName, $this->text, $image);
         } catch (\Throwable $e) {
             // Gagal sebelum ada balasan: matikan indikatornya (mengirim pesan juga otomatis mematikannya).
