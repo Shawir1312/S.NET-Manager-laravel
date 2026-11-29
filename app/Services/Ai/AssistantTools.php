@@ -4,15 +4,20 @@ namespace App\Services\Ai;
 
 use App\Http\Controllers\OntMonitorController;
 use App\Models\ConfigurationJob;
+use App\Models\ConfigurationTemplate;
 use App\Models\GenieAcsSetting;
 use App\Models\OntDevice;
 use App\Models\PppoeCustomer;
 use App\Models\PppoePayment;
 use App\Models\Router;
+use App\Models\Voucher;
 use App\Services\GenieACS\GenieACSService;
 use App\Services\Network\NetworkMapData;
+use App\Services\ONT\HotspotOntSetup;
 use App\Services\ONT\OntLookupService;
 use App\Services\Pppoe\CustomerLiveStatus;
+use App\Services\Settings\SnetSettings;
+use App\Services\WhatsApp\WaServiceClient;
 use App\Support\SerialNumber;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -52,6 +57,27 @@ class AssistantTools
                 'parameters' => ['type' => 'OBJECT', 'properties' => ['kata_kunci' => $str('SN / nama tag / SSID / IP / model')], 'required' => ['kata_kunci']]],
             ['name' => 'lihat_password_wifi', 'description' => 'Tampilkan nama & password WiFi pelanggan ke grup admin/teknisi. Password TIDAK dikirim ke kamu; sistem menempelkannya langsung di akhir balasanmu. Pakai ini setiap kali diminta password WiFi.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => ['id' => ['type' => 'INTEGER', 'description' => 'id pelanggan dari cari_pelanggan']], 'required' => ['id']]],
+            ['name' => 'cek_kesalahan_sistem', 'description' => 'Diagnosa kesehatan sistem S.NET: router offline, GenieACS tidak terhubung, WhatsApp gateway, queue worker / cron mati, tugas antrean gagal, dan konfigurasi ONT gagal 24 jam terakhir. Pakai untuk "ada error apa", "kenapa sistem bermasalah", "analisa kesalahan".',
+                'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
+            ['name' => 'cari_voucher', 'description' => 'Cek voucher hotspot berdasarkan kode: status, paket, router, kedaluwarsa, sesi aktif.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => ['kode' => $str('kode/username voucher')], 'required' => ['kode']]],
+            ['name' => 'daftar_router_dan_paket', 'description' => 'Daftar router/cabang (id & nama), paket PPPoE yang dipakai, dan template hotspot. Pakai sebelum mengusulkan pelanggan baru atau setting hotspot.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
+            ['name' => 'usul_tambah_pelanggan', 'description' => 'USULAN tambah pelanggan rumahan PPPoE baru (akun MikroTik + RADIUS, konfigurasi ONT otomatis bila ada SN, WA selamat datang bila ada no HP). Tidak langsung dijalankan; menghasilkan kode konfirmasi. Tanyakan data wajib yang belum ada (nama, paket, harga, router bila lebih dari satu).',
+                'parameters' => ['type' => 'OBJECT', 'properties' => [
+                    'nama' => $str('nama lengkap pelanggan'), 'no_hp' => $str('nomor WhatsApp, opsional'), 'alamat' => $str('alamat, opsional'),
+                    'router' => $str('nama atau id router/cabang; kosong bila hanya satu router'), 'paket' => $str('nama profil/paket PPPoE di MikroTik'),
+                    'harga' => ['type' => 'INTEGER', 'description' => 'harga bulanan rupiah'], 'gratis' => ['type' => 'BOOLEAN', 'description' => 'true bila tanpa tagihan'],
+                    'jatuh_tempo' => ['type' => 'INTEGER', 'description' => 'tanggal jatuh tempo 1-28, bawaan 1'],
+                    'sn_ont' => $str('SN ONT, opsional'), 'vlan' => ['type' => 'INTEGER', 'description' => 'VLAN PPPoE, kosong = ikut template'],
+                    'nama_wifi' => $str('nama WiFi, opsional (bawaan "S.NET - nama depan")'), 'password_wifi' => $str('password WiFi 8-63, opsional (bawaan = password PPPoE)'),
+                ], 'required' => ['nama', 'paket']]],
+            ['name' => 'usul_setting_hotspot', 'description' => 'USULAN setting ONT hotspot (seperti menu Setting ONT Hotspot): tag nama pemilik ke ONT di GenieACS lalu terapkan template hotspot. Tidak langsung dijalankan; menghasilkan kode konfirmasi.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => [
+                    'sn_ont' => $str('SN ONT'), 'nama' => $str('nama pemilik / komentar ONT (maks 32)'), 'template_id' => ['type' => 'INTEGER', 'description' => 'id template hotspot, kosong = default'],
+                ], 'required' => ['sn_ont', 'nama']]],
+            ['name' => 'usul_push_ont_pelanggan', 'description' => 'USULAN konfigurasi ulang ONT pelanggan rumahan yang sudah ada (PPPoE + hotspot bila ada di template). Tidak langsung dijalankan; menghasilkan kode konfirmasi.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => ['id' => ['type' => 'INTEGER', 'description' => 'id pelanggan']], 'required' => ['id']]],
             ['name' => 'usul_ganti_wifi', 'description' => 'Buat USULAN ganti nama dan/atau password WiFi ONT pelanggan. Tidak langsung dijalankan: menghasilkan kode konfirmasi yang harus dibalas admin. Password minimal 8 karakter.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => [
                     'id' => ['type' => 'INTEGER', 'description' => 'id pelanggan'],
@@ -74,6 +100,12 @@ class AssistantTools
             'ringkasan_jaringan' => $this->summary(),
             'ringkasan_ont' => $this->ontSummary(),
             'cari_ont' => $this->searchOnt((string) ($args['kata_kunci'] ?? '')),
+            'cek_kesalahan_sistem' => $this->systemCheck(),
+            'cari_voucher' => $this->searchVoucher((string) ($args['kode'] ?? '')),
+            'daftar_router_dan_paket' => $this->routersAndPackages(),
+            'usul_tambah_pelanggan' => $this->proposeCustomer($args, $ctx),
+            'usul_setting_hotspot' => $this->proposeHotspot((string) ($args['sn_ont'] ?? ''), (string) ($args['nama'] ?? ''), $args['template_id'] ?? null, $ctx),
+            'usul_push_ont_pelanggan' => $this->proposePush((int) ($args['id'] ?? 0), $ctx),
             'lihat_password_wifi' => $this->revealWifi((int) ($args['id'] ?? 0), $ctx),
             'usul_ganti_wifi' => $this->proposeWifi((int) ($args['id'] ?? 0), $args['password_baru'] ?? null, $args['nama_wifi_baru'] ?? null, $ctx),
             default => ['error' => "Alat {$name} tidak dikenal."],
@@ -264,17 +296,197 @@ class AssistantTools
             return ['error' => $error];
         }
 
+        $summary = "Ganti WiFi {$c->full_name}".($ssid ? " → nama WiFi \"{$ssid}\"" : '').($password ? ' → password baru '.self::mask($password) : '');
+
+        return $this->propose('wifi', ['customer_id' => $c->id, 'ssid' => $ssid, 'password' => $password ? encrypt($password) : null], $summary, $ctx);
+    }
+
+    /**
+     * Simpan usulan perubahan (dijalankan setelah dibalas "/ai ya KODE") dan catat untuk ditampilkan ke grup.
+     *
+     * @param  array<string, mixed>  $payload  rahasia di dalamnya wajib sudah dienkripsi
+     * @param  array{group: string, sender: string}  $ctx
+     * @return array<string, mixed>
+     */
+    private function propose(string $action, array $payload, string $summary, array $ctx): array
+    {
         do {
             $code = (string) random_int(1000, 9999);
         } while (Cache::has(self::pendingKey($ctx['group'], $code)));
-        Cache::put(self::pendingKey($ctx['group'], $code), [
-            'customer_id' => $c->id, 'ssid' => $ssid, 'password' => $password ? encrypt($password) : null, 'requested_by' => $ctx['sender'],
-        ], now()->addMinutes(self::PENDING_TTL_MINUTES));
-
-        $summary = "{$c->full_name}".($ssid ? " → nama WiFi \"{$ssid}\"" : '').($password ? ' → password baru '.self::mask($password) : '');
+        Cache::put(self::pendingKey($ctx['group'], $code), ['action' => $action, 'requested_by' => $ctx['sender']] + $payload, now()->addMinutes(self::PENDING_TTL_MINUTES));
         $this->proposals[] = ['code' => $code, 'summary' => $summary];
 
-        return ['usulan_dibuat' => true, 'ringkasan' => $summary, 'catatan' => 'Belum dijalankan. Sistem akan menampilkan kode konfirmasi ke grup.'];
+        return ['usulan_dibuat' => true, 'ringkasan' => $summary, 'catatan' => 'Belum dijalankan. Sistem menampilkan kode konfirmasi ke grup; jangan bilang sudah selesai.'];
+    }
+
+    /** @return array<string, mixed> */
+    private function systemCheck(): array
+    {
+        $issues = [];
+        $routers = Router::orderBy('name')->get()->map(function (Router $r) use (&$issues) {
+            $state = $r->connectionState();
+            if ($state === 'offline') {
+                $issues[] = "Router {$r->name} offline".($r->last_error ? ": {$r->last_error}" : '');
+            }
+
+            return ['nama' => $r->name, 'koneksi' => $state, 'cek_terakhir' => $r->last_checked_at?->diffForHumans()];
+        })->all();
+        if (Router::where('status', 'active')->where(fn ($q) => $q->whereNull('last_checked_at')->orWhere('last_checked_at', '<', now()->subMinutes(5)))->exists()) {
+            $issues[] = 'Pengecekan router terjadwal tidak jalan >5 menit: cron "php artisan schedule:run" kemungkinan mati.';
+        }
+        $acs = GenieAcsSetting::where('is_active', true)->get()->map(function (GenieAcsSetting $g) use (&$issues) {
+            $t = rescue(fn () => (new GenieACSService($g))->testConnection(), ['ok' => false, 'message' => 'tidak bisa dihubungi'], report: false);
+            if (! ($t['ok'] ?? false)) {
+                $issues[] = "GenieACS {$g->name}: ".($t['message'] ?? 'gagal');
+            }
+
+            return ['nama' => $g->name, 'ok' => (bool) ($t['ok'] ?? false), 'pesan' => $t['message'] ?? null];
+        })->all();
+        $wa = app(WaServiceClient::class)->call('GET', '/api/status', [], 5);
+        if (($wa['status'] ?? '') !== 'connected') {
+            $issues[] = 'WhatsApp gateway: '.($wa['status'] ?? $wa['message'] ?? 'tidak diketahui');
+        }
+        $failedJobs = DB::table('failed_jobs')->where('failed_at', '>=', now()->subDay())->orderByDesc('id')->limit(3)->get(['failed_at', 'exception'])
+            ->map(fn ($j) => ['waktu' => $j->failed_at, 'error' => mb_substr(strtok((string) $j->exception, "\n"), 0, 200)])->all();
+        if ($failedJobs) {
+            $issues[] = count($failedJobs).'+ tugas antrean gagal dalam 24 jam.';
+        }
+        $stuck = DB::table('jobs')->where('created_at', '<', now()->subMinutes(10)->getTimestamp())->count();
+        if ($stuck) {
+            $issues[] = "{$stuck} tugas antrean menunggu >10 menit: queue worker (snet-queue) kemungkinan mati.";
+        }
+        $configFails = ConfigurationJob::with('device:id,serial_number')->whereIn('status', ['failed', 'partial'])->where('created_at', '>=', now()->subDay())
+            ->latest('id')->limit(5)->get()->map(fn (ConfigurationJob $j) => [
+                'waktu' => $j->created_at?->toDateTimeString(), 'sn' => $j->device?->serial_number, 'jenis' => $j->service_type->label(), 'status' => $j->status->label(), 'pesan' => $j->error_message,
+            ])->all();
+
+        return [
+            'masalah' => $issues ?: ['Tidak ada masalah terdeteksi.'],
+            'router' => $routers, 'genieacs' => $acs,
+            'whatsapp' => ['status' => $wa['status'] ?? 'offline', 'antrean_kirim' => $wa['queue_size'] ?? null],
+            'tugas_antrean_gagal_24jam' => $failedJobs, 'konfigurasi_ont_gagal_24jam' => $configFails,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function searchVoucher(string $q): array
+    {
+        $v = Voucher::with(['profile:id,name', 'router:id,name'])->where('username', trim($q))->first();
+        if (! $v) {
+            return ['error' => "Voucher {$q} tidak ditemukan."];
+        }
+        $session = DB::table('radacct')->where('username', $v->username)->whereNull('acctstoptime')->first(['framedipaddress', 'callingstationid', 'acctstarttime']);
+
+        return [
+            'kode' => $v->username, 'status' => $v->status, 'paket' => $v->profile?->name, 'router' => $v->router?->name,
+            'mulai_dipakai' => $v->used_at, 'kedaluwarsa' => $v->expired_at,
+            'sesi_aktif' => $session ? ['ip' => $session->framedipaddress, 'mac' => $session->callingstationid, 'sejak' => $session->acctstarttime] : null,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function routersAndPackages(): array
+    {
+        return [
+            'router' => Router::orderBy('name')->get(['id', 'name', 'status'])->map(fn ($r) => ['id' => $r->id, 'nama' => $r->name, 'status' => $r->status])->all(),
+            'paket_pppoe_terpakai' => PppoeCustomer::where('profile', '!=', '')->distinct()->orderBy('profile')->pluck('profile')->all(),
+            'template_hotspot' => ConfigurationTemplate::where('service_type', 'bridge')->orderByDesc('is_default')->orderBy('name')->get(['id', 'name', 'is_default'])
+                ->map(fn ($t) => ['id' => $t->id, 'nama' => $t->name, 'default' => $t->is_default])->all(),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $a
+     * @param  array{group: string, sender: string}  $ctx
+     * @return array<string, mixed>
+     */
+    private function proposeCustomer(array $a, array $ctx): array
+    {
+        $name = trim((string) ($a['nama'] ?? ''));
+        $routers = Router::where('status', 'active')->orderBy('name')->get(['id', 'name']);
+        $router = filled($a['router'] ?? null)
+            ? $routers->first(fn ($r) => (string) $r->id === (string) $a['router'] || mb_strtolower($r->name) === mb_strtolower((string) $a['router']))
+                ?? $routers->first(fn ($r) => str_contains(mb_strtolower($r->name), mb_strtolower((string) $a['router'])))
+            : ($routers->count() === 1 ? $routers->first() : null);
+        $phone = preg_replace('/[^0-9+]/', '', (string) ($a['no_hp'] ?? ''));
+        $wifiPass = filled($a['password_wifi'] ?? null) ? (string) $a['password_wifi'] : null;
+        $free = (bool) ($a['gratis'] ?? false);
+        $error = match (true) {
+            mb_strlen($name) < 2 => 'Nama pelanggan wajib diisi.',
+            ! $router => 'Router/cabang belum jelas. Pilihan: '.$routers->pluck('name')->implode(', ').'.',
+            blank($a['paket'] ?? null) => 'Paket/profil PPPoE wajib diisi (lihat daftar_router_dan_paket).',
+            ! $free && ! is_numeric($a['harga'] ?? null) => 'Harga bulanan wajib diisi (angka), atau tandai gratis.',
+            $wifiPass !== null && (strlen($wifiPass) < 8 || strlen($wifiPass) > 63) => 'Password WiFi harus 8-63 karakter.',
+            default => null,
+        };
+        if ($error) {
+            return ['error' => $error];
+        }
+
+        // Username otomatis seperti form: nama tanpa spasi/simbol + akhiran (mis. budisantoso@snet), dibuat unik.
+        $suffix = app(SnetSettings::class)->get('pppoe', 'ont_username_suffix', '@snet');
+        $base = mb_substr(preg_replace('/[^a-z0-9]/', '', mb_strtolower($name)), 0, 20) ?: 'pelanggan';
+        $username = $base.$suffix;
+        for ($i = 2; PppoeCustomer::where('router_id', $router->id)->where('pppoe_username', $username)->exists(); $i++) {
+            $username = $base.$i.$suffix;
+        }
+        $sn = strtoupper(preg_replace('/\s+/', '', (string) ($a['sn_ont'] ?? '')));
+        $data = [
+            'router_id' => $router->id, 'full_name' => $name, 'phone' => $phone, 'address' => $a['alamat'] ?? null, 'notes' => 'Ditambahkan lewat Asisten AI WhatsApp',
+            'pppoe_username' => $username, 'profile' => (string) $a['paket'], 'monthly_price' => $free ? 0 : (int) $a['harga'], 'is_free' => $free,
+            'due_day' => max(1, min(28, (int) ($a['jatuh_tempo'] ?? 1))), 'status' => 'active',
+            'ont_sn' => $sn, 'ont_vlan' => filled($a['vlan'] ?? null) ? (int) $a['vlan'] : null,
+            'ont_wifi_ssid' => filled($a['nama_wifi'] ?? null) ? mb_substr((string) $a['nama_wifi'], 0, 32) : null,
+        ];
+        $summary = "Tambah pelanggan *{$name}*\n• Router: {$router->name}\n• Username PPPoE: {$username} (password dibuat otomatis)\n• Paket: {$data['profile']} · "
+            .($free ? 'gratis' : 'Rp '.number_format($data['monthly_price'], 0, ',', '.').'/bln')." · jatuh tempo tgl {$data['due_day']}"
+            .($phone ? "\n• HP: {$phone} (dikirim WA selamat datang)" : '')
+            .($sn ? "\n• ONT: {$sn} → dikonfigurasi otomatis" : "\n• ONT: belum ada SN (tidak dikonfigurasi)")
+            .($data['ont_wifi_ssid'] ? "\n• Nama WiFi: {$data['ont_wifi_ssid']}" : '').($wifiPass ? "\n• Password WiFi: ".self::mask($wifiPass) : '');
+
+        return $this->propose('add_customer', ['data' => $data, 'wifi_password' => $wifiPass ? encrypt($wifiPass) : null], $summary, $ctx);
+    }
+
+    /**
+     * @param  array{group: string, sender: string}  $ctx
+     * @return array<string, mixed>
+     */
+    private function proposeHotspot(string $sn, string $name, mixed $templateId, array $ctx): array
+    {
+        $sn = strtoupper(preg_replace('/\s+/', '', $sn));
+        $name = HotspotOntSetup::cleanName($name);
+        if ($sn === '' || $name === '') {
+            return ['error' => 'SN ONT dan nama pemilik/komentar ONT wajib diisi.'];
+        }
+        $found = OntLookupService::locate($sn);
+        if ($found === []) {
+            return ['error' => "SN {$sn} tidak ditemukan di GenieACS mana pun."];
+        }
+        $template = rescue(fn () => app(HotspotOntSetup::class)->template(filled($templateId) ? (int) $templateId : null), null, report: false);
+        if (! $template) {
+            return ['error' => 'Belum ada template Hotspot. Buat dulu di menu Template ONT.'];
+        }
+        $d = collect($found)->firstWhere('online', true) ?? $found[0];
+        $summary = "Setting ONT hotspot *{$sn}* ({$d['product']}, ".($d['online'] ? 'online' : 'OFFLINE').")\n• Nama/tag ONT: {$name}\n• Template: {$template->name}";
+
+        return $this->propose('hotspot', ['sn' => $sn, 'name' => $name, 'template_id' => $template->id, 'server_id' => $d['server_id']], $summary, $ctx);
+    }
+
+    /**
+     * @param  array{group: string, sender: string}  $ctx
+     * @return array<string, mixed>
+     */
+    private function proposePush(int $id, array $ctx): array
+    {
+        $c = PppoeCustomer::find($id);
+        $error = match (true) {
+            ! $c => "Pelanggan id {$id} tidak ditemukan.",
+            $c->ont_sn === '' => "{$c->full_name} belum punya SN ONT.",
+            default => null,
+        };
+
+        return $error ? ['error' => $error]
+            : $this->propose('push_ont', ['customer_id' => $c->id], "Push ulang konfigurasi ONT {$c->full_name} ({$c->ont_sn}) — PPPoE (+hotspot bila ada di template)", $ctx);
     }
 
     /**

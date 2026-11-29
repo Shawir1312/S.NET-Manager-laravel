@@ -180,10 +180,34 @@ class OntLookupService
     }
 
     /**
-     * Sinkronkan daftar perangkat dari GenieACS ke cache lokal.
+     * Status online ringan: hanya ambil _lastInform semua ONT di server aktif (cepat) lalu perbarui last_inform_at.
+     * Dipakai Monitor ONT (tiap 20 dtk) dan penjadwal tiap menit; data lain (IP, SSID, redaman) tetap dari syncAll.
      *
-     * @return array{synced: int, pages: int}
+     * @return array<string, ?string> genieacs_id => inform terakhir (ISO 8601)
      */
+    public function refreshStatuses(int $pageSize = 1000, int $maxPages = 50): array
+    {
+        $informs = [];
+        for ($page = 0; $page < $maxPages; $page++) {
+            $batch = $this->acs->listDevices($pageSize, $page * $pageSize, '_id,_lastInform');
+            foreach ($batch as $tree) {
+                $informs[$tree->id()] = $tree->lastInform()?->toIso8601String();
+            }
+            if (count($batch) < $pageSize) {
+                break;
+            }
+        }
+        $settingId = GenieACSService::currentSetting()?->id;
+        foreach (OntDevice::where('genie_acs_setting_id', $settingId)->whereIn('genieacs_id', array_keys($informs))->get(['id', 'genieacs_id', 'last_inform_at']) as $device) {
+            $at = $informs[$device->genieacs_id];
+            if ($at && $device->last_inform_at?->toIso8601String() !== $at) {
+                $device->forceFill(['last_inform_at' => $at])->save();
+            }
+        }
+
+        return $informs;
+    }
+
     /**
      * Sinkron semua ONT dari server GenieACS aktif: identitas + data live (IP, SSID, redaman).
      * ONT milik server ini yang tidak lagi ada di ACS (mis. setelah ganti server) dihapus;

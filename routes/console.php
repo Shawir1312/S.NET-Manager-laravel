@@ -33,6 +33,19 @@ Artisan::command('ont:sync', function () {
 // Jalankan lewat cron: * * * * * php artisan schedule:run
 Schedule::command('ont:sync')->everyFifteenMinutes()->withoutOverlapping();
 
+Artisan::command('ont:status', function () {
+    foreach (GenieAcsSetting::where('is_active', true)->get() as $server) {
+        GenieACSService::use($server);
+        try {
+            $this->info("{$server->name}: status ".count(app(OntLookupService::class)->refreshStatuses()).' ONT diperbarui.');
+        } catch (GenieACSException $e) {
+            $this->error("{$server->name}: {$e->getMessage()}");
+        }
+    }
+})->purpose('Perbarui status online ONT (inform terakhir) dari GenieACS — ringan, tiap menit');
+
+Schedule::command('ont:status')->everyMinute()->withoutOverlapping();
+
 // ---- S.NET (pengganti cron/*.php lama) ----
 
 Artisan::command('snet:auto-isolir', function (BillingService $billing) {

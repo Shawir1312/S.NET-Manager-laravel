@@ -9,7 +9,10 @@ use App\Models\ConfigurationTemplate;
 use App\Models\OntDevice;
 use App\Models\OntModel;
 use App\Models\User;
+use App\Services\Ai\AssistantTools;
+use App\Services\Ai\WhatsAppAssistant;
 use App\Services\ONT\HotspotOntSetup;
+use App\Services\Settings\SnetSettings;
 use Database\Seeders\OntModelSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Support\FakesGenieAcs;
@@ -156,5 +159,29 @@ class HotspotOntSetupTest extends TestCase
         $wlan = $acs->doc['InternetGatewayDevice']['LANDevice']['1']['WLANConfiguration'];
         $this->assertSame(['1', '2'], array_map('strval', array_values(array_filter(array_keys($wlan), 'is_numeric'))), 'hanya SSID 2 yang dibuat');
         $this->assertSame('S.NET', $wlan['2']['SSID']['_value'][0]);
+    }
+
+    public function test_ai_assistant_sets_up_hotspot_ont_after_confirmation(): void
+    {
+        $this->seed(OntModelSeeder::class);
+        $this->useFakeAcsSetting();
+        config(['ontconfig.task_poll_interval_ms' => 0, 'ontconfig.task_timeout_seconds' => 1]);
+        $acs = (new StatefulGenieAcs($this->fiberhomeDoc()))->fake();
+        $admin = User::factory()->admin()->create();
+        $this->actingAs($admin)->post('/templates', $this->templateData());
+        $ctx = ['group' => 'G1@g.us', 'sender' => '6281'];
+
+        $tools = app(AssistantTools::class);
+        $r = $tools->call('usul_setting_hotspot', ['sn_ont' => 'fhtt9d34cf80', 'nama' => 'Warung Ani'], $ctx);
+        $this->assertTrue($r['usulan_dibuat'], json_encode($r));
+        $this->assertStringContainsString('Template: Hotspot S.NET', $r['ringkasan']);
+        $this->assertSame(0, ConfigurationJob::count(), 'belum dijalankan sebelum konfirmasi');
+
+        app(SnetSettings::class)->put('pppoe', ['ai_admin_numbers' => '']);
+        $ok = app(WhatsAppAssistant::class)->handle('G1@g.us', '6281', 'Admin', '/ai ya '.$tools->proposals[0]['code']);
+
+        $this->assertStringStartsWith('✅ Setting hotspot FHTT9D34CF80 (Warung Ani) dikirim ke ONT', $ok);
+        $this->assertSame(1, ConfigurationJob::where('service_type', ServiceType::Bridge->value)->count());
+        $this->assertSame(['Warung Ani'], $acs->doc['_tags'], 'nama jadi tag ONT');
     }
 }

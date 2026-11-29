@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\WaInboxWebhookController;
 use App\Jobs\HandleWaAssistantMessage;
+use App\Models\GenieAcsSetting;
 use App\Models\OntDevice;
 use App\Models\PppoeCustomer;
 use App\Models\Router;
@@ -343,5 +344,54 @@ class WhatsAppAssistantTest extends TestCase
         // Saklar dimatikan: tidak ada yang dapat.
         app(SnetSettings::class)->put('pppoe', ['ai_show_wifi_pass' => '0']);
         $this->assertStringNotContainsString('RahasiaBudi99', $ask('6289999'));
+    }
+
+    public function test_system_check_reports_offline_router_acs_wa_and_failed_config(): void
+    {
+        Router::factory()->create(['name' => 'MT-MATI', 'status' => 'active', 'is_online' => false, 'last_checked_at' => now(), 'last_error' => 'timeout']);
+        GenieAcsSetting::create(['name' => 'ACS-1', 'nbi_url' => 'http://acs.test:7557', 'is_active' => true]);
+        Http::fake(['acs.test:7557/*' => Http::response('down', 500), '*/api/status' => Http::response(['status' => 'disconnected'])]);
+
+        $r = app(AssistantTools::class)->call('cek_kesalahan_sistem', [], ['group' => self::GROUP, 'sender' => '1']);
+        $joined = implode(' | ', $r['masalah']);
+        $this->assertStringContainsString('Router MT-MATI offline: timeout', $joined);
+        $this->assertStringContainsString('GenieACS ACS-1', $joined);
+        $this->assertStringContainsString('WhatsApp gateway: disconnected', $joined);
+        $this->assertFalse($r['genieacs'][0]['ok']);
+    }
+
+    public function test_add_customer_from_whatsapp_after_confirmation(): void
+    {
+        $fake = app(MikrotikConnector::class);
+        $router = Router::factory()->create(['name' => 'MT-PUSAT', 'status' => 'active']);
+        User::factory()->admin()->create();
+        $this->fakeGemini(
+            [['functionCall' => ['name' => 'usul_tambah_pelanggan', 'args' => ['nama' => 'Siti Aminah', 'paket' => '10Mbps', 'harga' => 150000, 'jatuh_tempo' => 5, 'password_wifi' => 'wifisiti99']]]],
+            [['text' => 'Siap, usulan pelanggan baru sudah saya buat.']],
+        );
+
+        $reply = app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'Admin', '/ai tambah pelanggan Siti Aminah paket 10Mbps 150rb jatuh tempo 5');
+        $this->assertStringContainsString('Username PPPoE: sitiaminah@snet', $reply);
+        $this->assertStringContainsString('Rp 150.000/bln', $reply);
+        $this->assertStringNotContainsString('wifisiti99', $reply);
+        $this->assertSame(0, PppoeCustomer::count(), 'belum dibuat sebelum konfirmasi');
+        preg_match('/\/ai ya (\d{4})/', $reply, $m);
+
+        $ok = app(WhatsAppAssistant::class)->handle(self::GROUP, '6281', 'Admin', "/ai ya {$m[1]}");
+        $this->assertStringStartsWith('✅ Pelanggan Siti Aminah ditambahkan (user: sitiaminah@snet).', $ok);
+        $c = PppoeCustomer::where('pppoe_username', 'sitiaminah@snet')->firstOrFail();
+        $this->assertSame([$router->id, '10Mbps', 150000, 5, 'wifisiti99'], [$c->router_id, $c->profile, (int) $c->monthly_price, (int) $c->due_day, $c->ont_wifi_pass]);
+        $this->assertArrayHasKey('sitiaminah@snet', $fake->secrets, 'secret MikroTik dibuat');
+        $this->assertDatabaseHas('audit_logs', ['action' => 'ai.action_confirmed']);
+    }
+
+    public function test_add_customer_proposal_asks_for_missing_router_when_several(): void
+    {
+        Router::factory()->create(['name' => 'Cabang A', 'status' => 'active']);
+        Router::factory()->create(['name' => 'Cabang B', 'status' => 'active']);
+        $r = app(AssistantTools::class)->call('usul_tambah_pelanggan', ['nama' => 'Budi', 'paket' => '10M', 'harga' => 100000], ['group' => self::GROUP, 'sender' => '1']);
+        $this->assertSame('Router/cabang belum jelas. Pilihan: Cabang A, Cabang B.', $r['error']);
+        $ok = app(AssistantTools::class)->call('usul_tambah_pelanggan', ['nama' => 'Budi', 'paket' => '10M', 'harga' => 100000, 'router' => 'cabang b'], ['group' => self::GROUP, 'sender' => '1']);
+        $this->assertTrue($ok['usulan_dibuat']);
     }
 }

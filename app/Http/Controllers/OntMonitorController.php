@@ -12,6 +12,7 @@ use App\Services\Provisioning\ProvisioningService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
@@ -40,6 +41,40 @@ class OntMonitorController extends Controller
             'remotes' => OntRemote::where('is_active', true)->where('expires_at', '>', now())->get()->keyBy('ont_sn'),
             'remoteService' => app(OntRemoteService::class),
         ]);
+    }
+
+    /** GET status online realtime (dipanggil halaman tiap 20 dtk, tanpa muat ulang). */
+    public function status(Request $request): JsonResponse
+    {
+        Gate::authorize('operate');
+        $server = GenieAcsSetting::where('is_active', true)->whereKey($request->integer('server_id'))->first() ?? GenieAcsSetting::active();
+        if (! $server) {
+            return response()->json(['success' => false, 'message' => 'Server GenieACS belum diatur.'], 422);
+        }
+        GenieACSService::use($server);
+        try {
+            $informs = app(OntLookupService::class)->refreshStatuses();
+        } catch (Throwable $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 502);
+        }
+        $since = now()->subSeconds((int) config('ontconfig.online_threshold_seconds'));
+        $devices = collect($informs)->map(fn ($at) => ['online' => $at && Carbon::parse($at)->gte($since), 'last_seen' => self::lastSeen($at ? Carbon::parse($at) : null)]);
+
+        return response()->json(['success' => true, 'online' => $devices->where('online', true)->count(), 'total' => $devices->count(), 'devices' => $devices]);
+    }
+
+    /** Teks "terakhir terlihat" yang sama dengan kartu ONT. */
+    public static function lastSeen(?Carbon $at): string
+    {
+        $mins = $at ? $at->diffInMinutes(now()) : null;
+
+        return match (true) {
+            $mins === null => '-',
+            $mins < 1 => 'Baru saja',
+            $mins < 60 => round($mins).'m lalu',
+            $mins < 1440 => round($mins / 60).'j lalu',
+            default => $at->format('d/m/Y'),
+        };
     }
 
     /** Sinkronkan daftar ONT dari setiap server GenieACS aktif. */

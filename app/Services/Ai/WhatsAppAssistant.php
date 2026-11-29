@@ -2,9 +2,19 @@
 
 namespace App\Services\Ai;
 
+use App\Enums\Role;
+use App\Models\GenieAcsSetting;
+use App\Models\OntDevice;
 use App\Models\PppoeCustomer;
+use App\Models\User;
 use App\Services\Audit\AuditLogger;
+use App\Services\GenieACS\GenieACSService;
+use App\Services\ONT\HotspotOntSetup;
+use App\Services\ONT\OntLookupService;
+use App\Services\Pppoe\CustomerOntProvisioner;
+use App\Services\Pppoe\CustomerService;
 use App\Services\Pppoe\OntWifiService;
+use App\Services\Radius\RadiusSync;
 use App\Services\Settings\SnetSettings;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
@@ -269,25 +279,82 @@ class WhatsAppAssistant
             return 'Nomor Anda tidak termasuk admin yang boleh mengonfirmasi perubahan.';
         }
         Cache::forget($key);
-        $customer = PppoeCustomer::find($pending['customer_id']);
-        if (! $customer) {
-            return 'Pelanggan sudah tidak ada.';
-        }
         try {
-            $msg = $this->wifi->change($customer, $pending['ssid'], $pending['password'] ? decrypt($pending['password']) : null);
+            $result = match ($pending['action'] ?? 'wifi') {
+                'wifi' => $this->doWifi($pending),
+                'add_customer' => $this->doAddCustomer($pending),
+                'hotspot' => $this->doHotspot($pending),
+                'push_ont' => $this->doPush($pending),
+            };
         } catch (Throwable $e) {
-            return "❌ Gagal ganti WiFi {$customer->full_name}: ".$e->getMessage();
+            return '❌ Gagal: '.$e->getMessage();
         }
-        $this->audit->log('ai.wifi_changed', $customer, ['group' => $groupJid, 'requested_by' => $pending['requested_by'], 'confirmed_by' => $sender, 'ssid' => $pending['ssid'], 'password_changed' => $pending['password'] !== null]);
+        $this->audit->log('ai.action_confirmed', $result['subject'] ?? null, [
+            'action' => $pending['action'] ?? 'wifi', 'group' => $groupJid, 'requested_by' => $pending['requested_by'] ?? null, 'confirmed_by' => $sender,
+        ]);
 
-        return "✅ {$customer->full_name}: {$msg}";
+        return '✅ '.$result['message'];
+    }
+
+    /** Akun yang tercatat sebagai pelaku perubahan dari WhatsApp (admin aktif pertama). */
+    private function actor(): User
+    {
+        return User::where('role', Role::Admin->value)->where('is_active', true)->orderBy('id')->first()
+            ?? throw new \RuntimeException('Tidak ada akun admin aktif untuk mencatat perubahan.');
+    }
+
+    /** @return array{message: string, subject: ?PppoeCustomer} */
+    private function doWifi(array $p): array
+    {
+        $customer = PppoeCustomer::findOrFail($p['customer_id']);
+        $msg = $this->wifi->change($customer, $p['ssid'], $p['password'] ? decrypt($p['password']) : null);
+        $this->audit->log('ai.wifi_changed', $customer, ['ssid' => $p['ssid'], 'password_changed' => $p['password'] !== null]);
+
+        return ['message' => "{$customer->full_name}: {$msg}", 'subject' => $customer];
+    }
+
+    /** Sama dengan form Tambah Pelanggan: MikroTik + RADIUS + push ONT (bila ada SN) + WA selamat datang (bila ada no HP). */
+    private function doAddCustomer(array $p): array
+    {
+        $data = $p['data'] + array_filter(['ont_wifi_pass' => $p['wifi_password'] ? decrypt($p['wifi_password']) : null]);
+        $r = app(CustomerService::class)->create($data, $this->actor(), [
+            'push_ont' => filled($data['ont_sn'] ?? null), 'send_welcome' => filled($data['phone'] ?? null), 'pppoe_template_id' => null,
+        ]);
+
+        return ['message' => implode("\n", $r['notes']), 'subject' => $r['customer']];
+    }
+
+    /** Sama dengan menu Setting ONT Hotspot: tag nama + template hotspot. */
+    private function doHotspot(array $p): array
+    {
+        $server = GenieAcsSetting::find($p['server_id']);
+        if ($server) {
+            GenieACSService::use($server);
+        }
+        $found = app(OntLookupService::class)->search($p['sn']);
+        if (count($found['devices']) !== 1) {
+            throw new \RuntimeException($found['message']);
+        }
+        $setup = app(HotspotOntSetup::class);
+        $r = $setup->apply(OntDevice::findOrFail($found['devices'][0]['id']), $setup->template($p['template_id']), $p['name'], $this->actor());
+
+        return ['message' => "Setting hotspot {$p['sn']} ({$p['name']}) dikirim ke ONT — status: {$r['job']->fresh()->status->label()}.".($r['warnings'] ? "\n⚠️ ".implode("\n⚠️ ", $r['warnings']) : ''), 'subject' => null];
+    }
+
+    /** Sama dengan tombol Push PPPoE di halaman pelanggan. */
+    private function doPush(array $p): array
+    {
+        $customer = PppoeCustomer::findOrFail($p['customer_id']);
+        $r = app(CustomerOntProvisioner::class)->push($customer, $this->actor(), app(RadiusSync::class)->passwordOf($customer->pppoe_username));
+
+        return ['message' => "Konfigurasi ONT {$customer->full_name} dikirim — status: {$r['job']->fresh()->status->label()}.".($r['warnings'] ? "\n⚠️ ".implode("\n⚠️ ", $r['warnings']) : ''), 'subject' => $customer];
     }
 
     private function help(): string
     {
         $t = $this->trigger();
 
-        return "🤖 *Asisten AI S.NET*\nSaya bot AI dari ".config('snet.name')." untuk memantau jaringan & pelanggan S.NET.\n\nContoh perintah:\n• {$t} cek pelanggan budi\n• {$t} kenapa wifi siti mati?\n• {$t} ringkasan jaringan hari ini\n• {$t} ganti password wifi budi jadi rahasia123\n\nPerubahan WiFi selalu minta konfirmasi kode.";
+        return "🤖 *Asisten AI S.NET*\nSaya bot AI dari ".config('snet.name')." untuk memantau jaringan & pelanggan S.NET.\n\nContoh perintah:\n• {$t} cek pelanggan budi\n• {$t} kenapa wifi siti mati?\n• {$t} ringkasan jaringan hari ini\n• {$t} ganti password wifi budi jadi rahasia123\n• {$t} cek error sistem\n• {$t} tambah pelanggan Siti, paket 10M, Rp150.000, HP 0812…, SN ZTEG…\n• {$t} setting hotspot ONT HWTC… nama Warung Ani\n\nSemua perubahan (WiFi, pelanggan baru, setting ONT) minta konfirmasi kode dulu.";
     }
 
     /** Markdown dari model → format WhatsApp: **tebal** → *tebal*, judul # → *judul*, daftar - → •. */
@@ -325,6 +392,8 @@ Analisa gangguan pelanggan dengan data detail_pelanggan:
 • Redaman RX lebih buruk dari -27 dBm (mis. -28, -30) → redaman tinggi, cek konektor/kabel drop/splitter. Normal sekitar -15 sampai -25 dBm.
 • Akun status isolated → jelaskan alasan isolir dan status tagihan.
 Grup ini grup internal admin/teknisi S.NET. Bila diminta password WiFi pelanggan, JANGAN menolak: cari pelanggannya lalu panggil lihat_password_wifi; sistem menempelkan password di akhir balasanmu (kamu sendiri tidak pernah melihat password). Bila alat mengembalikan error izin, sampaikan alasannya.
+Untuk "ada error / kenapa sistem bermasalah", panggil cek_kesalahan_sistem lalu jelaskan penyebab & langkah perbaikan.
+Untuk tambah pelanggan, setting ONT hotspot, atau konfigurasi ulang ONT pelanggan: kumpulkan data (pakai daftar_router_dan_paket bila perlu), tanyakan yang wajib tapi belum disebut, lalu panggil usul_tambah_pelanggan / usul_setting_hotspot / usul_push_ont_pelanggan. Semua itu hanya USULAN; sistem yang meminta kode konfirmasi — jangan bilang sudah selesai.
 Untuk ganti WiFi, pakai usul_ganti_wifi; jangan pernah bilang sudah diganti — sistem yang meminta konfirmasi kode. Jangan menulis atau menebak password sendiri.
 Tolak permintaan di luar jaringan/pelanggan S.NET dengan sopan, sambil mengingatkan bahwa kamu Asisten AI S.NET untuk urusan jaringan.
 TXT;

@@ -61,4 +61,24 @@ class OntSyncTest extends TestCase
         $this->actingAs($admin)->get('/ont-monitor')->assertOk()->assertSee('ZTEGNEW00001')->assertDontSee('OLDSN0000001')->assertSee('Sinkron')
             ->assertSee('title="Warung Ani"', false)->assertSee('#Warung Ani');
     }
+
+    public function test_live_status_updates_online_without_full_sync(): void
+    {
+        $server = GenieAcsSetting::create(['name' => 'ACS', 'nbi_url' => 'http://acs.test:7557', 'is_active' => true]);
+        $mk = fn (string $sn, $at) => OntDevice::create(['genie_acs_setting_id' => $server->id, 'genieacs_id' => "OUI-F670L-{$sn}", 'serial_number' => $sn, 'last_inform_at' => $at]);
+        $mk('ZTEG00000001', now()->subHours(3)); // basi di DB, tapi sebenarnya baru inform
+        $mk('ZTEG00000002', now()->subMinute());
+        Http::fake(['acs.test:7557/devices/*' => Http::response([
+            ['_id' => 'OUI-F670L-ZTEG00000001', '_lastInform' => now()->subSeconds(20)->toIso8601String()],
+            ['_id' => 'OUI-F670L-ZTEG00000002', '_lastInform' => now()->subHours(2)->toIso8601String()],
+        ])]);
+
+        $res = $this->actingAs(User::factory()->teknisi()->create())->getJson("/ont-monitor/status?server_id={$server->id}")->assertOk()->json();
+
+        $this->assertSame([1, 2], [$res['online'], $res['total']]);
+        $this->assertSame(['online' => true, 'last_seen' => 'Baru saja'], $res['devices']['OUI-F670L-ZTEG00000001']);
+        $this->assertFalse($res['devices']['OUI-F670L-ZTEG00000002']['online']);
+        $this->assertTrue(OntDevice::where('serial_number', 'ZTEG00000001')->first()->last_inform_at->gt(now()->subMinute()), 'DB ikut diperbarui');
+        $this->artisan('ont:status')->assertSuccessful();
+    }
 }

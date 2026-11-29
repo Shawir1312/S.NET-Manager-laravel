@@ -82,21 +82,21 @@
             $remote = $remotes[$d->serial_number] ?? null;
             $remSec = $remote ? max(0, (int) now()->diffInSeconds($remote->expires_at, false)) : 0;
         @endphp
-        <div class="col-12 col-md-6 col-lg-4 ont-card-wrapper" data-search="{{ strtolower($d->serial_number.' '.$displayName.' '.$subTitle.' '.$d->ip_address.' '.implode(' ', $ssids).' '.implode(' ', $tags)) }}">
+        <div class="col-12 col-md-6 col-lg-4 ont-card-wrapper" data-gid="{{ $d->genieacs_id }}" data-search="{{ strtolower($d->serial_number.' '.$displayName.' '.$subTitle.' '.$d->ip_address.' '.implode(' ', $ssids).' '.implode(' ', $tags)) }}">
             <div class="card border-0 shadow-sm h-100 rounded-3" style="transition: transform .15s ease, box-shadow .15s ease;">
                 <div class="card-body p-3 d-flex flex-column justify-content-between">
                     <div>
                         <div class="d-flex justify-content-between align-items-start mb-2">
                             <div class="d-flex align-items-center gap-2">
-                                <div style="width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: {{ $isOnline ? '#e8f5e9' : '#fff3e0' }}; border: 2px solid {{ $isOnline ? '#4caf50' : '#ff9800' }};">
-                                    <div style="width: 14px; height: 14px; border-radius: 50%; background: {{ $isOnline ? '#4caf50' : '#ff9800' }};"></div>
+                                <div class="js-ring" style="width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: {{ $isOnline ? '#e8f5e9' : '#fff3e0' }}; border: 2px solid {{ $isOnline ? '#4caf50' : '#ff9800' }};">
+                                    <div class="js-dot" style="width: 14px; height: 14px; border-radius: 50%; background: {{ $isOnline ? '#4caf50' : '#ff9800' }};"></div>
                                 </div>
                                 <div>
                                     <h6 class="fw-bold mb-0 text-dark text-truncate" style="max-width: 170px;" title="{{ $displayName }}">{{ $displayName }}</h6>
                                     <small class="text-muted text-truncate d-block" style="font-size: .75rem; max-width: 170px;" title="{{ $subTitle }}">{{ $subTitle }}</small>
                                 </div>
                             </div>
-                            <div>
+                            <div class="js-state">
                                 @if ($isOnline)
                                 <span class="text-success small fw-bold d-flex align-items-center gap-1" style="font-size: .75rem;"><span style="width:7px; height:7px; border-radius:50%; background:#28a745; display:inline-block;"></span> Online</span>
                                 @else
@@ -107,7 +107,7 @@
                         <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-2 pt-1 border-top">
                             <span class="small text-muted text-truncate" style="max-width: 140px; font-size: .75rem;" title="{{ $d->manufacturer }} {{ $d->product_class }}"><i class="bi bi-hdd-network me-1"></i>{{ $d->vendor?->label() }} {{ $d->product_class }}</span>
                             <span class="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 font-monospace px-2 py-1" style="font-size: .72rem;">{{ $d->serial_number }}</span>
-                            <span class="small text-muted" style="font-size: .72rem;"><i class="bi bi-clock me-1"></i>{{ $lastSeen }}</span>
+                            <span class="small text-muted" style="font-size: .72rem;"><i class="bi bi-clock me-1"></i><span class="js-seen">{{ $lastSeen }}</span></span>
                         </div>
                         @if ($ssids || $tags)
                         <div class="d-flex flex-wrap gap-1 mb-2">
@@ -160,8 +160,39 @@ searchBox?.addEventListener('input', applySearch);
 try { if (searchBox && sessionStorage.getItem('ontSearch')) { searchBox.value = sessionStorage.getItem('ontSearch'); applySearch(); } } catch (e) {}
 
 @if ($selServer)
+// Status online real-time: tiap 20 dtk ambil inform terakhir dari GenieACS dan perbarui kartu di tempat (tanpa muat ulang).
+(function () {
+    const STATUS_URL = @json(route('ont-monitor.status', ['server_id' => $selServer->id]));
+    const ON = '<span class="text-success small fw-bold d-flex align-items-center gap-1" style="font-size: .75rem;"><span style="width:7px; height:7px; border-radius:50%; background:#28a745; display:inline-block;"></span> Online</span>';
+    const OFF = '<span class="text-secondary small d-flex align-items-center gap-1" style="font-size: .75rem;"><span style="width:7px; height:7px; border-radius:50%; background:#adb5bd; display:inline-block;"></span> Offline</span>';
+    let busy = false;
+    async function refreshStatus() {
+        if (busy || document.hidden) return;
+        busy = true;
+        try {
+            const res = await jsonReq(STATUS_URL, 'GET');
+            if (res.success) {
+                document.querySelectorAll('.ont-card-wrapper[data-gid]').forEach(card => {
+                    const d = res.devices[card.dataset.gid];
+                    if (!d) return;
+                    card.querySelector('.js-state').innerHTML = d.online ? ON : OFF;
+                    card.querySelector('.js-seen').textContent = d.last_seen;
+                    card.querySelector('.js-ring').style.background = d.online ? '#e8f5e9' : '#fff3e0';
+                    card.querySelector('.js-ring').style.borderColor = d.online ? '#4caf50' : '#ff9800';
+                    card.querySelector('.js-dot').style.background = d.online ? '#4caf50' : '#ff9800';
+                });
+                const info = document.getElementById('syncInfo');
+                if (info && !info.querySelector('.spinner-border')) info.innerHTML = `<i class="bi bi-broadcast me-1 text-success"></i>Live: ${res.online}/${res.total} online · diperbarui ${new Date().toLocaleTimeString('id-ID')}`;
+            }
+        } catch (e) { /* coba lagi di putaran berikutnya */ }
+        busy = false;
+    }
+    refreshStatus();
+    setInterval(refreshStatus, 20000);
+})();
+
 @can('configure-ont')
-// Data real-time: sinkron ke GenieACS saat halaman dibuka (bila >60 dtk sejak sinkron terakhir) lalu tiap 2 menit.
+// Data lengkap (ONT baru, IP, SSID, redaman): sinkron penuh saat halaman dibuka bila >10 menit sejak sinkron terakhir, lalu tiap 10 menit.
 (function () {
     const SYNC_URL = @json(route('ont-monitor.sync', ['server_id' => $selServer->id]));
     const lastSync = @json($lastSync);
@@ -180,8 +211,8 @@ try { if (searchBox && sessionStorage.getItem('ontSearch')) { searchBox.value = 
         }
         busy = false;
     }
-    if (!lastSync || Date.now() / 1000 - lastSync > 60) syncNow();
-    setInterval(syncNow, 120000);
+    if (!lastSync || Date.now() / 1000 - lastSync > 600) syncNow();
+    setInterval(syncNow, 600000);
 })();
 @endcan
 @endif
