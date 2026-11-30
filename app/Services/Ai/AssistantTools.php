@@ -3,6 +3,7 @@
 namespace App\Services\Ai;
 
 use App\Http\Controllers\OntMonitorController;
+use App\Models\AiMemory;
 use App\Models\ConfigurationJob;
 use App\Models\ConfigurationTemplate;
 use App\Models\GenieAcsSetting;
@@ -11,16 +12,19 @@ use App\Models\PppoeCustomer;
 use App\Models\PppoePayment;
 use App\Models\Router;
 use App\Models\Voucher;
+use App\Services\Audit\AuditLogger;
 use App\Services\GenieACS\GenieACSService;
 use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Network\NetworkMapData;
 use App\Services\ONT\HotspotOntSetup;
 use App\Services\ONT\OntLookupService;
+use App\Services\Pppoe\BillingService;
 use App\Services\Pppoe\CustomerLiveStatus;
 use App\Services\Settings\SnetSettings;
 use App\Services\WhatsApp\WaServiceClient;
 use App\Support\SerialNumber;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -53,8 +57,26 @@ class AssistantTools
         $str = fn (string $d) => ['type' => 'STRING', 'description' => $d];
 
         return [
-            ['name' => 'cari_pelanggan', 'description' => 'Cari pelanggan rumahan (PPPoE) berdasarkan nama, username PPPoE, nomor HP, atau SN ONT. Mengembalikan maksimal 5 kandidat beserta id.',
-                'parameters' => ['type' => 'OBJECT', 'properties' => ['kata_kunci' => $str('nama / username / no HP / SN ONT')], 'required' => ['kata_kunci']]],
+            ['name' => 'cari_semua', 'description' => 'Pencarian pintar di SEMUA data sistem sekaligus: pelanggan (nama, username, HP, alamat, SN, SSID, tag ONT, catatan), ONT GenieACS (SN, tag/nama, SSID, IP, model), dan voucher. Tahan salah ketik & kata mirip; tiap hasil punya skor kemiripan (100 = persis). Pakai untuk kata kunci umum atau bila jenis datanya belum jelas.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => ['kata_kunci' => $str('kata kunci apa saja')], 'required' => ['kata_kunci']]],
+            ['name' => 'cari_pelanggan', 'description' => 'Cari pelanggan rumahan (PPPoE) dengan pencocokan mirip (tahan typo): nama, username PPPoE, nomor HP, alamat, SN ONT, SSID/tag ONT, catatan. Maksimal 5 kandidat beserta id & skor kemiripan.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => ['kata_kunci' => $str('nama / username / no HP / alamat / SN / SSID / tag ONT')], 'required' => ['kata_kunci']]],
+            ['name' => 'cek_tagihan', 'description' => 'Tagihan pelanggan: bulan yang belum dibayar (nominal, jatuh tempo, menunggak) dan 5 pembayaran terakhir.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => ['id' => ['type' => 'INTEGER', 'description' => 'id pelanggan']], 'required' => ['id']]],
+            ['name' => 'usul_bayar_tagihan', 'description' => 'USULAN catat pembayaran tagihan pelanggan (seperti tombol Bayar di web): lunas, buka isolir otomatis, kirim kwitansi WA. Tidak langsung dijalankan; menghasilkan kode konfirmasi. Bulan/tahun kosong = tagihan tertua yang belum dibayar; nominal kosong = harga bulanan.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => [
+                    'id' => ['type' => 'INTEGER', 'description' => 'id pelanggan'], 'bulan' => ['type' => 'INTEGER', 'description' => '1-12, opsional'],
+                    'tahun' => ['type' => 'INTEGER', 'description' => 'opsional'], 'nominal' => $str('nominal rupiah, opsional (mis. 150000 / 150rb)'),
+                    'metode' => $str('cash / transfer / qris / other, bawaan cash'),
+                ], 'required' => ['id']]],
+            ['name' => 'laporan_tagihan', 'description' => 'Laporan tagihan satu bulan: total pemasukan, jumlah lunas, dan daftar pelanggan yang belum bayar.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => ['bulan' => ['type' => 'INTEGER', 'description' => '1-12, bawaan bulan ini'], 'tahun' => ['type' => 'INTEGER', 'description' => 'bawaan tahun ini']]]],
+            ['name' => 'ringkasan_voucher', 'description' => 'Ringkasan voucher hotspot: jumlah per status, voucher yang sedang aktif, dan yang habis masa aktifnya hari ini, per paket.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
+            ['name' => 'simpan_memori', 'description' => 'Simpan pelajaran permanen (skill) yang harus selalu kamu ingat: koreksi dari admin, kebiasaan/istilah tim, aturan kerja. Tulis singkat & umum (maks 300 karakter), bukan data pelanggan sesaat.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => ['isi' => $str('pelajaran/aturan yang diingat')], 'required' => ['isi']]],
+            ['name' => 'hapus_memori', 'description' => 'Hapus memori yang salah/usang berdasarkan id (lihat daftar MEMORI di instruksi).',
+                'parameters' => ['type' => 'OBJECT', 'properties' => ['id' => ['type' => 'INTEGER', 'description' => 'id memori']], 'required' => ['id']]],
             ['name' => 'detail_pelanggan', 'description' => 'Status lengkap satu pelanggan: sesi PPPoE online/offline, ONT online & inform terakhir, redaman optik RX/TX, isolir, tagihan bulan ini, ODP, router, dan 3 riwayat konfigurasi ONT terakhir.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => ['id' => ['type' => 'INTEGER', 'description' => 'id pelanggan dari cari_pelanggan']], 'required' => ['id']]],
             ['name' => 'ringkasan_jaringan', 'description' => 'Ringkasan sistem: status tiap router/cabang (online/offline), jumlah pelanggan online/putus/isolir, ODP/ODC/splitter yang semua pelanggannya putus, dan tagihan belum bayar bulan ini.',
@@ -67,7 +89,7 @@ class AssistantTools
                 'parameters' => ['type' => 'OBJECT', 'properties' => ['id' => ['type' => 'INTEGER', 'description' => 'id pelanggan dari cari_pelanggan']], 'required' => ['id']]],
             ['name' => 'cek_kesalahan_sistem', 'description' => 'Diagnosa kesehatan sistem S.NET: router offline, GenieACS tidak terhubung, WhatsApp gateway, queue worker / cron mati, tugas antrean gagal, dan konfigurasi ONT gagal 24 jam terakhir. Pakai untuk "ada error apa", "kenapa sistem bermasalah", "analisa kesalahan".',
                 'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
-            ['name' => 'cari_voucher', 'description' => 'Cek voucher hotspot berdasarkan kode: status, paket, router, kedaluwarsa, sesi aktif.',
+            ['name' => 'cari_voucher', 'description' => 'Cek voucher hotspot berdasarkan kode (persis atau sebagian): status, paket, harga, router, masa aktif (belum dipakai / aktif sampai kapan & sisa waktu / habis), sesi aktif.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => ['kode' => $str('kode/username voucher')], 'required' => ['kode']]],
             ['name' => 'daftar_router_dan_paket', 'description' => 'Daftar router/cabang (id & nama), paket PPPoE yang dipakai, dan template hotspot. Pakai sebelum mengusulkan pelanggan baru atau setting hotspot.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
@@ -109,7 +131,14 @@ class AssistantTools
     public function call(string $name, array $args, array $ctx): array
     {
         return match ($name) {
+            'cari_semua' => $this->searchAll((string) ($args['kata_kunci'] ?? '')),
             'cari_pelanggan' => $this->search((string) ($args['kata_kunci'] ?? '')),
+            'cek_tagihan' => $this->bills((int) ($args['id'] ?? 0)),
+            'usul_bayar_tagihan' => $this->proposePayment($args, $ctx),
+            'laporan_tagihan' => $this->billingReport((int) ($args['bulan'] ?? 0) ?: now()->month, (int) ($args['tahun'] ?? 0) ?: now()->year),
+            'ringkasan_voucher' => $this->voucherSummary(),
+            'simpan_memori' => $this->remember((string) ($args['isi'] ?? ''), $ctx),
+            'hapus_memori' => $this->forget((int) ($args['id'] ?? 0), $ctx),
             'detail_pelanggan' => $this->detail((int) ($args['id'] ?? 0)),
             'ringkasan_jaringan' => $this->summary(),
             'ringkasan_ont' => $this->ontSummary(),
@@ -133,6 +162,68 @@ class AssistantTools
         };
     }
 
+    /** Teks untuk dicocokkan: huruf kecil, hanya huruf/angka dipisah spasi. */
+    private static function norm(?string $s): string
+    {
+        return trim((string) preg_replace('/[^a-z0-9]+/', ' ', mb_strtolower((string) $s)));
+    }
+
+    /**
+     * Skor kemiripan 0-100 antara kata kunci dan teks: 100 bila memuat persis, 95 bila awalan kata,
+     * selain itu rata-rata kemiripan tiap kata (Levenshtein) agar salah ketik kecil tetap ketemu.
+     */
+    public static function similarity(string $needle, ?string $hay): int
+    {
+        [$n, $h] = [self::norm($needle), self::norm($hay)];
+        if ($n === '' || $h === '') {
+            return 0;
+        }
+        if (str_contains(str_replace(' ', '', $h), str_replace(' ', '', $n))) {
+            return 100;
+        }
+        $words = explode(' ', $h);
+        $scores = array_map(function (string $t) use ($words) {
+            $best = 0;
+            foreach ($words as $w) {
+                $best = max($best, str_starts_with($w, $t) ? 95 : (int) round((1 - levenshtein($t, $w) / max(strlen($t), strlen($w))) * 100));
+            }
+
+            return $best;
+        }, explode(' ', $n));
+
+        return (int) round(array_sum($scores) / count($scores));
+    }
+
+    /** Skor minimal agar dianggap mirip. */
+    private const MIN_SCORE = 75;
+
+    /** @return Collection<int, array{c: PppoeCustomer, skor: int, cocok_di: string}> */
+    private function matchCustomers(string $q, int $limit = 5)
+    {
+        $digits = preg_replace('/\D/', '', $q);
+        $sn = array_map('strtoupper', SerialNumber::variants($q));
+        $snaps = OntDevice::get(['serial_number', 'parameters_snapshot'])->keyBy(fn ($d) => strtoupper((string) $d->serial_number));
+
+        return PppoeCustomer::with('router:id,name')->get()->map(function (PppoeCustomer $c) use ($q, $digits, $sn, $snaps) {
+            $snap = (array) ($snaps[strtoupper((string) $c->ont_sn)]->parameters_snapshot ?? []);
+            $fields = [
+                'nama' => $c->full_name, 'username' => $c->pppoe_username, 'alamat' => $c->address, 'catatan' => $c->notes,
+                'ssid' => implode(' ', array_filter([$c->ont_wifi_ssid, $snap['ssid_24'] ?? null, $snap['ssid_5g'] ?? null])),
+                'tag_ont' => implode(' ', array_filter([$snap['acs_tag'] ?? null, ...(array) ($snap['tags'] ?? [])])),
+            ];
+            $scores = array_map(fn ($v) => self::similarity($q, $v), $fields);
+            if ($c->ont_sn !== '' && in_array(strtoupper($c->ont_sn), $sn, true)) {
+                $scores['sn_ont'] = 100;
+            }
+            if (strlen($digits) >= 6 && str_contains(preg_replace('/\D/', '', (string) $c->phone), substr($digits, -9))) {
+                $scores['no_hp'] = 100;
+            }
+            arsort($scores);
+
+            return ['c' => $c, 'skor' => (int) reset($scores), 'cocok_di' => (string) key($scores)];
+        })->filter(fn ($m) => $m['skor'] >= self::MIN_SCORE)->sortByDesc('skor')->take($limit)->values();
+    }
+
     /** @return array<string, mixed> */
     private function search(string $q): array
     {
@@ -140,16 +231,36 @@ class AssistantTools
         if (mb_strlen($q) < 2) {
             return ['error' => 'Kata kunci terlalu pendek.'];
         }
-        $like = '%'.addcslashes($q, '%_').'%';
-        $sn = SerialNumber::variants($q);
-        $rows = PppoeCustomer::with('router:id,name')
-            ->where(fn ($w) => $w->where('full_name', 'like', $like)->orWhere('pppoe_username', 'like', $like)
-                ->orWhere('phone', 'like', '%'.substr(preg_replace('/\D/', '', $q) ?: '#', -9).'%')->orWhereIn('ont_sn', $sn))
-            ->orderBy('full_name')->limit(5)->get();
+        $rows = $this->matchCustomers($q);
 
-        return ['jumlah' => $rows->count(), 'pelanggan' => $rows->map(fn (PppoeCustomer $c) => [
-            'id' => $c->id, 'nama' => $c->full_name, 'username' => $c->pppoe_username, 'router' => $c->router?->name, 'status' => $c->status, 'sn_ont' => $c->ont_sn ?: null,
-        ])->all()];
+        return ['jumlah' => $rows->count(), 'pelanggan' => $rows->map(fn ($m) => [
+            'id' => $m['c']->id, 'nama' => $m['c']->full_name, 'username' => $m['c']->pppoe_username, 'router' => $m['c']->router?->name,
+            'status' => $m['c']->status, 'sn_ont' => $m['c']->ont_sn ?: null, 'skor' => $m['skor'], 'cocok_di' => $m['cocok_di'],
+        ])->all()] + $this->confirmNote($rows->pluck('skor')->all());
+    }
+
+    /** Catatan untuk AI bila hasil tidak tunggal & persis: minta konfirmasi dulu. */
+    private function confirmNote(array $scores): array
+    {
+        return count($scores) === 1 && $scores[0] === 100 ? [] : ['catatan' => count($scores) === 0
+            ? 'Tidak ada yang mirip. Minta kata kunci lain (nama, no HP, SN, SSID, tag ONT).'
+            : 'Hasil berupa kandidat mirip: tampilkan pilihannya & minta konfirmasi pengguna mana yang dimaksud sebelum melanjutkan.'];
+    }
+
+    /** @return array<string, mixed> */
+    private function searchAll(string $q): array
+    {
+        $q = trim($q);
+        if (mb_strlen($q) < 2) {
+            return ['error' => 'Kata kunci terlalu pendek.'];
+        }
+        $customers = $this->search($q);
+        $onts = $this->searchOnt($q);
+        $vouchers = Voucher::with('profile:id,name')->where('username', 'like', '%'.addcslashes($q, '%_').'%')->limit(5)->get()
+            ->map(fn (Voucher $v) => ['kode' => $v->username, 'status' => $v->status, 'paket' => $v->profile?->name])->all();
+        $scores = [...array_column($customers['pelanggan'] ?? [], 'skor'), ...array_column($onts['ont'] ?? [], 'skor'), ...array_fill(0, count($vouchers), 100)];
+
+        return ['pelanggan' => $customers['pelanggan'] ?? [], 'ont' => $onts['ont'] ?? [], 'voucher' => $vouchers] + $this->confirmNote($scores);
     }
 
     /** @return array<string, mixed> */
@@ -253,17 +364,19 @@ class AssistantTools
         }
         $this->freshOnts();
         $since = now()->subSeconds((int) config('ontconfig.online_threshold_seconds'));
-        $needle = mb_strtolower($q);
         $variants = array_map('strtoupper', SerialNumber::variants($q));
-        $found = OntDevice::all()->filter(function (OntDevice $d) use ($needle, $variants) {
+        $found = OntDevice::all()->map(function (OntDevice $d) use ($q, $variants) {
             $snap = (array) $d->parameters_snapshot;
-            $hay = mb_strtolower(implode(' ', array_filter([$d->serial_number, $d->ip_address, $d->product_class, $d->manufacturer,
-                $snap['ssid_24'] ?? null, $snap['ssid_5g'] ?? null, $snap['acs_tag'] ?? null, implode(' ', (array) ($snap['tags'] ?? []))])));
+            $score = in_array(strtoupper((string) $d->serial_number), $variants, true) ? 100 : max(array_map(fn ($v) => self::similarity($q, $v), [
+                $d->serial_number, $d->ip_address, trim($d->manufacturer.' '.$d->product_class),
+                $snap['ssid_24'] ?? null, $snap['ssid_5g'] ?? null, $snap['acs_tag'] ?? null, implode(' ', (array) ($snap['tags'] ?? [])),
+            ]));
 
-            return in_array(strtoupper((string) $d->serial_number), $variants, true) || str_contains($hay, $needle);
-        })->take(10);
+            return ['d' => $d, 'skor' => $score];
+        })->filter(fn ($m) => $m['skor'] >= self::MIN_SCORE)->sortByDesc('skor')->take(10)->values();
 
-        return ['jumlah' => $found->count(), 'ont' => $found->map(fn (OntDevice $d) => $this->ontRow($d, $d->last_inform_at && $d->last_inform_at->gte($since)))->values()->all()];
+        return ['jumlah' => $found->count(), 'ont' => $found->map(fn ($m) => $this->ontRow($m['d'], $m['d']->last_inform_at && $m['d']->last_inform_at->gte($since)) + ['skor' => $m['skor']])->all()]
+            + $this->confirmNote($found->pluck('skor')->all());
     }
 
     /** @return array<string, mixed> */
@@ -392,17 +505,150 @@ class AssistantTools
     /** @return array<string, mixed> */
     private function searchVoucher(string $q): array
     {
-        $v = Voucher::with(['profile:id,name', 'router:id,name'])->where('username', trim($q))->first();
+        $q = trim($q);
+        $v = Voucher::with(['profile', 'router:id,name'])->where('username', $q)->first();
         if (! $v) {
-            return ['error' => "Voucher {$q} tidak ditemukan."];
+            $similar = Voucher::where('username', 'like', '%'.addcslashes($q, '%_').'%')->limit(5)->pluck('username')->all();
+
+            return ['error' => "Voucher {$q} tidak ditemukan persis."] + ($similar ? ['mirip' => $similar, 'catatan' => 'Tanyakan voucher mana yang dimaksud.'] : []);
         }
         $session = DB::table('radacct')->where('username', $v->username)->whereNull('acctstoptime')->first(['framedipaddress', 'callingstationid', 'acctstarttime']);
+        $p = $v->profile;
 
         return [
-            'kode' => $v->username, 'status' => $v->status, 'paket' => $v->profile?->name, 'router' => $v->router?->name,
-            'mulai_dipakai' => $v->used_at, 'kedaluwarsa' => $v->expired_at,
+            'kode' => $v->username, 'status' => $v->status, 'paket' => $p?->name, 'harga' => $p ? (int) $p->price : null, 'router' => $v->router?->name,
+            'durasi_paket' => $p ? "{$p->validity_value} {$p->validity_unit}" : null,
+            'masa_aktif' => match (true) {
+                ! $v->used_at && ! $v->expired_at => ['keadaan' => 'belum dipakai (masa aktif mulai saat login pertama)'],
+                $v->expired_at && $v->expired_at->isFuture() => ['keadaan' => 'aktif', 'mulai' => $v->used_at?->toDateTimeString(), 'berakhir' => $v->expired_at->toDateTimeString(),
+                    'sisa' => now()->diffForHumans($v->expired_at, ['syntax' => Carbon::DIFF_ABSOLUTE, 'parts' => 2])],
+                default => ['keadaan' => 'habis', 'mulai' => $v->used_at?->toDateTimeString(), 'berakhir' => $v->expired_at?->toDateTimeString()],
+            },
             'sesi_aktif' => $session ? ['ip' => $session->framedipaddress, 'mac' => $session->callingstationid, 'sejak' => $session->acctstarttime] : null,
         ];
+    }
+
+    /** @return array<string, mixed> */
+    private function voucherSummary(): array
+    {
+        return [
+            'per_status' => Voucher::selectRaw('status, count(*) as jumlah')->groupBy('status')->pluck('jumlah', 'status')->all(),
+            'sedang_aktif' => Voucher::where('expired_at', '>', now())->count(),
+            'habis_hari_ini' => Voucher::whereBetween('expired_at', [now()->startOfDay(), now()])->count(),
+            'per_paket' => Voucher::with('profile:id,name')->selectRaw('profile_id, status, count(*) as jumlah')->groupBy('profile_id', 'status')->get()
+                ->groupBy(fn ($r) => $r->profile?->name ?? '-')->map(fn ($rows) => $rows->pluck('jumlah', 'status')->all())->all(),
+        ];
+    }
+
+    /** Harga gaya chat: "350rb", "350k", "Rp 350.000", 350000 → 350000; null bila bukan angka. */
+    private static function rupiah(mixed $v): ?int
+    {
+        if (is_int($v) || is_float($v)) {
+            return (int) $v;
+        }
+
+        return preg_match('/^\D*([\d.,]+)\s*(rb|ribu|k)?\b/i', trim((string) $v), $m) ? (int) preg_replace('/\D/', '', $m[1]) * (empty($m[2]) ? 1 : 1000) : null;
+    }
+
+    /** @return array<string, mixed> */
+    private function bills(int $id): array
+    {
+        $c = PppoeCustomer::find($id);
+        if (! $c) {
+            return ['error' => "Pelanggan id {$id} tidak ditemukan."];
+        }
+
+        return [
+            'nama' => $c->full_name, 'harga_bulanan' => $c->is_free ? 0 : (int) $c->monthly_price, 'gratis' => (bool) $c->is_free, 'status_akun' => $c->status,
+            'belum_dibayar' => array_map(fn ($b) => ['bulan' => $b['month'], 'tahun' => $b['year'], 'periode' => $b['label'], 'nominal' => $b['amount'],
+                'jatuh_tempo' => $b['due']->toDateString(), 'menunggak' => $b['is_arrear']], app(BillingService::class)->unpaidBills($c)),
+            'pembayaran_terakhir' => $c->payments()->orderByDesc('paid_at')->limit(5)->get()->map(fn (PppoePayment $p) => [
+                'periode' => "{$p->period_month}/{$p->period_year}", 'nominal' => $p->amount, 'metode' => $p->payment_method, 'status' => $p->midtrans_status, 'tanggal' => $p->paid_at?->toDateString(),
+            ])->all(),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $a
+     * @param  array{group: string, sender: string}  $ctx
+     * @return array<string, mixed>
+     */
+    private function proposePayment(array $a, array $ctx): array
+    {
+        $c = PppoeCustomer::find((int) ($a['id'] ?? 0));
+        if (! $c) {
+            return ['error' => 'Pelanggan tidak ditemukan.'];
+        }
+        $billing = app(BillingService::class);
+        $oldest = $billing->unpaidBills($c)[0] ?? null;
+        $month = (int) ($a['bulan'] ?? 0) ?: ($oldest['month'] ?? now()->month);
+        $year = (int) ($a['tahun'] ?? 0) ?: ($oldest['year'] ?? now()->year);
+        $amount = self::rupiah($a['nominal'] ?? null) ?: (int) $c->monthly_price;
+        $method = in_array($a['metode'] ?? 'cash', ['cash', 'transfer', 'qris', 'other'], true) ? ($a['metode'] ?? 'cash') : 'cash';
+        $error = match (true) {
+            $month < 1 || $month > 12 => 'Bulan harus 1-12.',
+            $billing->isPaid($c, $month, $year) => "Tagihan {$c->full_name} periode {$month}/{$year} sudah lunas.",
+            $amount <= 0 => 'Nominal pembayaran belum jelas (pelanggan gratis / harga 0). Sebutkan nominalnya.',
+            default => null,
+        };
+        if ($error) {
+            return ['error' => $error];
+        }
+
+        return $this->propose('payment', ['customer_id' => $c->id, 'month' => $month, 'year' => $year, 'amount' => $amount, 'method' => $method],
+            "Catat pembayaran *{$c->full_name}* ({$c->pppoe_username})\n• Periode: ".BillingService::MONTHS[$month]." {$year}\n• Nominal: Rp ".number_format($amount, 0, ',', '.')." · {$method}"
+            .($c->status === 'isolated' ? "\n• Akun sedang ISOLIR → dibuka otomatis bila tidak ada tunggakan lain" : '')
+            .($c->phone ? "\n• Kwitansi dikirim ke WA {$c->phone}" : ''), $ctx);
+    }
+
+    /** @return array<string, mixed> */
+    private function billingReport(int $month, int $year): array
+    {
+        $paidQuery = PppoePayment::where('period_month', $month)->where('period_year', $year)
+            ->where(fn ($q) => $q->where('midtrans_status', 'paid')->orWhere('payment_method', 'cash'));
+        $paidIds = (clone $paidQuery)->pluck('customer_id')->unique();
+        $unpaid = PppoeCustomer::where('is_free', false)->where('monthly_price', '>', 0)->where('status', '!=', 'inactive')
+            ->whereNotIn('id', $paidIds)->orderBy('full_name')->get(['id', 'full_name', 'monthly_price', 'status', 'due_day']);
+
+        return [
+            'periode' => BillingService::MONTHS[$month]." {$year}", 'total_pemasukan' => (int) (clone $paidQuery)->sum('amount'), 'jumlah_lunas' => $paidIds->count(),
+            'jumlah_belum_bayar' => $unpaid->count(), 'total_belum_bayar' => (int) $unpaid->sum('monthly_price'),
+            'belum_bayar' => $unpaid->take(30)->map(fn ($c) => ['id' => $c->id, 'nama' => $c->full_name, 'nominal' => (int) $c->monthly_price, 'jatuh_tempo_tgl' => $c->due_day, 'status' => $c->status])->all(),
+        ];
+    }
+
+    /** Boleh mengubah memori? Sama dengan hak konfirmasi: nomor admin bila daftar admin diisi. */
+    private function canTeach(array $ctx): bool
+    {
+        $admins = array_filter(explode(',', (string) app(SnetSettings::class)->get('pppoe', 'ai_admin_numbers', '')));
+
+        return $admins === [] || in_array(preg_replace('/\D/', '', (string) ($ctx['sender'] ?? '')), $admins, true);
+    }
+
+    /** @return array<string, mixed> */
+    private function remember(string $text, array $ctx): array
+    {
+        $text = trim(mb_substr(preg_replace('/\s+/', ' ', $text), 0, 300));
+        if (mb_strlen($text) < 5) {
+            return ['error' => 'Isi memori terlalu pendek.'];
+        }
+        if (! $this->canTeach($ctx)) {
+            return ['error' => 'Hanya nomor admin yang boleh mengajari/menyimpan memori.'];
+        }
+        $memory = AiMemory::firstOrCreate(['content' => $text], ['created_by' => $ctx['sender'] ?? null, 'group_jid' => $ctx['group'] ?? null]);
+        app(AuditLogger::class)->log('ai.memory_saved', null, ['id' => $memory->id, 'by' => $ctx['sender'] ?? null]);
+
+        return ['ok' => true, 'id' => $memory->id, 'catatan' => 'Tersimpan; akan diingat di semua percakapan berikutnya.'];
+    }
+
+    /** @return array<string, mixed> */
+    private function forget(int $id, array $ctx): array
+    {
+        if (! $this->canTeach($ctx)) {
+            return ['error' => 'Hanya nomor admin yang boleh menghapus memori.'];
+        }
+
+        return AiMemory::whereKey($id)->delete() ? ['ok' => true] : ['error' => "Memori #{$id} tidak ditemukan."];
     }
 
     /** @return array<string, mixed> */
@@ -437,9 +683,8 @@ class AssistantTools
         $phone = preg_replace('/[^0-9+]/', '', (string) ($a['no_hp'] ?? ''));
         $wifiPass = filled($a['password_wifi'] ?? null) ? (string) $a['password_wifi'] : null;
         $free = (bool) ($a['gratis'] ?? false);
-        // Harga gaya chat: "350rb", "350k", "Rp 350.000" → 350000.
-        if (is_string($a['harga'] ?? null) && preg_match('/^\D*([\d.,]+)\s*(rb|ribu|k)?\b/i', trim($a['harga']), $m)) {
-            $a['harga'] = (int) preg_replace('/\D/', '', $m[1]) * (empty($m[2]) ? 1 : 1000);
+        if (isset($a['harga'])) {
+            $a['harga'] = self::rupiah($a['harga']) ?? $a['harga'];
         }
         $error = match (true) {
             mb_strlen($name) < 2 => 'Nama pelanggan wajib diisi.',

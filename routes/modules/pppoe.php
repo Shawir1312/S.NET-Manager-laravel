@@ -46,3 +46,5 @@ Route::get('/whatsapp/thread/{phone}', [WhatsAppController::class, 'thread'])->w
 Route::get('/whatsapp/asisten-ai', [WhatsAppAssistantController::class, 'edit'])->name('whatsapp.assistant');
 Route::put('/whatsapp/asisten-ai', [WhatsAppAssistantController::class, 'update'])->name('whatsapp.assistant.update');
 Route::post('/whatsapp/asisten-ai/coba', [WhatsAppAssistantController::class, 'test'])->middleware('throttle:10,1')->name('whatsapp.assistant.test');
+Route::post('/whatsapp/asisten-ai/memori', [WhatsAppAssistantController::class, 'storeMemory'])->name('whatsapp.assistant.memory.store');
+Route::delete('/whatsapp/asisten-ai/memori/{memory}', [WhatsAppAssistantController::class, 'destroyMemory'])->name('whatsapp.assistant.memory.destroy');

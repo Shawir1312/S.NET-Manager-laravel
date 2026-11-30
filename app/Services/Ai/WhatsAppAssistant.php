@@ -3,6 +3,7 @@
 namespace App\Services\Ai;
 
 use App\Enums\Role;
+use App\Models\AiMemory;
 use App\Models\ConfigurationJob;
 use App\Models\GenieAcsSetting;
 use App\Models\OntDevice;
@@ -12,6 +13,7 @@ use App\Services\Audit\AuditLogger;
 use App\Services\GenieACS\GenieACSService;
 use App\Services\ONT\HotspotOntSetup;
 use App\Services\ONT\OntLookupService;
+use App\Services\Pppoe\BillingService;
 use App\Services\Pppoe\CustomerOntProvisioner;
 use App\Services\Pppoe\CustomerService;
 use App\Services\Pppoe\OntWifiService;
@@ -149,7 +151,7 @@ class WhatsAppAssistant
         // Ingat percakapan 15 menit (teks saja, tanpa password/foto) agar alur bertahap bisa berlanjut.
         $history[] = ['role' => 'user', 'text' => mb_substr("Dari {$senderName}: {$command}".($image ? ' [foto terlampir]' : ''), 0, 1000)];
         $history[] = ['role' => 'model', 'text' => mb_substr($reply, 0, 1500)];
-        Cache::put(self::historyKey($groupJid, $sender), array_slice($history, -12), now()->addMinutes(15));
+        Cache::put(self::historyKey($groupJid, $sender), array_slice($history, -20), now()->addHours(2));
         if ($this->tools->flowDone) {
             Cache::forget(self::flowKey($groupJid, $sender));
         } elseif ($this->tools->flowActive || $this->inFlow($groupJid, $sender)) {
@@ -331,6 +333,7 @@ class WhatsAppAssistant
                 'hotspot' => $this->doHotspot($pending),
                 'push_ont' => $this->doPush($pending),
                 'delete_customer' => $this->doDelete($pending),
+                'payment' => $this->doPayment($pending),
             };
         } catch (Throwable $e) {
             return '❌ Gagal: '.$e->getMessage();
@@ -427,6 +430,21 @@ class WhatsAppAssistant
         return ['message' => "Pelanggan {$name} dihapus: akun PPPoE di MikroTik & RADIUS dihapus, sesi diputus.", 'subject' => null];
     }
 
+    /** Sama dengan tombol Bayar di web: catat lunas, buka isolir bila perlu, kirim kwitansi WA. */
+    private function doPayment(array $p): array
+    {
+        $customer = PppoeCustomer::findOrFail($p['customer_id']);
+        $billing = app(BillingService::class);
+        if ($billing->isPaid($customer, $p['month'], $p['year'])) {
+            throw new \RuntimeException("Tagihan {$customer->full_name} {$p['month']}/{$p['year']} sudah lunas.");
+        }
+        $payment = $billing->recordPayment($customer, $p['amount'], $p['month'], $p['year'], $p['method'], $this->actor(), 'Dicatat lewat Asisten AI WhatsApp ('.ucfirst($p['method']).')');
+        $customer->refresh();
+
+        return ['message' => "Pembayaran {$customer->full_name} ".BillingService::MONTHS[$p['month']]." {$p['year']} Rp ".number_format($p['amount'], 0, ',', '.')
+            ." dicatat (invoice {$payment->midtrans_order_id}). Status akun: {$customer->status}.".($customer->phone ? ' Kwitansi dikirim ke WA pelanggan.' : ''), 'subject' => $customer];
+    }
+
     /** Sama dengan tombol Push PPPoE di halaman pelanggan. */
     private function doPush(array $p): array
     {
@@ -440,7 +458,7 @@ class WhatsAppAssistant
     {
         $t = $this->trigger();
 
-        return "🤖 *Asisten AI S.NET*\nSaya bot AI dari ".config('snet.name')." untuk memantau jaringan & pelanggan S.NET.\n\nContoh perintah:\n• {$t} cek pelanggan budi\n• {$t} kenapa wifi siti mati?\n• {$t} ringkasan jaringan hari ini\n• {$t} ganti password wifi budi jadi rahasia123\n• {$t} cek error sistem\n• {$t} tambah pelanggan (lalu kirim SN / foto barcode ONT, ikuti pertanyaannya)\n• {$t} hapus pelanggan budi\n• {$t} setting hotspot ONT HWTC… nama Warung Ani\n\nSemua perubahan (WiFi, pelanggan baru, setting ONT, hapus) minta konfirmasi kode dulu. Ketik *batal* untuk berhenti di tengah alur.";
+        return "🤖 *Asisten AI S.NET*\nSaya bot AI dari ".config('snet.name')." untuk memantau jaringan & pelanggan S.NET.\n\nContoh perintah:\n• {$t} cek pelanggan budi\n• {$t} kenapa wifi siti mati?\n• {$t} ringkasan jaringan hari ini\n• {$t} ganti password wifi budi jadi rahasia123\n• {$t} cek error sistem\n• {$t} tambah pelanggan (lalu kirim SN / foto barcode ONT, ikuti pertanyaannya)\n• {$t} hapus pelanggan budi\n• {$t} setting hotspot ONT HWTC… nama Warung Ani\n• {$t} cari warung makmur (cari di pelanggan, ONT, SSID, tag, voucher)\n• {$t} tagihan budi / bayar tagihan budi bulan ini 150rb\n• {$t} laporan tagihan bulan ini\n• {$t} cek voucher SNET4821\n• {$t} ingat: paket 20M namanya PROFIL-RUMAHAN\n\nSemua perubahan (WiFi, pelanggan baru, setting ONT, hapus, pembayaran) minta konfirmasi kode dulu. Ketik *batal* untuk berhenti di tengah alur.";
     }
 
     /** Catatan hasil pembaca QR/barcode untuk AI (kosong bila tidak ada kode terbaca). */
@@ -463,6 +481,14 @@ class WhatsAppAssistant
         return (string) $text;
     }
 
+    /** Pelajaran yang disimpan admin (skill), terbaru dulu, dikirim ke setiap percakapan. */
+    private function memoryPrompt(): string
+    {
+        $memories = AiMemory::latest('id')->limit(AiMemory::MAX)->get(['id', 'content']);
+
+        return $memories->isEmpty() ? '' : "MEMORI (pelajaran dari admin, WAJIB diikuti):\n".$memories->map(fn ($m) => "#{$m->id} {$m->content}")->implode("\n")."\n";
+    }
+
     private function systemPrompt(): string
     {
         $identity = sprintf(
@@ -470,12 +496,13 @@ class WhatsAppAssistant
             .'Kamu membantu tim teknisi/admin memantau jaringan internet S.NET (pelanggan rumahan PPPoE, ONT/modem, router/cabang, ODP) lewat WhatsApp. '
             .'Bila ditanya siapa kamu, apa kamu, siapa pembuatmu, atau kemampuanmu: jelaskan bahwa kamu Asisten AI S.NET, bagian dari %s, '
             .'dan sebutkan kemampuanmu: cek status pelanggan (PPPoE, ONT, redaman, tagihan), ringkasan jaringan & titik putus, analisa gangguan, '
-            .'dan ganti nama/password WiFi pelanggan dengan kode konfirmasi. Otakmu memakai model AI %s, tetapi kamu tetap memperkenalkan diri sebagai Asisten AI S.NET. '
+            .'cari data apa saja (pelanggan, ONT, SSID, tag, voucher) dengan pencarian mirip, cek tagihan & catat pembayaran, laporan tagihan, cek masa aktif voucher, '
+            .'tambah/hapus pelanggan, setting ONT, dan ganti nama/password WiFi pelanggan dengan kode konfirmasi. Kamu juga bisa belajar: pelajaran dari admin disimpan sebagai memori. Otakmu memakai model AI %s, tetapi kamu tetap memperkenalkan diri sebagai Asisten AI S.NET. '
             ."Untuk pertanyaan tentang dirimu tidak perlu memanggil alat.\n",
             config('snet.company'), config('snet.name'), config('snet.name'), self::PROVIDERS[$this->provider()]['label'].' ('.$this->model().')',
         );
 
-        return $identity.<<<'TXT'
+        return $identity.$this->memoryPrompt().<<<'TXT'
 Jawab dalam Bahasa Indonesia, singkat, jelas, pakai format WhatsApp (*tebal*, daftar dengan •). Jangan pakai tabel markdown.
 Selalu ambil data lewat alat (jangan mengarang). Bedakan dua jenis data:
 • Pelanggan rumahan PPPoE (cari_pelanggan, detail_pelanggan, ringkasan_jaringan).
@@ -497,6 +524,10 @@ ALUR TAMBAH PELANGGAN (ikuti urutan seperti menu Tambah Pelanggan di web, satu l
    Rumahan: tanyakan data diri (nama lengkap, no HP, alamat), lalu router & paket, harga & tanggal jatuh tempo, nama/password WiFi (opsional) → usul_tambah_pelanggan dengan sn_ont.
    Pilihan router & paket HANYA dari pilihan_router_dan_paket (hasil cek_sn_ont) atau daftar_router_dan_paket — panggil lagi alat itu bila datanya tidak ada di percakapan. DILARANG mengarang nama router, nama paket, atau harga paket (sistem tidak menyimpan harga paket; harga ditanyakan ke pengguna). Router hanya satu → tidak perlu ditanyakan.
 Selama alur, pengguna boleh membalas tanpa kata pemicu; bila pengguna membatalkan, panggil akhiri_alur.
+PENCARIAN: untuk kata kunci umum / jenis data belum jelas pakai cari_semua; untuk pelanggan pakai cari_pelanggan (cocok juga lewat SSID, tag ONT, alamat, catatan, dan tahan typo). Bila hasil punya "catatan" konfirmasi atau skor < 100 atau lebih dari satu kandidat: tampilkan kandidat (nama, username, router, alasan cocok) lalu minta pengguna memilih/mengonfirmasi SEBELUM menjalankan tindakan apa pun. Cek detail lewat alat lain bila perlu (detail_pelanggan, cek_tagihan, cari_ont) agar jawaban lengkap dari data sistem.
+PEMBAYARAN: cari & konfirmasi pelanggannya, panggil cek_tagihan, sebutkan tagihan yang belum dibayar, lalu usul_bayar_tagihan (bulan/nominal/metode dari pengguna bila disebut). Tetap butuh kode konfirmasi; jangan bilang sudah lunas sebelum dikonfirmasi. Untuk rekap bulanan pakai laporan_tagihan.
+VOUCHER: cari_voucher untuk satu kode (masa aktif, sisa waktu), ringkasan_voucher untuk rekap.
+MEMORI: bila admin mengoreksimu, mengajari istilah/kebiasaan tim, atau bilang "ingat ...", panggil simpan_memori dengan aturan singkat yang umum. Selalu ikuti MEMORI di atas; hapus_memori bila admin bilang sebuah memori salah.
 Untuk hapus pelanggan: cari pelanggannya, pastikan yang dimaksud benar, lalu usul_hapus_pelanggan (tetap butuh kode konfirmasi).
 Untuk tambah pelanggan, setting ONT hotspot, atau konfigurasi ulang ONT pelanggan: kumpulkan data (pakai daftar_router_dan_paket bila perlu), tanyakan yang wajib tapi belum disebut, lalu panggil usul_tambah_pelanggan / usul_setting_hotspot / usul_push_ont_pelanggan. Semua itu hanya USULAN; sistem yang meminta kode konfirmasi — jangan bilang sudah selesai.
 Untuk ganti WiFi, pakai usul_ganti_wifi; jangan pernah bilang sudah diganti — sistem yang meminta konfirmasi kode. Jangan menulis atau menebak password sendiri.

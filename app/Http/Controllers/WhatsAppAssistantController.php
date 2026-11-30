@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AiMemory;
 use App\Services\Ai\GroqClient;
 use App\Services\Ai\WhatsAppAssistant;
 use App\Services\Audit\AuditLogger;
@@ -30,6 +31,7 @@ class WhatsAppAssistantController extends Controller
             'waError' => isset($res['groups']) ? null : ($res['message'] ?? 'Daftar grup tidak bisa diambil dari wa-service.'),
             'selected' => $assistant->groups(),
             'trigger' => $assistant->trigger(),
+            'memories' => AiMemory::latest('id')->get(),
         ]);
     }
 
@@ -64,6 +66,26 @@ class WhatsAppAssistantController extends Controller
         $audit->log('ai.settings_updated', null, ['enabled' => $values['ai_enabled'], 'groups' => count($d['ai_groups'] ?? [])]);
 
         return back()->with('status', 'Pengaturan asisten AI disimpan.');
+    }
+
+    /** Tambah pelajaran (skill) untuk asisten dari web. */
+    public function storeMemory(Request $request, AuditLogger $audit): RedirectResponse
+    {
+        Gate::authorize('manage-settings');
+        $content = $request->validate(['content' => ['required', 'string', 'min:5', 'max:300']])['content'];
+        $memory = AiMemory::firstOrCreate(['content' => trim($content)], ['created_by' => $request->user()->name]);
+        $audit->log('ai.memory_saved', null, ['id' => $memory->id, 'by' => $request->user()->name]);
+
+        return back()->with('status', 'Memori asisten disimpan.');
+    }
+
+    public function destroyMemory(AiMemory $memory, AuditLogger $audit): RedirectResponse
+    {
+        Gate::authorize('manage-settings');
+        $memory->delete();
+        $audit->log('ai.memory_deleted', null, ['id' => $memory->id]);
+
+        return back()->with('status', 'Memori asisten dihapus.');
     }
 
     /** Coba asisten langsung dari halaman ini (tanpa WhatsApp) untuk memastikan key & model jalan. */

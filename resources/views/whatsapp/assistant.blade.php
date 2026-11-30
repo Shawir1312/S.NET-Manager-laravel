@@ -90,6 +90,31 @@
                 @endif
             </form>
         </div>
+        <div class="card shadow-sm mb-4">
+            <div class="card-header fw-semibold"><i class="bi bi-lightbulb me-1"></i>Memori / skill asisten <span class="badge text-bg-secondary">{{ $memories->count() }}</span></div>
+            <div class="card-body small">
+                <p class="text-body-secondary mb-2">Pelajaran yang selalu diikuti AI. Bertambah sendiri saat admin mengoreksi atau bilang <code>{{ $trigger }} ingat …</code> di grup, atau tambahkan di sini.</p>
+                <form method="POST" action="{{ route('whatsapp.assistant.memory.store') }}" class="input-group input-group-sm mb-3">
+                    @csrf
+                    <input class="form-control" name="content" maxlength="300" minlength="5" required placeholder="mis. Paket 20M = profil PROFIL-RUMAHAN, harga 250rb" aria-label="Memori baru">
+                    <button class="btn btn-outline-primary"><i class="bi bi-plus-lg"></i> Tambah</button>
+                </form>
+                <div style="max-height: 320px; overflow:auto;">
+                    @forelse ($memories as $m)
+                        <div class="d-flex align-items-start gap-2 border-bottom py-2">
+                            <span class="text-body-secondary font-monospace">#{{ $m->id }}</span>
+                            <div class="flex-grow-1">{{ $m->content }}<div class="text-body-secondary">{{ $m->created_by }} · {{ $m->created_at?->diffForHumans() }}</div></div>
+                            <form method="POST" action="{{ route('whatsapp.assistant.memory.destroy', $m) }}" onsubmit="return confirm('Hapus memori ini?')">
+                                @csrf @method('DELETE')
+                                <button class="btn btn-sm btn-outline-danger" aria-label="Hapus memori #{{ $m->id }}"><i class="bi bi-trash"></i></button>
+                            </form>
+                        </div>
+                    @empty
+                        <div class="text-body-secondary">Belum ada memori.</div>
+                    @endforelse
+                </div>
+            </div>
+        </div>
         <div class="card border-0 bg-body-tertiary">
             <div class="card-body small">
                 <h6 class="fw-bold"><i class="bi bi-shield-check me-1"></i>Keamanan</h6>
