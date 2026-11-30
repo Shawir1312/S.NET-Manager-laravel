@@ -160,7 +160,7 @@ class WhatsAppAssistant
         // Password ditempel aplikasi langsung (tidak lewat AI) dan dicatat di audit.
         foreach ($this->tools->reveals as $r) {
             $reply .= "\n\n🔑 *WiFi {$r['name']}*".($r['ssid'] ? "\nNama WiFi: {$r['ssid']}" : '')."\nPassword: {$r['password']}";
-            $this->audit->log('ai.wifi_password_shown', PppoeCustomer::find($r['customer_id']), ['group' => $groupJid, 'sender' => $sender]);
+            $this->audit->log('ai.wifi_password_shown', $r['customer_id'] ? PppoeCustomer::find($r['customer_id']) : null, array_filter(['group' => $groupJid, 'sender' => $sender, 'sn' => $r['sn'] ?? null]));
         }
         foreach ($this->tools->proposals as $p) {
             $reply .= "\n\n🔐 *Konfirmasi diperlukan*\n{$p['summary']}\nBalas: *{$this->trigger()} ya {$p['code']}* untuk menjalankan, atau *{$this->trigger()} batal {$p['code']}*. Berlaku ".AssistantTools::PENDING_TTL_MINUTES.' menit.';
@@ -524,6 +524,7 @@ ALUR TAMBAH PELANGGAN (ikuti urutan seperti menu Tambah Pelanggan di web, satu l
    Rumahan: tanyakan data diri (nama lengkap, no HP, alamat), lalu router & paket, harga & tanggal jatuh tempo, nama/password WiFi (opsional) → usul_tambah_pelanggan dengan sn_ont.
    Pilihan router & paket HANYA dari pilihan_router_dan_paket (hasil cek_sn_ont) atau daftar_router_dan_paket — panggil lagi alat itu bila datanya tidak ada di percakapan. DILARANG mengarang nama router, nama paket, atau harga paket (sistem tidak menyimpan harga paket; harga ditanyakan ke pengguna). Router hanya satu → tidak perlu ditanyakan.
 Selama alur, pengguna boleh membalas tanpa kata pemicu; bila pengguna membatalkan, panggil akhiri_alur.
+Pelanggan rumahan & ONT itu terpisah: banyak ONT (mis. hotspot/voucher) tidak punya data pelanggan. Bila cari_pelanggan tidak menemukan nama itu, JANGAN langsung bilang tidak ada — cari juga dengan cari_ont/cari_semua; bila ada ONT yang tag/nama/SSID-nya mirip, tanyakan "Tidak ada pelanggan bernama X, tapi ada ONT X (SN …, online/offline). Apakah ini yang dimaksud?" lalu lanjutkan permintaannya pada ONT itu (mis. lihat_password_wifi dengan sn_ont) setelah dikonfirmasi.
 PENCARIAN: untuk kata kunci umum / jenis data belum jelas pakai cari_semua; untuk pelanggan pakai cari_pelanggan (cocok juga lewat SSID, tag ONT, alamat, catatan, dan tahan typo). Bila hasil punya "catatan" konfirmasi atau skor < 100 atau lebih dari satu kandidat: tampilkan kandidat (nama, username, router, alasan cocok) lalu minta pengguna memilih/mengonfirmasi SEBELUM menjalankan tindakan apa pun. Cek detail lewat alat lain bila perlu (detail_pelanggan, cek_tagihan, cari_ont) agar jawaban lengkap dari data sistem.
 PEMBAYARAN: cari & konfirmasi pelanggannya, panggil cek_tagihan, sebutkan tagihan yang belum dibayar, lalu usul_bayar_tagihan (bulan/nominal/metode dari pengguna bila disebut). Tetap butuh kode konfirmasi; jangan bilang sudah lunas sebelum dikonfirmasi. Untuk rekap bulanan pakai laporan_tagihan.
 VOUCHER: cari_voucher untuk satu kode (masa aktif, sisa waktu), ringkasan_voucher untuk rekap.

@@ -85,8 +85,11 @@ class AssistantTools
                 'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
             ['name' => 'cari_ont', 'description' => 'Cari ONT di GenieACS berdasarkan SN, nama/tag ONT (mis. nama pemilik hotspot), SSID, IP, atau model. Mengembalikan maksimal 10 ONT beserta status online, inform terakhir, IP, redaman RX/TX, SSID, dan pelanggan terkait.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => ['kata_kunci' => $str('SN / nama tag / SSID / IP / model')], 'required' => ['kata_kunci']]],
-            ['name' => 'lihat_password_wifi', 'description' => 'Tampilkan nama & password WiFi pelanggan ke grup admin/teknisi. Password TIDAK dikirim ke kamu; sistem menempelkannya langsung di akhir balasanmu. Pakai ini setiap kali diminta password WiFi.',
-                'parameters' => ['type' => 'OBJECT', 'properties' => ['id' => ['type' => 'INTEGER', 'description' => 'id pelanggan dari cari_pelanggan']], 'required' => ['id']]],
+            ['name' => 'lihat_password_wifi', 'description' => 'Tampilkan nama & password WiFi ke grup admin/teknisi, untuk pelanggan rumahan (id) ATAU ONT mana pun di GenieACS termasuk ONT hotspot yang bukan pelanggan (sn_ont dari cari_ont/cari_semua; password dibaca langsung dari ONT). Password TIDAK dikirim ke kamu; sistem menempelkannya di akhir balasanmu. Pakai ini setiap kali diminta password/kode WiFi.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => [
+                    'id' => ['type' => 'INTEGER', 'description' => 'id pelanggan dari cari_pelanggan (kosongkan bila pakai sn_ont)'],
+                    'sn_ont' => $str('SN ONT dari cari_ont / cari_semua, untuk ONT tanpa data pelanggan'),
+                ]]],
             ['name' => 'cek_kesalahan_sistem', 'description' => 'Diagnosa kesehatan sistem S.NET: router offline, GenieACS tidak terhubung, WhatsApp gateway, queue worker / cron mati, tugas antrean gagal, dan konfigurasi ONT gagal 24 jam terakhir. Pakai untuk "ada error apa", "kenapa sistem bermasalah", "analisa kesalahan".',
                 'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
             ['name' => 'cari_voucher', 'description' => 'Cek voucher hotspot berdasarkan kode (persis atau sebagian): status, paket, harga, router, masa aktif (belum dipakai / aktif sampai kapan & sisa waktu / habis), sesi aktif.',
@@ -156,7 +159,7 @@ class AssistantTools
             'usul_tambah_pelanggan' => $this->proposeCustomer($args, $ctx),
             'usul_setting_hotspot' => $this->proposeHotspot((string) ($args['sn_ont'] ?? ''), (string) ($args['nama'] ?? ''), $args['template_id'] ?? null, $ctx),
             'usul_push_ont_pelanggan' => $this->proposePush((int) ($args['id'] ?? 0), $ctx),
-            'lihat_password_wifi' => $this->revealWifi((int) ($args['id'] ?? 0), $ctx),
+            'lihat_password_wifi' => $this->revealWifi((int) ($args['id'] ?? 0), (string) ($args['sn_ont'] ?? ''), $ctx),
             'usul_ganti_wifi' => $this->proposeWifi((int) ($args['id'] ?? 0), $args['password_baru'] ?? null, $args['nama_wifi_baru'] ?? null, $ctx),
             default => ['error' => "Alat {$name} tidak dikenal."],
         };
@@ -232,8 +235,10 @@ class AssistantTools
             return ['error' => 'Kata kunci terlalu pendek.'];
         }
         $rows = $this->matchCustomers($q);
+        // Tidak ada pelanggan rumahan: tawarkan ONT mirip (ONT hotspot/voucher sering tanpa data pelanggan).
+        $onts = $rows->isEmpty() ? ($this->searchOnt($q)['ont'] ?? []) : [];
 
-        return ['jumlah' => $rows->count(), 'pelanggan' => $rows->map(fn ($m) => [
+        return ($onts ? ['ont_mirip' => $onts, 'catatan' => 'Tidak ada pelanggan rumahan dengan nama ini, tetapi ada ONT yang mirip. Tanyakan ke pengguna apakah ONT ini yang dimaksud, lalu lanjutkan dengan sn_ont-nya.'] : []) + ['jumlah' => $rows->count(), 'pelanggan' => $rows->map(fn ($m) => [
             'id' => $m['c']->id, 'nama' => $m['c']->full_name, 'username' => $m['c']->pppoe_username, 'router' => $m['c']->router?->name,
             'status' => $m['c']->status, 'sn_ont' => $m['c']->ont_sn ?: null, 'skor' => $m['skor'], 'cocok_di' => $m['cocok_di'],
         ])->all()] + $this->confirmNote($rows->pluck('skor')->all());
@@ -845,21 +850,70 @@ class AssistantTools
      * @param  array{group: string, sender: string, can_reveal?: bool}  $ctx
      * @return array<string, mixed>
      */
-    private function revealWifi(int $id, array $ctx): array
+    private function revealWifi(int $id, string $sn, array $ctx): array
     {
         if (! ($ctx['can_reveal'] ?? false)) {
             return ['error' => 'Menampilkan password WiFi tidak diizinkan untuk pengirim ini (hanya nomor admin, atau fitur dimatikan di pengaturan).'];
         }
-        $c = PppoeCustomer::find($id);
-        if (! $c) {
+        $c = $id > 0 ? PppoeCustomer::find($id) : null;
+        if ($id > 0 && ! $c) {
             return ['error' => "Pelanggan id {$id} tidak ditemukan."];
         }
-        if (blank($c->ont_wifi_pass)) {
-            return ['error' => "Password WiFi {$c->full_name} belum tersimpan di S.NET (belum pernah diatur lewat aplikasi)."];
-        }
-        $this->reveals[] = ['customer_id' => $c->id, 'name' => $c->full_name, 'ssid' => $c->ont_wifi_ssid ?: null, 'password' => (string) $c->ont_wifi_pass];
+        if ($c && filled($c->ont_wifi_pass)) {
+            $this->reveals[] = ['customer_id' => $c->id, 'name' => $c->full_name, 'ssid' => $c->ont_wifi_ssid ?: null, 'password' => (string) $c->ont_wifi_pass];
 
-        return ['ditampilkan_sistem' => true, 'nama' => $c->full_name, 'ssid' => $c->ont_wifi_ssid ?: null, 'catatan' => 'Password sudah ditempel sistem di akhir balasan. Jangan menulis ulang atau menebak password.'];
+            return ['ditampilkan_sistem' => true, 'nama' => $c->full_name, 'ssid' => $c->ont_wifi_ssid ?: null, 'catatan' => 'Password sudah ditempel sistem di akhir balasan. Jangan menulis ulang atau menebak password.'];
+        }
+        // Tanpa password tersimpan (atau ONT hotspot tanpa data pelanggan): baca langsung dari ONT di GenieACS.
+        $sn = $sn !== '' ? $sn : (string) $c?->ont_sn;
+        if ($sn === '') {
+            return ['error' => $c ? "Password WiFi {$c->full_name} belum tersimpan di S.NET dan pelanggan ini belum punya SN ONT." : 'Sebutkan id pelanggan atau SN ONT.'];
+        }
+        $device = OntDevice::whereIn('serial_number', SerialNumber::variants($sn))->first();
+        if (! $device) {
+            return ['error' => "ONT {$sn} tidak ditemukan di data GenieACS. Coba cari_ont dulu."];
+        }
+        $wifi = rescue(fn () => $this->wifiFromOnt($device), null, report: false);
+        if ($wifi === null) {
+            return ['error' => "ONT {$device->serial_number} tidak bisa dibaca dari GenieACS sekarang (server/ONT tidak terhubung)."];
+        }
+        if ($wifi === []) {
+            return ['error' => "ONT {$device->serial_number} tidak mengirim password WiFi ke GenieACS (sebagian model menyembunyikannya). Ganti password lewat usul_ganti_wifi bila perlu."];
+        }
+        $snap = (array) $device->parameters_snapshot;
+        $name = $c?->full_name ?? ($snap['acs_tag'] ?? (($snap['tags'] ?? [])[0] ?? null)) ?? $device->serial_number;
+        foreach ($wifi as $w) {
+            $this->reveals[] = ['customer_id' => $c?->id, 'name' => "{$name} ({$device->serial_number})", 'ssid' => $w['ssid'], 'password' => $w['password'], 'sn' => $device->serial_number];
+        }
+
+        return ['ditampilkan_sistem' => true, 'nama' => $name, 'sn' => $device->serial_number, 'ssid' => array_column($wifi, 'ssid'), 'sumber' => 'dibaca langsung dari ONT (GenieACS)',
+            'catatan' => 'Password sudah ditempel sistem di akhir balasan. Jangan menulis ulang atau menebak password.'];
+    }
+
+    /**
+     * SSID aktif & password-nya langsung dari dokumen GenieACS; bila kosong, minta ONT membaca ulang WLAN dulu.
+     *
+     * @return list<array{ssid: ?string, password: string}>
+     */
+    private function wifiFromOnt(OntDevice $device): array
+    {
+        $acs = GenieACSService::forDevice($device);
+        $base = 'InternetGatewayDevice.LANDevice.1.WLANConfiguration';
+        $read = function () use ($acs, $device, $base) {
+            $tree = $acs->getDeviceDetails($device->genieacs_id);
+
+            return collect($tree->instances($base))->map(fn ($i) => [
+                'ssid' => $tree->stringValue("{$base}.{$i}.SSID"),
+                'password' => (string) ($tree->stringValue("{$base}.{$i}.PreSharedKey.1.KeyPassphrase") ?: $tree->stringValue("{$base}.{$i}.KeyPassphrase")),
+            ])->filter(fn ($w) => $w['password'] !== '')->unique(fn ($w) => $w['ssid'].'|'.$w['password'])->values()->all();
+        };
+        $wifi = $read();
+        if ($wifi === []) {
+            $acs->refreshDeviceParameters($device->genieacs_id, $base, 15);
+            $wifi = $read();
+        }
+
+        return $wifi;
     }
 
     public static function pendingKey(string $group, string $code): string

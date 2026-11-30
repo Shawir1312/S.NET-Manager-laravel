@@ -19,12 +19,13 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Tests\Support\FakeMikrotik;
+use Tests\Support\FakesGenieAcs;
 use Tests\TestCase;
 
 /** Alat lanjutan asisten AI: pencarian mirip, tagihan & pembayaran, voucher, memori. */
 class WhatsAppAssistantToolsTest extends TestCase
 {
-    use RefreshDatabase;
+    use FakesGenieAcs, RefreshDatabase;
 
     private const GROUP = '120363000000000001@g.us';
 
@@ -34,10 +35,10 @@ class WhatsAppAssistantToolsTest extends TestCase
     {
         parent::setUp();
         $this->app->instance(MikrotikConnector::class, new FakeMikrotik);
+        Http::preventStrayRequests();
         app(SnetSettings::class)->put('pppoe', [
             'ai_enabled' => '1', 'ai_groq_key' => 'gsk_TESTKEY', 'ai_trigger' => '/ai', 'ai_groups' => json_encode([self::GROUP]), 'ai_admin_numbers' => '',
         ]);
-        Http::fake(['*' => Http::response(['success' => true])]);
     }
 
     private function tools(): AssistantTools
@@ -135,5 +136,32 @@ class WhatsAppAssistantToolsTest extends TestCase
         $this->actingAs($admin)->delete("/whatsapp/asisten-ai/memori/{$memory->id}")->assertRedirect();
         $this->assertModelMissing($memory);
         $this->actingAs(User::factory()->teknisi()->create())->post('/whatsapp/asisten-ai/memori', ['content' => 'coba coba'])->assertForbidden();
+    }
+
+    public function test_wifi_password_of_ont_without_customer_is_read_from_genieacs(): void
+    {
+        $this->useFakeAcsSetting();
+        OntDevice::create(['genieacs_id' => 'FH-HG6243C-FHTT95AFC9D8', 'serial_number' => 'FHTT95AFC9D8', 'last_inform_at' => now(), 'parameters_snapshot' => ['acs_tag' => 'AHWAN', 'ssid_24' => 'S.NET..C']]);
+        $wlan = 'InternetGatewayDevice.LANDevice.1.WLANConfiguration';
+        $doc = ['_id' => 'FH-HG6243C-FHTT95AFC9D8', 'InternetGatewayDevice' => ['LANDevice' => ['1' => ['WLANConfiguration' => [
+            '1' => ['SSID' => ['_value' => 'S.NET..C'], 'PreSharedKey' => ['1' => ['KeyPassphrase' => ['_value' => 'rahasiaAhwan1']]]],
+            '5' => ['SSID' => ['_value' => 'S.NET..C-5G'], 'PreSharedKey' => ['1' => ['KeyPassphrase' => ['_value' => '']]]],
+        ]]]]];
+        Http::fake(['*/devices/*' => Http::response([$doc]), '*' => Http::response(['success' => true])]);
+
+        // Tidak ada pelanggan "ahwan" → ONT mirip ditawarkan untuk dikonfirmasi.
+        $search = $this->tools()->call('cari_pelanggan', ['kata_kunci' => 'ahwan'], $this->ctx);
+        $this->assertSame([], $search['pelanggan']);
+        $this->assertSame('FHTT95AFC9D8', $search['ont_mirip'][0]['sn']);
+        $this->assertStringContainsString('apakah ONT ini yang dimaksud', $search['catatan']);
+
+        $tools = $this->tools();
+        $r = $tools->call('lihat_password_wifi', ['sn_ont' => 'FHTT95AFC9D8'], $this->ctx + ['can_reveal' => true]);
+        $this->assertTrue($r['ditampilkan_sistem']);
+        $this->assertStringNotContainsString('rahasiaAhwan1', json_encode($r), 'password tidak dikirim ke AI');
+        $this->assertSame([['S.NET..C', 'rahasiaAhwan1']], array_map(fn ($x) => [$x['ssid'], $x['password']], $tools->reveals), 'SSID tanpa password dilewati');
+        $this->assertSame('AHWAN (FHTT95AFC9D8)', $tools->reveals[0]['name']);
+
+        $this->assertStringContainsString('tidak diizinkan', $this->tools()->call('lihat_password_wifi', ['sn_ont' => 'FHTT95AFC9D8'], $this->ctx + ['can_reveal' => false])['error']);
     }
 }
