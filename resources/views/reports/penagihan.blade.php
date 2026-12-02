@@ -138,21 +138,25 @@
                     </div>
                     
                     <div class="row g-2 mt-2 pt-2 border-top border-success-subtle text-dark" style="font-size:0.8rem;">
-                        <div class="col-sm-6 col-md-3">
+                        <div class="col-sm-6 col-md">
                             <span class="text-muted d-block" style="font-size:0.7rem; text-transform:uppercase;">Tagih Terakhir</span>
                             <span class="fw-bold" id="resellerLastBilled">-</span>
                         </div>
-                        <div class="col-sm-6 col-md-3">
+                        <div class="col-sm-6 col-md">
                             <span class="text-muted d-block" style="font-size:0.7rem; text-transform:uppercase;">Voucher Laku Baru</span>
                             <span class="fw-bold text-primary" id="resellerVcrBaru">0 vcr</span>
                         </div>
-                        <div class="col-sm-6 col-md-3">
+                        <div class="col-sm-6 col-md">
                             <span class="text-muted d-block" style="font-size:0.7rem; text-transform:uppercase;">Sisa/Tunggakan Lalu</span>
                             <span class="fw-bold" id="resellerSisaPrev">0 vcr</span>
                         </div>
-                        <div class="col-sm-6 col-md-3">
+                        <div class="col-sm-6 col-md">
                             <span class="text-muted d-block" style="font-size:0.7rem; text-transform:uppercase;">Total Target Tagih</span>
                             <span class="fw-bold text-success" id="resellerTargetTotal">0 vcr</span>
+                        </div>
+                        <div class="col-sm-6 col-md">
+                            <span class="text-muted d-block" style="font-size:0.7rem; text-transform:uppercase;">Sisa Stok di Reseller</span>
+                            <span class="fw-bold" id="resellerStock">0 vcr</span>
                         </div>
                     </div>
 
@@ -164,6 +168,12 @@
                             </label>
                         </div>
                     </div>
+                    @can('manage-settings')
+                    <div class="mt-2 pt-2 border-top border-success-subtle">
+                        <button type="button" class="btn btn-sm btn-outline-dark" id="btnTutupBuku"><i class="bi bi-journal-check me-1"></i>Tutup buku reseller ini</button>
+                        <span class="text-muted small ms-1">Tunggakan lama dianggap selesai, tagihan mulai dari 0. Riwayat tetap tersimpan.</span>
+                    </div>
+                    @endcan
                 </div>
             </div>
 
@@ -180,6 +190,7 @@
                         <input type="text" id="catatan" class="form-control" name="catatan" placeholder="Keterangan penagihan...">
                     </div>
                 </div>
+                @include('hotspot._claims', ['id' => 'tagih'])
             </div>
 
             <!-- Result Box -->
@@ -211,6 +222,12 @@
                 <i class="bi bi-send-fill me-2"></i> KIRIM LAPORAN
             </button>
         </form>
+        @can('manage-settings')
+        <form id="formTutupBuku" method="POST" action="{{ route('reports.penagihan.close') }}" class="d-none">
+            @csrf
+            <input type="hidden" name="router_id"><input type="hidden" name="profile_id"><input type="hidden" name="alasan">
+        </form>
+        @endcan
     </div>
 </div>
 
@@ -257,6 +274,7 @@
                         <td class="text-success fw-bold">{!! format_price((float)$h['pendapatan_bersih']) !!}</td>
                         <td>
                             <div class="fw-bold text-primary">Est: {!! $h['estimasi_voucher'] !!} / Laku: {!! $h['voucher_aktual'] !!}</div>
+                            @if (($h['voucher_rusak'] ?? 0) > 0)<div class="small text-warning-emphasis"><i class="bi bi-exclamation-octagon"></i> {{ $h['voucher_rusak'] }} rusak dikeluarkan</div>@endif
                         </td>
                         <td>
                             @if ($h['status_kecocokan'] === 'sesuai')
@@ -420,6 +438,7 @@ selectProfile.addEventListener('change', function() {
             
             if (checkIgnorePrevious) checkIgnorePrevious.checked = false;
             
+            document.getElementById('resellerStock').textContent = (parseInt(selectedProfile.stok) || 0) + ' vcr';
             const targetTotal = parseInt(selectedProfile.voucher_aktual) || 0;
             document.getElementById('resellerTargetTotal').textContent = targetTotal + ' vcr';
 
@@ -439,8 +458,22 @@ selectProfile.addEventListener('change', function() {
 
 inputTotal.addEventListener('input', calculate);
 
+// Klaim voucher rusak: yang disetujui mengurangi target tagihan.
+let rusakDisetujui = 0;
+window.VoucherClaims.attach(document.querySelector('#formPenagihan [data-claims]'), document.getElementById('formPenagihan'),
+    () => ({ profile_id: selectProfile.value, router_id: selectRouter.value }), n => { rusakDisetujui = n; calculate(); });
+
+document.getElementById('btnTutupBuku')?.addEventListener('click', () => {
+    if (!selectedProfile) return;
+    const alasan = prompt(`Tutup buku ${selectedProfile.name}? Tunggakan lama dianggap selesai dan tagihan dimulai dari 0.\n\nTulis alasannya (mis. "sudah lunas s/d 26/11, dicek owner"):`);
+    if (!alasan || alasan.trim().length < 5) return;
+    const f = document.getElementById('formTutupBuku');
+    f.router_id.value = selectRouter.value; f.profile_id.value = selectProfile.value; f.alasan.value = alasan.trim();
+    f.submit();
+});
+
 function calculate() {
-    if(!selectedProfile || !inputTotal.value) {
+    if(!selectedProfile || inputTotal.value === '') {
         resTotal.textContent = 'Rp 0';
         resBagian.textContent = 'Rp 0';
         resBersih.textContent = 'Rp 0';
@@ -467,7 +500,7 @@ function calculate() {
             vcrBaru = 0;
         }
     }
-    const unbilled = Math.max(0, vcrBaru + sisaPrev);
+    const unbilled = Math.max(0, vcrBaru + sisaPrev - rusakDisetujui);
     
     const elTargetTotal = document.getElementById('resellerTargetTotal');
     if (elTargetTotal) {
@@ -513,7 +546,7 @@ function calculate() {
     
     resLabelPercent.textContent = percent;
     
-    btnSubmit.disabled = total <= 0;
+    btnSubmit.disabled = inputTotal.value === '';
 }
 </script>
 

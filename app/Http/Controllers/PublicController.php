@@ -89,7 +89,7 @@ class PublicController extends Controller
             $new->update(['status' => 'active', 'used_at' => now(), 'expired_at' => now()->addSeconds(VoucherService::seconds((int) $p->validity_value, $p->validity_unit))]);
             // Dulu voucher hasil perpanjangan tidak pernah tercatat sebagai penjualan.
             if ($p->include_in_sales && ! SalesLog::where('voucher_id', $new->id)->exists()) {
-                SalesLog::create(['voucher_id' => $new->id, 'voucher_username' => $new->username, 'profile_id' => $p->id, 'profile_name' => $p->name, 'router_id' => $new->router_id, 'price' => $p->price, 'sold_at' => now()]);
+                SalesLog::create(['voucher_id' => $new->id, 'voucher_username' => $new->username, 'profile_id' => $p->id, 'profile_name' => $p->name, 'router_id' => $new->router_id, 'sold_by' => $new->generated_by, 'price' => $p->price, 'sold_at' => now()]);
             }
             $vouchers->retire($old, 'expired');
         });

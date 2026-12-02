@@ -10,7 +10,7 @@ class Penagihan extends Model
     protected $table = 'penagihan';
 
     /** @var list<string> */
-    protected $fillable = ['router_id', 'profile_id', 'total_pendapatan', 'bagian_reseller', 'pendapatan_bersih', 'estimasi_voucher', 'voucher_aktual', 'status_kecocokan', 'catatan', 'ditagih_oleh', 'tanggal'];
+    protected $fillable = ['router_id', 'profile_id', 'total_pendapatan', 'bagian_reseller', 'pendapatan_bersih', 'estimasi_voucher', 'voucher_aktual', 'voucher_rusak', 'status_kecocokan', 'catatan', 'ditagih_oleh', 'tanggal'];
 
     /** @return array<string, string> */
     protected function casts(): array

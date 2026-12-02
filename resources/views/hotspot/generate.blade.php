@@ -24,6 +24,8 @@
             <div class="card-body">
                 <form method="POST" action="{{ route('vouchers.store') }}" id="genForm" autocomplete="off">
                     @csrf
+                    <input type="hidden" name="total_pendapatan" id="hid_total" value="{{ old('total_pendapatan') }}">
+                    <input type="hidden" name="catatan_tagih" id="hid_catatan" value="{{ old('catatan_tagih') }}">
 
                     <div class="row g-3">
                         <div class="col-md-6">
@@ -35,10 +37,10 @@
 
                         <div class="col-md-12">
                             <label class="form-label">Cabang / Router <span class="text-danger">*</span></label>
-                            <select class="form-select" id="filter_router_id" required>
+                            <select class="form-select" name="router_id" id="filter_router_id" required>
                                 <option value="">— Pilih Cabang / Router —</option>
                                 @foreach ($all_routers as $r)
-                                <option value="{!! $r['id'] !!}">{{ $r['name'] }}</option>
+                                <option value="{!! $r['id'] !!}" @selected((int) old('router_id') === (int) $r['id'])>{{ $r['name'] }}</option>
                                 @endforeach
                             </select>
                         </div>
@@ -170,8 +172,89 @@
     </div>
 </div>
 
+<!-- Pop-up penghasilan voucher sebelumnya (reseller) -->
+<div class="modal fade" id="billModal" tabindex="-1" aria-labelledby="billModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="billModalTitle"><i class="bi bi-cash-coin me-1"></i> Penghasilan Voucher Sebelumnya</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-2"><strong id="bm_reseller"></strong> · <span id="bm_router"></span><div class="text-muted small">Ditagih terakhir: <span id="bm_last"></span></div></div>
+                <table class="table table-sm mb-3">
+                    <tr><th>Voucher laku sejak ditagih terakhir</th><td class="text-end" id="bm_sold"></td></tr>
+                    <tr><th>Tunggakan (+) / lebih (−) sebelumnya</th><td class="text-end" id="bm_carry"></td></tr>
+                    <tr class="table-primary"><th>Yang harus ditagih</th><td class="text-end fw-bold" id="bm_target"></td></tr>
+                    <tr><th>Sisa stok belum terjual</th><td class="text-end" id="bm_stock"></td></tr>
+                </table>
+                @include('hotspot._claims', ['id' => 'gen'])
+                <div class="mb-3"></div>
+                <label class="form-label fw-semibold" for="bm_amount">Uang diterima dari reseller (total kotor, sebelum dipotong bagian reseller) <span class="text-danger" id="bm_req">*</span></label>
+                <input type="number" class="form-control form-control-lg fw-bold" id="bm_amount" min="0" step="1" inputmode="numeric" placeholder="Contoh: 150000">
+                <div class="small mt-2" id="bm_calc"></div>
+                <input type="text" class="form-control form-control-sm mt-2" id="bm_note" maxlength="500" placeholder="Catatan (opsional)" aria-label="Catatan penagihan">
+                <div class="text-danger small mt-2 d-none" id="bm_err">Wajib diisi (isi 0 bila tidak ada uang).</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Batal</button>
+                <button type="button" class="btn btn-outline-primary d-none" id="bm_skip">Lewati</button>
+                <button type="button" class="btn btn-primary" id="bm_ok"><i class="bi bi-check2-circle me-1"></i>Simpan &amp; Generate</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script>
 (function() {
+// Sebelum generate voucher reseller: tampilkan penghasilan voucher sebelumnya & catat uangnya (penagihan).
+const form = document.getElementById('genForm');
+const rupiah = n => 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID');
+let billingConfirmed = false;
+form?.addEventListener('submit', async function (e) {
+    if (billingConfirmed) return;
+    e.preventDefault();
+    const params = new URLSearchParams({ profile_id: document.getElementById('profile_id').value, router_id: document.getElementById('filter_router_id').value });
+    let s = { is_reseller: false };
+    try { s = await (await fetch(@json(route('vouchers.billing-summary')) + '?' + params, { headers: { Accept: 'application/json' } })).json(); } catch (err) {}
+    if (!s.is_reseller || (!s.required && s.target <= 0 && s.stock <= 0)) { billingConfirmed = true; form.submit(); return; }
+
+    const el = id => document.getElementById(id);
+    el('bm_reseller').textContent = s.reseller; el('bm_router').textContent = s.router; el('bm_last').textContent = s.last_billed || 'Belum pernah';
+    el('bm_sold').textContent = `${s.sold} voucher = ${rupiah(s.sold_value)}`;
+    el('bm_carry').textContent = `${s.carry} voucher = ${rupiah(s.carry * s.price)}`;
+    let rusak = 0;
+    const showTarget = () => {
+        const t = Math.max(0, s.target - rusak);
+        el('bm_target').innerHTML = `${t} voucher = ${rupiah(s.target_value - rusak * s.price)}` + (rusak ? ` <span class="badge bg-warning text-dark">−${rusak} rusak</span>` : '');
+        return t;
+    };
+    showTarget();
+    window.VoucherClaims.attach(el('billModal').querySelector('[data-claims]'), form,
+        () => ({ profile_id: document.getElementById('profile_id').value, router_id: document.getElementById('filter_router_id').value }),
+        n => { rusak = n; showTarget(); calc(); });
+    el('bm_stock').textContent = `${s.stock} voucher`;
+    el('bm_req').classList.toggle('d-none', !s.required);
+    el('bm_skip').classList.toggle('d-none', s.required);
+    el('bm_amount').value = el('hid_total').value;
+    const calc = () => {
+        const a = Number(el('bm_amount').value) || 0, est = s.price > 0 ? Math.floor(a / s.price) : 0, share = a * s.percent / 100;
+        const diff = est - Math.max(0, s.target - rusak);
+        el('bm_calc').innerHTML = `Bagian reseller (${s.percent}%): <b>${rupiah(share)}</b> · Bersih: <b class="text-success">${rupiah(a - share)}</b><br>`
+            + `Setara ${est} voucher → ` + (diff === 0 ? '<span class="badge bg-success">Sesuai</span>' : diff < 0 ? `<span class="badge bg-danger">Tekor ${-diff} voucher</span>` : `<span class="badge bg-info">Lebih ${diff} voucher</span>`);
+    };
+    el('bm_amount').oninput = calc; calc();
+    const modal = bootstrap.Modal.getOrCreateInstance(el('billModal'));
+    el('bm_ok').onclick = () => {
+        if (el('bm_amount').value === '' && s.required) { el('bm_err').classList.remove('d-none'); return; }
+        el('hid_total').value = el('bm_amount').value; el('hid_catatan').value = el('bm_note').value;
+        billingConfirmed = true; modal.hide(); window.showLoader?.(); form.submit();
+    };
+    el('bm_skip').onclick = () => { el('hid_total').value = ''; billingConfirmed = true; modal.hide(); window.showLoader?.(); form.submit(); };
+    window.hideLoader?.();
+    modal.show();
+});
+
 // Update qty label
 const qtyInput = document.getElementById('qty');
 const qtyLabel = document.getElementById('qty-label');

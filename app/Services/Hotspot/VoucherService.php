@@ -55,7 +55,7 @@ class VoucherService
      * @param  'vc'|'up'  $mode  vc = username sama dengan password
      * @return array{batch_id: string, count: int}
      */
-    public function generate(HotspotProfile $profile, int $qty, string $mode, int $length, string $type, string $prefix, User $by): array
+    public function generate(HotspotProfile $profile, int $qty, string $mode, int $length, string $type, string $prefix, User $by, ?int $routerId = null): array
     {
         $batch = now()->format('ymdHis').'-'.Str::upper(Str::random(4));
         $codes = [];
@@ -66,9 +66,11 @@ class VoucherService
             }
         }
 
-        DB::transaction(function () use ($codes, $profile, $batch, $by) {
+        // Profil "semua cabang": simpan cabang yang dipilih saat generate agar penjualan & penagihan per cabang tidak tercampur.
+        $routerId = $profile->router_id ?? $routerId;
+        DB::transaction(function () use ($codes, $profile, $batch, $by, $routerId) {
             foreach ($codes as $u => $p) {
-                Voucher::create(['username' => $u, 'password' => $p, 'profile_id' => $profile->id, 'router_id' => $profile->router_id,
+                Voucher::create(['username' => $u, 'password' => $p, 'profile_id' => $profile->id, 'router_id' => $routerId,
                     'batch_id' => $batch, 'status' => 'unused', 'generated_by' => $by->id]);
                 $this->writeRadius($u, $p, $profile);
             }
@@ -127,7 +129,7 @@ class VoucherService
                 $v->update(['status' => 'active', 'used_at' => $used, 'expired_at' => $used->copy()->addSeconds(self::seconds((int) $v->profile->validity_value, $v->profile->validity_unit))]);
                 if ($v->profile->include_in_sales && ! SalesLog::where('voucher_id', $v->id)->exists()) {
                     SalesLog::create(['voucher_id' => $v->id, 'voucher_username' => $v->username, 'profile_id' => $v->profile_id, 'profile_name' => $v->profile->name,
-                        'router_id' => $v->router_id, 'price' => $v->profile->price, 'sold_at' => $used]);
+                        'router_id' => $v->router_id, 'sold_by' => $v->generated_by, 'price' => $v->profile->price, 'sold_at' => $used]);
                 }
             });
         }

@@ -73,7 +73,7 @@ class ReportController extends Controller
                 ->whereHas('profile', fn ($q) => $q->where('include_in_sales', true))
                 ->each(function (Voucher $v) use (&$n) {
                     SalesLog::create(['voucher_id' => $v->id, 'voucher_username' => $v->username, 'profile_id' => $v->profile_id, 'profile_name' => $v->profile->name,
-                        'router_id' => $v->router_id, 'price' => $v->profile->price, 'sold_at' => $v->used_at]);
+                        'router_id' => $v->router_id, 'sold_by' => $v->generated_by, 'price' => $v->profile->price, 'sold_at' => $v->used_at]);
                     $n++;
                 });
 
@@ -255,7 +255,7 @@ class ReportController extends Controller
                 return ['id' => $p->id, 'name' => $p->name, 'reseller_percent' => (float) $p->reseller_percent, 'price' => (float) $p->price,
                     'router_id' => $p->router_id, 'router_name' => $p->router?->name,
                     'last_billed_date' => $s['last']?->created_at?->format('d/m/Y H:i') ?? 'Belum Pernah', 'last_status' => $s['last']?->status_kecocokan,
-                    'vcr_baru' => $s['new_vouchers'], 'sisa_sebelumnya' => $s['carry'], 'voucher_aktual' => $s['actual'],
+                    'vcr_baru' => $s['new_vouchers'], 'sisa_sebelumnya' => $s['carry'], 'voucher_aktual' => $s['actual'], 'stok' => $s['stock'],
                     'tekor_count' => Penagihan::where('router_id', $router->id)->where('profile_id', $p->id)->where('status_kecocokan', 'tekor')->count()];
             }));
     }
@@ -310,10 +310,27 @@ class ReportController extends Controller
         Gate::authorize('operate');
         $d = $request->validate([
             'router_id' => ['required', 'exists:routers,id'], 'profile_id' => ['required', 'exists:profiles,id'],
-            'total_pendapatan' => ['required', 'numeric', 'min:1'], 'catatan' => ['nullable', 'string', 'max:500'],
+            'total_pendapatan' => ['required', 'numeric', 'min:0'], 'catatan' => ['nullable', 'string', 'max:500'],
+            'rusak_setuju' => ['array', 'max:200'], 'rusak_setuju.*' => ['string', 'max:64'],
+            'rusak_tolak' => ['array', 'max:200'], 'rusak_tolak.*' => ['string', 'max:64'],
         ]);
-        $p = $billing->record(Router::findOrFail($d['router_id']), HotspotProfile::findOrFail($d['profile_id']), (float) $d['total_pendapatan'], $request->user(), $d['catatan'] ?? '', $request->boolean('ignore_previous'));
+        $p = $billing->record(Router::findOrFail($d['router_id']), HotspotProfile::findOrFail($d['profile_id']), (float) $d['total_pendapatan'], $request->user(), $d['catatan'] ?? '',
+            $request->boolean('ignore_previous'), $d['rusak_setuju'] ?? [], $d['rusak_tolak'] ?? []);
 
-        return back()->with('status', "Penagihan dicatat: {$p->status_kecocokan} (estimasi {$p->estimasi_voucher}, aktual {$p->voucher_aktual} voucher).");
+        return back()->with('status', "Penagihan dicatat: {$p->status_kecocokan} (estimasi {$p->estimasi_voucher}, aktual {$p->voucher_aktual} voucher".($p->voucher_rusak ? ", {$p->voucher_rusak} rusak dikeluarkan" : '').').');
+    }
+
+    /** Tutup buku satu reseller (admin): tunggakan lama dianggap selesai, tagihan dimulai dari 0. */
+    public function penagihanClose(Request $request, ResellerBilling $billing): RedirectResponse
+    {
+        Gate::authorize('manage-settings');
+        $d = $request->validate([
+            'router_id' => ['required', 'exists:routers,id'], 'profile_id' => ['required', 'exists:profiles,id'],
+            'alasan' => ['required', 'string', 'min:5', 'max:300'],
+        ], [], ['alasan' => 'alasan tutup buku']);
+        $profile = HotspotProfile::findOrFail($d['profile_id']);
+        $billing->closeBook(Router::findOrFail($d['router_id']), $profile, $request->user(), $d['alasan']);
+
+        return back()->with('status', "Tutup buku {$profile->name}: tagihan dimulai dari 0 lagi.");
     }
 }

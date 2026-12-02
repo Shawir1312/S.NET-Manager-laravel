@@ -5,7 +5,9 @@ namespace App\Http\Controllers;
 use App\Models\HotspotProfile;
 use App\Models\Router;
 use App\Models\Voucher;
+use App\Services\Hotspot\ResellerBilling;
 use App\Services\Hotspot\VoucherService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -59,7 +61,53 @@ class VoucherController extends Controller
         ]);
     }
 
-    public function store(Request $request): RedirectResponse
+    /**
+     * Ringkasan penghasilan voucher reseller sejak penagihan terakhir, untuk pop-up sebelum generate.
+     * Wajib diisi (required) bila petugas bukan admin dan masih ada voucher laku yang belum ditagih.
+     */
+    public function billingSummary(Request $request, ResellerBilling $billing): JsonResponse
+    {
+        Gate::authorize('operate');
+        $profile = HotspotProfile::findOrFail($request->integer('profile_id'));
+        $router = $this->billingRouter($profile, $request->integer('router_id'));
+        if (! $router || (float) $profile->reseller_percent <= 0) {
+            return response()->json(['is_reseller' => false]);
+        }
+        $s = $billing->summary($router, $profile);
+
+        return response()->json([
+            'is_reseller' => true, 'required' => $this->mustReport($request, $s), 'reseller' => $profile->name, 'router' => $router->name,
+            'price' => (float) $profile->price, 'percent' => (float) $profile->reseller_percent,
+            'last_billed' => $s['last']?->created_at?->format('d/m/Y H:i'), 'sold' => $s['new_vouchers'], 'sold_value' => $s['new_value'],
+            'carry' => $s['carry'], 'target' => $s['actual'], 'target_value' => $s['target_value'], 'stock' => $s['stock'],
+        ]);
+    }
+
+    /** Bukti pemakaian voucher yang diklaim rusak oleh reseller (dari RADIUS). */
+    public function claimCheck(Request $request, ResellerBilling $billing): JsonResponse
+    {
+        Gate::authorize('operate');
+        $profile = HotspotProfile::findOrFail($request->integer('profile_id'));
+        $router = $this->billingRouter($profile, $request->integer('router_id'));
+        abort_unless($router, 422, 'Pilih cabang terlebih dahulu.');
+        $codes = preg_split('/[\s,;]+/', (string) $request->query('codes'), -1, PREG_SPLIT_NO_EMPTY);
+
+        return response()->json($billing->checkClaims($router, $profile, array_slice($codes, 0, 200)));
+    }
+
+    /** Cabang untuk penagihan: cabang profil, atau cabang yang dipilih di form bila profil untuk semua cabang. */
+    private function billingRouter(HotspotProfile $profile, int $routerId): ?Router
+    {
+        return $profile->router_id ? Router::find($profile->router_id) : ($routerId ? Router::find($routerId) : null);
+    }
+
+    /** Operator/teknisi wajib melaporkan uang penjualan bila masih ada voucher laku / tunggakan yang belum ditagih. */
+    private function mustReport(Request $request, array $summary): bool
+    {
+        return ! $request->user()->can('manage-settings') && $summary['actual'] > 0;
+    }
+
+    public function store(Request $request, ResellerBilling $billing): RedirectResponse
     {
         Gate::authorize('operate');
         $d = $request->validate([
@@ -69,11 +117,35 @@ class VoucherController extends Controller
             'char_length' => ['required', 'integer', 'between:4,16'],
             'char_type' => ['required', 'in:'.implode(',', array_keys(VoucherService::CHARSETS))],
             'prefix' => ['nullable', 'string', 'max:10', 'regex:/^[A-Za-z0-9_\-]*$/'],
-        ]);
+            'router_id' => ['nullable', 'integer', 'exists:routers,id'],
+            'total_pendapatan' => ['nullable', 'numeric', 'min:0'],
+            'catatan_tagih' => ['nullable', 'string', 'max:500'],
+            'rusak_setuju' => ['array', 'max:200'], 'rusak_setuju.*' => ['string', 'max:64'],
+            'rusak_tolak' => ['array', 'max:200'], 'rusak_tolak.*' => ['string', 'max:64'],
+        ], [], ['total_pendapatan' => 'uang hasil penjualan voucher sebelumnya']);
         $profile = HotspotProfile::where('is_active', true)->findOrFail($d['profile_id']);
-        $r = $this->vouchers->generate($profile, $d['qty'], $d['user_mode'], $d['char_length'], $d['char_type'], $d['prefix'] ?? '', $request->user());
 
-        return redirect()->route('vouchers.print', ['batch_id' => $r['batch_id']])->with('status', "{$r['count']} voucher dibuat (batch {$r['batch_id']}).");
+        // Reseller: uang penjualan voucher sebelumnya ditagih dulu (dicatat sebagai penagihan), baru voucher baru dibuat.
+        $billed = null;
+        $router = $this->billingRouter($profile, (int) ($d['router_id'] ?? 0));
+        if ($router && (float) $profile->reseller_percent > 0) {
+            $summary = $billing->summary($router, $profile);
+            if ($this->mustReport($request, $summary) && ! isset($d['total_pendapatan'])) {
+                return back()->withInput()->withErrors(['total_pendapatan' => "Isi dulu uang hasil penjualan voucher {$profile->name} sebelumnya ({$summary['actual']} voucher laku belum ditagih)."]);
+            }
+            if (isset($d['total_pendapatan']) && ($summary['actual'] > 0 || $d['total_pendapatan'] > 0)) {
+                $billed = $billing->record($router, $profile, (float) $d['total_pendapatan'], $request->user(), $d['catatan_tagih'] ?? 'Ditagih saat generate voucher baru',
+                    approved: $d['rusak_setuju'] ?? [], rejected: $d['rusak_tolak'] ?? []);
+            }
+        }
+
+        $r = $this->vouchers->generate($profile, $d['qty'], $d['user_mode'], $d['char_length'], $d['char_type'], $d['prefix'] ?? '', $request->user(), $router?->id);
+        $status = "{$r['count']} voucher dibuat (batch {$r['batch_id']}).".($billed
+            ? ' Penagihan dicatat: '.format_price((float) $billed->total_pendapatan)." — {$billed->status_kecocokan} (estimasi {$billed->estimasi_voucher}, laku {$billed->voucher_aktual} voucher"
+                .($billed->voucher_rusak ? ", {$billed->voucher_rusak} rusak dikeluarkan" : '').').'
+            : '');
+
+        return redirect()->route('vouchers.print', ['batch_id' => $r['batch_id']])->with('status', $status);
     }
 
     public function print(Request $request): View|RedirectResponse

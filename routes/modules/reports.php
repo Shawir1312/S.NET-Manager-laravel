@@ -12,6 +12,7 @@ Route::get('/reports/usage/export', [ReportController::class, 'usageExport'])->n
 Route::delete('/reports/usage', [ReportController::class, 'usageDestroy'])->name('reports.usage.destroy');
 Route::get('/reports/penagihan', [ReportController::class, 'penagihan'])->name('reports.penagihan');
 Route::post('/reports/penagihan', [ReportController::class, 'penagihanStore'])->name('reports.penagihan.store');
+Route::post('/reports/penagihan/tutup-buku', [ReportController::class, 'penagihanClose'])->name('reports.penagihan.close');
 Route::get('/reports/penagihan/resellers', [ReportController::class, 'penagihanResellers'])->name('reports.penagihan.resellers');
 Route::get('/reports/penagihan/export', [ReportController::class, 'penagihanExport'])->name('reports.penagihan.export');
 Route::post('/reports/penagihan/baseline', [ReportController::class, 'penagihanBaseline'])->name('reports.penagihan.baseline');
