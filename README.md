@@ -1,60 +1,164 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# S.NET MANAGER
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Aplikasi manajemen ISP / RT-RW Net berbasis web untuk jaringan **S.NET**: pelanggan rumahan PPPoE, voucher hotspot, konfigurasi ONT otomatis lewat GenieACS (TR-069), MikroTik + FreeRADIUS, VPN WireGuard, peta jaringan, penagihan reseller, notifikasi WhatsApp, dan asisten AI di grup WhatsApp.
 
-## About Laravel
+Dibuat oleh **MUSAWIR ODEGOA**.
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+---
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+## Fitur
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+### Pelanggan rumahan (PPPoE)
+- **Tambah pelanggan lewat scan SN / barcode ONT**: cek ONT di GenieACS, buat akun PPPoE di MikroTik + RADIUS, lalu konfigurasi ONT otomatis.
+- Daftar pelanggan dengan status online/offline realtime, isolir otomatis saat menunggak, dan buka isolir setelah bayar.
+- **Paket PPPoE** dibaca langsung dari profil PPP MikroTik tiap router.
+- **Riwayat pembayaran**: catat bayar tunai/transfer, kwitansi via WhatsApp, dan pembayaran online (payment gateway).
 
-## Learning Laravel
+### ONT & GenieACS
+- **Monitor ONT**: status online, inform terakhir, redaman RX/TX, dan SSID dari satu atau beberapa server GenieACS, diperbarui otomatis.
+- **Config ONT otomatis & manual** (WAN PPPoE/bridge, VLAN, binding port, SSID) untuk FiberHome, ZTE, dan Huawei, berbasis template.
+- **Setting ONT hotspot** dengan template, plus tag nama pemilik di GenieACS.
+- Setiap konfigurasi dicatat di riwayat (timeline, backup nilai lama, rollback).
+- Tetap jalan bila ACS diakses lewat VPN/WireGuard: ONT yang lambat merespons ditunggu sampai inform berikutnya.
+- Mode **simulasi** dan **produksi** (`PROVISIONING_MODE`).
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+### Voucher hotspot & reseller
+- Generate voucher massal langsung ke FreeRADIUS, cetak voucher, paket hotspot (durasi, kuota, kecepatan, harga).
+- Penjualan tercatat saat voucher pertama kali dipakai, atas nama petugas pembuatnya.
+- **Penagihan reseller**:
+  - Saat operator/teknisi generate voucher baru, muncul pop-up penghasilan voucher sebelumnya dan uangnya wajib diisi.
+  - Selisih **sesuai / tekor / lebih** dibawa ke penagihan berikutnya.
+  - **Klaim voucher rusak** dengan bukti pemakaian dari RADIUS (login, lama, data, perangkat). Klaim yang disetujui dikeluarkan dari tagihan.
+  - **Tutup buku** per reseller untuk admin.
+- Laporan penjualan hotspot dan pemakaian data.
 
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+### Jaringan
+- **Peta jaringan**: server/OLT → splitter → ODC → ODP → pelanggan, dengan jalur kabel yang bisa digeser atau mengikuti jalan, dan peta satelit.
+- **Router / NAS** MikroTik dengan status online realtime.
+- **VPN WireGuard** untuk menghubungkan router dan server, termasuk port forwarding.
 
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
+### WhatsApp & Asisten AI
+- Notifikasi WhatsApp lewat gateway bawaan (`wa-service`, Baileys): tagihan, kwitansi, selamat datang.
+- **Asisten AI WhatsApp (Groq)** di grup yang ditandai:
+  - Cek pelanggan & ONT dengan pencarian mirip (nama, SSID, tag ONT, tahan typo), ringkasan jaringan, dan analisa gangguan.
+  - Baca SN dari foto barcode/QR.
+  - Tambah/hapus pelanggan, setting ONT, ganti WiFi, dan catat pembayaran. Semua perubahan lewat kode konfirmasi.
+  - Lihat password WiFi (khusus admin), cek tagihan & voucher.
+  - Memori/skill yang bisa diajari admin.
 
-## Agentic Development
+### Administrasi
+- Kelola admin (Administrator, Operator, Viewer), audit log, backup/restore, status sistem, pengaturan GenieACS, dan pengaturan umum.
 
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+---
+
+## Teknologi
+
+| Bagian | Teknologi |
+|---|---|
+| Aplikasi | PHP 8.3, Laravel 13, Blade, Bootstrap 5 |
+| Database | MySQL / MariaDB (SQLite untuk pengembangan & tes) |
+| Autentikasi hotspot/PPPoE | FreeRADIUS |
+| Router | MikroTik RouterOS API |
+| ONT | GenieACS NBI (TR-069) |
+| VPN | WireGuard |
+| WhatsApp gateway | Node.js (`wa-service`, Baileys, zxing-wasm) |
+| AI | Groq API |
+| Peta | Leaflet |
+
+---
+
+## Instalasi di server (Ubuntu 20.04+ / Debian 11+)
+
+1. Salin kode ke server, misalnya `/www/wwwroot/nama-domain`.
+2. Jalankan pemasang otomatis **sekali** sebagai root:
+   ```bash
+   sudo bash scripts/setup-server.sh all
+   ```
+   Skrip ini memasang web server, PHP 8.3, Composer, MySQL, FreeRADIUS, WireGuard, layanan WhatsApp, queue worker, dan cron, serta perintah singkat `s`.
+3. Buka `https://domain-anda/install.php` untuk menyelesaikan instalasi lewat browser (database, akun admin).
+4. Atur GenieACS, router MikroTik, dan WhatsApp dari menu **Administrasi** dan **Jaringan**.
+
+Komponen tertentu bisa dipasang/diperbaiki satu per satu:
 
 ```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+sudo bash scripts/setup-server.sh [web|php|composer|mysql|freeradius|wireguard|whatsapp|queue|cron]
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+Panduan lengkap: [docs/INSTALL.md](docs/INSTALL.md) dan [docs/DEPLOY.md](docs/DEPLOY.md). Rancangan sistem: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Contributing
+## Update aplikasi
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+Di server cukup jalankan:
 
-## Code of Conduct
+```bash
+s up
+```
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+Perintah ini menarik kode terbaru dari GitHub, memasang dependency yang berubah, menjalankan migrasi, membersihkan cache, lalu me-restart layanan (termasuk WhatsApp gateway bila paketnya berubah).
 
-## Security Vulnerabilities
+## Menjalankan di komputer lokal
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+```bash
+composer install
+cp .env.example .env
+php artisan key:generate
+php artisan migrate --seed
+php artisan serve
+```
 
-## License
+Worker antrean (provisioning ONT, pesan asisten AI) dan jadwal:
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+```bash
+php artisan queue:work --queue=provisioning,default
+```
 
-# S.NET-Manager-laravel
+```bash
+php artisan schedule:work
+```
+
+## Pengujian
+
+```bash
+php artisan test --compact
+```
+
+Semua tes memakai database SQLite in-memory dan tiruan (fake) untuk MikroTik, GenieACS, WhatsApp, dan Groq, jadi aman dijalankan tanpa perangkat asli.
+
+---
+
+## Struktur singkat
+
+```
+app/
+├─ Http/Controllers/      halaman web & API
+├─ Jobs/                  provisioning ONT, pesan asisten AI
+├─ Models/                pelanggan, voucher, penagihan, ONT, router, dll.
+└─ Services/
+   ├─ Ai/                 asisten AI WhatsApp (Groq) & alat-alatnya
+   ├─ GenieACS/           satu-satunya pintu ke GenieACS NBI
+   ├─ Hotspot/            voucher & penagihan reseller
+   ├─ Mikrotik/           koneksi RouterOS API & status router
+   ├─ Network/            peta jaringan
+   ├─ ONT/                driver FiberHome / ZTE / Huawei
+   ├─ Pppoe/              pelanggan, tagihan, konfigurasi ONT pelanggan
+   └─ Provisioning/       orkestrasi konfigurasi ONT
+routes/modules/           rute per modul
+resources/views/          tampilan Blade
+scripts/setup-server.sh   pemasang & updater server
+wa-service/               gateway WhatsApp (Node.js)
+```
+
+## Keamanan
+
+- Password PPPoE, WiFi, API key, dan secret disimpan terenkripsi dan disamarkan di log/audit.
+- Hak akses per peran: Administrator, Operator, Viewer.
+- Perubahan dari asisten AI WhatsApp hanya berjalan setelah dikonfirmasi dengan kode, dan bisa dibatasi ke nomor admin.
+- Jangan simpan file `.env` di repository.
+
+---
+
+## Pembuat
+
+**MUSAWIR ODEGOA**
+
+© 2026 MUSAWIR ODEGOA. Hak cipta dilindungi.
