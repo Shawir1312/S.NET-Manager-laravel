@@ -1,8 +1,34 @@
-# S.NET MANAGER
+<p align="center">
+  <a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="360" alt="Laravel"></a>
+</p>
+
+<h1 align="center">S.NET MANAGER</h1>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Laravel-13-FF2D20?logo=laravel&logoColor=white" alt="Laravel 13">
+  <img src="https://img.shields.io/badge/PHP-8.3-777BB4?logo=php&logoColor=white" alt="PHP 8.3">
+  <img src="https://img.shields.io/badge/MySQL-MariaDB-4479A1?logo=mysql&logoColor=white" alt="MySQL / MariaDB">
+  <img src="https://img.shields.io/badge/Bootstrap-5-7952B3?logo=bootstrap&logoColor=white" alt="Bootstrap 5">
+  <img src="https://img.shields.io/badge/Node.js-wa--service-5FA04E?logo=nodedotjs&logoColor=white" alt="Node.js">
+</p>
+<p align="center">
+  <img src="https://img.shields.io/badge/MikroTik-RouterOS%20API-293239?logo=mikrotik&logoColor=white" alt="MikroTik RouterOS">
+  <img src="https://img.shields.io/badge/FreeRADIUS-Hotspot%20%26%20PPPoE-1F5C99" alt="FreeRADIUS">
+  <img src="https://img.shields.io/badge/GenieACS-TR--069-0A7EA4" alt="GenieACS TR-069">
+  <img src="https://img.shields.io/badge/WireGuard-VPN-88171A?logo=wireguard&logoColor=white" alt="WireGuard">
+  <img src="https://img.shields.io/badge/Leaflet-Peta%20Jaringan-199900?logo=leaflet&logoColor=white" alt="Leaflet">
+</p>
+<p align="center">
+  <img src="https://img.shields.io/badge/WhatsApp-Gateway%20Baileys-25D366?logo=whatsapp&logoColor=white" alt="WhatsApp Gateway">
+  <img src="https://img.shields.io/badge/Groq-Asisten%20AI%20WA-F55036" alt="Groq AI">
+  <img src="https://img.shields.io/badge/zxing--wasm-Baca%20QR%20%2F%20Barcode-555555" alt="zxing-wasm">
+</p>
+
+<p align="center"><b>Dibuat oleh MUSAWIR ODEGOA</b></p>
+
+---
 
 Aplikasi manajemen ISP / RT-RW Net berbasis web untuk jaringan **S.NET**: pelanggan rumahan PPPoE, voucher hotspot, konfigurasi ONT otomatis lewat GenieACS (TR-069), MikroTik + FreeRADIUS, VPN WireGuard, peta jaringan, penagihan reseller, notifikasi WhatsApp, dan asisten AI di grup WhatsApp.
-
-Dibuat oleh **MUSAWIR ODEGOA**.
 
 ---
 
