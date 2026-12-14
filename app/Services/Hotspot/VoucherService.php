@@ -177,12 +177,13 @@ class VoucherService
                 ->update(['acctstoptime' => now(), 'acctterminatecause' => $status === 'expired' ? 'Session-Timeout' : 'Admin-Reset']);
         });
 
+        // Kick dijalankan setelah halaman terkirim: router lambat / tak terjangkau (mis. VPS lewat WireGuard) tidak membuat hapus voucher menggantung.
         if ($router = $voucher->router ?? Router::where('status', 'active')->first()) {
-            rescue(fn () => $this->mikrotik->with($router, function (MikrotikConnection $api) use ($voucher) {
+            defer(fn () => rescue(fn () => $this->mikrotik->with($router, function (MikrotikConnection $api) use ($voucher) {
                 foreach ($api->comm('/ip/hotspot/active/print', ['?user' => $voucher->username]) as $s) {
                     $api->comm('/ip/hotspot/active/remove', ['.id' => $s['.id']]);
                 }
-            }), report: false);
+            }), report: false));
         }
     }
 }
