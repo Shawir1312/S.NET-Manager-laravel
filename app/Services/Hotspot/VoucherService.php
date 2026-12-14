@@ -20,7 +20,7 @@ use Illuminate\Support\Str;
  */
 class VoucherService
 {
-    public const MAX_BATCH = 500;
+    public const MAX_BATCH = 2000;
 
     /** Karakter mirip (0/O, 1/l/I) sengaja dibuang agar mudah dibaca di kertas. */
     public const CHARSETS = [
@@ -58,11 +58,26 @@ class VoucherService
     public function generate(HotspotProfile $profile, int $qty, string $mode, int $length, string $type, string $prefix, User $by, ?int $routerId = null): array
     {
         $batch = now()->format('ymdHis').'-'.Str::upper(Str::random(4));
+        @set_time_limit(300); // 2000 voucher ≈ 14 ribu query
         $codes = [];
-        for ($attempt = 0; count($codes) < $qty && $attempt < $qty * 10; $attempt++) {
-            $u = $prefix.self::randomString($length, $type);
-            if (! isset($codes[$u]) && ! DB::table('radcheck')->where('username', $u)->exists() && ! Voucher::where('username', $u)->exists()) {
-                $codes[$u] = $mode === 'vc' ? $u : self::randomString($length, $type);
+        // Cek bentrok per gelombang (satu query per tabel), bukan per kode: generate 2000 tetap cepat.
+        for ($round = 0; count($codes) < $qty && $round < 10; $round++) {
+            $candidates = [];
+            for ($i = 0; $i < ($qty - count($codes)) * 2 && count($candidates) < $qty - count($codes) + 50; $i++) {
+                $u = $prefix.self::randomString($length, $type);
+                if (! isset($codes[$u])) {
+                    $candidates[$u] = true;
+                }
+            }
+            $taken = [];
+            foreach (array_chunk(array_keys($candidates), 500) as $chunk) {
+                $taken += array_flip(DB::table('radcheck')->whereIn('username', $chunk)->distinct()->pluck('username')->all());
+                $taken += array_flip(Voucher::whereIn('username', $chunk)->pluck('username')->all());
+            }
+            foreach (array_keys($candidates) as $u) {
+                if (count($codes) < $qty && ! isset($taken[$u])) {
+                    $codes[$u] = $mode === 'vc' ? $u : self::randomString($length, $type);
+                }
             }
         }
 

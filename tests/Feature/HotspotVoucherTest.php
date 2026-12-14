@@ -49,6 +49,24 @@ class HotspotVoucherTest extends TestCase
         $this->actingAs($this->operator)->get('/vouchers/print?batch_id='.$v->batch_id)->assertOk()->assertSee($v->username);
     }
 
+    public function test_generate_up_to_2000_and_skips_taken_usernames(): void
+    {
+        $this->actingAs($this->operator)->post('/vouchers', ['profile_id' => $this->profile->id, 'qty' => 2000, 'user_mode' => 'vc', 'char_length' => 6, 'char_type' => 'mix'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame(2000, Voucher::distinct()->count('username'));
+        $this->assertSame(2000, DB::table('radcheck')->where('attribute', 'Cleartext-Password')->count());
+        $this->actingAs($this->operator)->post('/vouchers', ['profile_id' => $this->profile->id, 'qty' => 2001, 'user_mode' => 'vc', 'char_length' => 6, 'char_type' => 'mix'])
+            ->assertSessionHasErrors('qty');
+
+        // Hanya 8 kemungkinan kode (angka 2–9, 1 karakter); 3 sudah dipakai → sisa 5, tidak ada yang dobel.
+        DB::table('radcheck')->insert(['username' => 'X2', 'attribute' => 'Cleartext-Password', 'op' => ':=', 'value' => 'x']);
+        Voucher::create(['username' => 'X3', 'password' => 'x', 'profile_id' => $this->profile->id, 'batch_id' => 'lama', 'status' => 'unused']);
+        Voucher::create(['username' => 'X4', 'password' => 'x', 'profile_id' => $this->profile->id, 'batch_id' => 'lama', 'status' => 'unused']);
+        $r = app(VoucherService::class)->generate($this->profile, 8, 'vc', 1, 'num', 'X', $this->operator);
+        $this->assertSame(5, $r['count']);
+        $this->assertSame(0, Voucher::where('batch_id', $r['batch_id'])->whereIn('username', ['X2', 'X3', 'X4'])->count());
+    }
+
     public function test_first_login_activates_logs_sale_and_expiry_removes_radius(): void
     {
         $this->actingAs($this->operator)->post('/vouchers', ['profile_id' => $this->profile->id, 'qty' => 1, 'user_mode' => 'vc', 'char_length' => 6, 'char_type' => 'mix']);
