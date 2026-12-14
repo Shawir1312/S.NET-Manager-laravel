@@ -3,6 +3,7 @@
 namespace App\Services\Sync;
 
 use App\Models\RedundantLog;
+use App\Models\Router;
 use App\Services\Settings\SnetSettings;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Http\Client\ConnectionException;
@@ -12,8 +13,9 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Server redundan: pengaturan, enkripsi pengiriman, dan putaran sinkron.
- * Server "cadangan" (lokal) yang memulai sinkron tiap menit ke server "utama" (VPS): kirim perubahannya, lalu ambil perubahan utama.
+ * Server redundan multi-cabang: VPS = server utama (pusat), tiap cabang = server cadangan dengan kode & kunci sendiri.
+ * Cabang yang memulai sinkron tiap menit ke VPS (cukup koneksi keluar, tanpa IP publik): kirim perubahannya, lalu ambil perubahan pusat.
+ * Data antar cabang bertukar lewat VPS.
  */
 class Redundancy
 {
@@ -30,7 +32,14 @@ class Redundancy
 
     public function enabled(): bool
     {
-        return $this->settings->get('redundant', 'sync_enabled') === '1' && filled($this->key()) && $this->peerUrls() !== [];
+        return $this->settings->get('redundant', 'sync_enabled') === '1'
+            && ($this->role() === 'utama' || (filled($this->key()) && filled($this->nodeCode()) && $this->peerUrls() !== []));
+    }
+
+    /** Kode cabang ini (diberikan VPS saat cabang didaftarkan). */
+    public function nodeCode(): string
+    {
+        return (string) $this->settings->get('redundant', 'sync_node_code', '');
     }
 
     public function role(): string
@@ -72,17 +81,44 @@ class Redundancy
         })->filter()->unique()->values()->all();
     }
 
-    /**
-     * Tugas yang mengirim WA ke pelanggan / mengubah MikroTik cukup jalan di satu server: utama, atau cadangan bila utama tak terhubung.
-     */
+    /** Pengingat WA & auto-isolir dijalankan server ini (untuk sebagian / semua pelanggan)? */
     public function runsDuties(): bool
     {
+        return $this->dutyRouterIds() !== [];
+    }
+
+    /**
+     * Router yang pelanggannya diurus server ini untuk pengingat WA & auto-isolir:
+     * null = semua (server utama / sinkron mati); [] = tidak ada (cabang selagi VPS terhubung);
+     * daftar id = router milik cabang ini, hanya saat VPS tak terhubung > PEER_DOWN_MINUTES (tidak dobel antar cabang).
+     *
+     * @return list<int>|null
+     */
+    public function dutyRouterIds(): ?array
+    {
         if (! $this->enabled() || $this->role() === 'utama') {
-            return true;
+            return null;
         }
         $last = $this->settings->get('redundant', 'sync_last_ok_at');
+        if ($last && Carbon::parse($last)->gt(now()->subMinutes(self::PEER_DOWN_MINUTES))) {
+            return [];
+        }
 
-        return ! $last || Carbon::parse($last)->lt(now()->subMinutes(self::PEER_DOWN_MINUTES));
+        return Router::whereIn('sync_uuid', $this->nodeRouterUuids())->pluck('id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    /** @return list<string> UUID router milik cabang ini (dikirim VPS tiap sinkron) */
+    public function nodeRouterUuids(): array
+    {
+        return json_decode((string) $this->settings->get('redundant', 'sync_routers', '[]'), true) ?: [];
+    }
+
+    /** Simpan info cabang dari VPS (nama & router yang diurus). */
+    private function rememberNode(mixed $node): void
+    {
+        if (is_array($node)) {
+            $this->settings->put('redundant', ['sync_node_name' => (string) ($node['name'] ?? ''), 'sync_routers' => json_encode(array_values((array) ($node['routers'] ?? [])))]);
+        }
     }
 
     /** Enkripsi + autentikasi isi pesan dengan kunci sinkron bersama (AES-256 + MAC). */
@@ -131,6 +167,7 @@ class Redundancy
                         }
                     } else {
                         $payload = $this->call('pull', ['cursors' => $cursors]);
+                        $this->rememberNode($payload['node'] ?? null);
                         $res = $this->sync->import($payload);
                         $stats['pulled'] += (int) ($payload['count'] ?? 0);
                         $stats['applied'] += $res['applied'];
@@ -186,7 +223,8 @@ class Redundancy
         foreach ($this->peerUrls() as $url) {
             $start = microtime(true);
             try {
-                $res = Http::timeout(10)->connectTimeout(5)->withBody(self::seal(['ping' => true], $key), 'text/plain')->post($url.'/webhooks/sync/ping');
+                $res = Http::timeout(10)->connectTimeout(5)->withHeaders(['X-Sync-Node' => $this->nodeCode()])
+                    ->withBody(self::seal(['ping' => true], $key), 'text/plain')->post($url.'/webhooks/sync/ping');
             } catch (ConnectionException) {
                 $failures[] = "{$url}: tidak bisa dihubungi";
 
@@ -194,8 +232,8 @@ class Redundancy
             }
             $ms = (int) round((microtime(true) - $start) * 1000);
             $problem = match (true) {
-                $res->status() === 404 => 'sinkron belum aktif / belum ada fitur sinkron (jalankan s up)',
-                $res->status() === 403 => 'kunci sinkron tidak cocok atau jam kedua server berbeda',
+                $res->status() === 404 => 'sinkron di VPS belum aktif / VPS belum di-update (jalankan s up)',
+                $res->status() === 403 => 'kode/kunci cabang tidak cocok, cabang dinonaktifkan, atau jam kedua server berbeda',
                 ! $res->successful() => "error {$res->status()}",
                 default => null,
             };
@@ -203,6 +241,7 @@ class Redundancy
                 return ['online' => false, 'url' => $url, 'ms' => $ms, 'role' => null, 'clock_diff' => null, 'message' => "Server pasangan menjawab, tapi {$problem}."];
             }
             $peer = self::open($res->body(), $key);
+            $this->rememberNode($peer['node'] ?? null);
 
             return ['online' => true, 'url' => $url, 'ms' => $ms, 'role' => $peer['role'] ?? null, 'clock_diff' => isset($peer['time']) ? (int) $peer['time'] - time() : null,
                 'message' => ($peer['role'] ?? null) === $this->role() ? 'Online, tapi peran kedua server sama — satu harus Utama, satu Cadangan.' : 'Online.'];
@@ -218,7 +257,8 @@ class Redundancy
         $failures = [];
         foreach ($this->peerUrls() as $url) {
             try {
-                $res = Http::timeout(90)->connectTimeout(10)->withBody($body, 'text/plain')->post($url.'/webhooks/sync/'.$endpoint);
+                $res = Http::timeout(90)->connectTimeout(10)->withHeaders(['X-Sync-Node' => $this->nodeCode()])
+                    ->withBody($body, 'text/plain')->post($url.'/webhooks/sync/'.$endpoint);
             } catch (ConnectionException $e) {
                 $failures[] = "{$url}: tidak bisa dihubungi";
 
@@ -230,7 +270,7 @@ class Redundancy
                 continue;
             }
             if (! $res->successful()) {
-                throw new RuntimeException("Server utama ({$url}) menolak sinkron ({$res->status()}). Cek kunci sinkron & peran server.");
+                throw new RuntimeException("Server utama ({$url}) menolak sinkron ({$res->status()}). Cek kode & kunci cabang, status cabang di VPS, dan peran server.");
             }
 
             return self::open($res->body(), $this->key());

@@ -148,11 +148,13 @@ class BillingService
      *
      * @return array{isolated: int, reactivated: int}
      */
-    public function runAutoIsolir(?CarbonImmutable $today = null): array
+    /** @param  list<int>|null  $routerIds  hanya pelanggan di router ini (server cabang saat VPS mati); null = semua */
+    public function runAutoIsolir(?CarbonImmutable $today = null, ?array $routerIds = null): array
     {
         $isolated = $reactivated = 0;
 
         PppoeCustomer::where('status', 'active')->where('is_free', false)->where('monthly_price', '>', 0)
+            ->when($routerIds !== null, fn ($q) => $q->whereIn('router_id', $routerIds))
             ->with('router')->chunkById(200, function ($batch) use ($today, &$isolated) {
                 foreach ($batch as $c) {
                     if ($reason = $this->overdueReason($c, $today)) {
@@ -165,7 +167,7 @@ class BillingService
                 }
             });
 
-        PppoeCustomer::where('status', 'isolated')->with('router')->chunkById(200, function ($batch) use ($today, &$reactivated) {
+        PppoeCustomer::where('status', 'isolated')->when($routerIds !== null, fn ($q) => $q->whereIn('router_id', $routerIds))->with('router')->chunkById(200, function ($batch) use ($today, &$reactivated) {
             foreach ($batch as $c) {
                 if ($this->overdueReason($c, $today) === null) {
                     $this->reactivate($c);
@@ -182,12 +184,14 @@ class BillingService
      *
      * @return array{reminder_h3: int, reminder_h1: int, reminder_h0: int}
      */
-    public function sendReminders(?CarbonImmutable $today = null): array
+    /** @param  list<int>|null  $routerIds  hanya pelanggan di router ini (server cabang saat VPS mati); null = semua */
+    public function sendReminders(?CarbonImmutable $today = null, ?array $routerIds = null): array
     {
         $today ??= CarbonImmutable::today();
         $sent = ['reminder_h3' => 0, 'reminder_h1' => 0, 'reminder_h0' => 0];
 
         PppoeCustomer::where('status', 'active')->where('is_free', false)->where('monthly_price', '>', 0)->where('phone', '!=', '')
+            ->when($routerIds !== null, fn ($q) => $q->whereIn('router_id', $routerIds))
             ->chunkById(200, function ($batch) use ($today, &$sent) {
                 foreach ($batch as $c) {
                     $due = self::dueDate($c, $today->month, $today->year);

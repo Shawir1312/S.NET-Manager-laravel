@@ -50,17 +50,17 @@ Schedule::command('ont:status')->everyMinute()->withoutOverlapping();
 
 // ---- S.NET (pengganti cron/*.php lama) ----
 
-Artisan::command('snet:auto-isolir', function (BillingService $billing) {
-    $r = $billing->runAutoIsolir();
+Artisan::command('snet:auto-isolir', function (BillingService $billing, Redundancy $redundancy) {
+    $r = $billing->runAutoIsolir(null, $redundancy->dutyRouterIds());
     $this->info("Diisolir: {$r['isolated']} | Dibuka isolirnya: {$r['reactivated']}");
 })->purpose('Isolir pelanggan PPPoE yang menunggak & buka isolir yang sudah lunas');
 
-Artisan::command('snet:reminders', function (BillingService $billing) {
-    $r = $billing->sendReminders();
+Artisan::command('snet:reminders', function (BillingService $billing, Redundancy $redundancy) {
+    $r = $billing->sendReminders(null, $redundancy->dutyRouterIds());
     $this->info("Pengingat terkirim: H-3 {$r['reminder_h3']} | H-1 {$r['reminder_h1']} | H-0 {$r['reminder_h0']}");
 })->purpose('Kirim pengingat tagihan WhatsApp H-3, H-1 dan hari H');
 
-// Server redundan: hanya satu server yang mengirim WA & mengisolir (utama, atau cadangan bila utama mati).
+// Server redundan: VPS mengirim WA & mengisolir semua pelanggan; saat VPS mati, tiap cabang hanya untuk router miliknya.
 Schedule::command('snet:auto-isolir')->hourly()->withoutOverlapping()->when(fn () => app(Redundancy::class)->runsDuties());
 Schedule::command('snet:reminders')->dailyAt('08:00')->withoutOverlapping()->when(fn () => app(Redundancy::class)->runsDuties());
 

@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\RedundantLog;
+use App\Models\RedundantNode;
+use App\Models\Router;
 use App\Services\Audit\AuditLogger;
 use App\Services\Settings\SnetSettings;
 use App\Services\Sync\Redundancy;
@@ -13,7 +15,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 use Throwable;
 
-/** Pengaturan & status server redundan (sinkron dua arah VPS ⇄ server lokal). */
+/** Pengaturan & status server redundan multi-cabang (VPS pusat ⇄ server tiap cabang). */
 class RedundancyController extends Controller
 {
     public function edit(SnetSettings $settings, Redundancy $redundancy): View
@@ -22,7 +24,9 @@ class RedundancyController extends Controller
 
         return view('settings.redundant', [
             's' => $settings->all('redundant'), 'key' => $redundancy->key(), 'role' => $redundancy->role(), 'enabled' => $redundancy->enabled(),
-            'runsDuties' => $redundancy->runsDuties(),
+            'runsDuties' => $redundancy->runsDuties(), 'nodeCode' => $redundancy->nodeCode(),
+            'nodes' => RedundantNode::orderBy('node_name')->get(),
+            'routers' => Router::orderBy('name')->get(['id', 'name', 'sync_uuid']),
             'conflicts' => RedundantLog::where('status', 'conflict')->latest('id')->get(),
             'logs' => RedundantLog::where('status', '!=', 'conflict')->latest('id')->limit(50)->get(),
         ]);
@@ -41,8 +45,10 @@ class RedundancyController extends Controller
                 }
             }],
             'sync_key' => ['nullable', 'string', 'min:32', 'max:128', 'regex:/^[A-Za-z0-9_\-]+$/'],
-        ], [], ['sync_peer_url' => 'alamat server pasangan', 'sync_key' => 'kunci sinkron']);
-        $values = ['sync_enabled' => $request->boolean('sync_enabled') ? '1' : '0', 'sync_role' => $d['sync_role'], 'sync_peer_url' => implode(', ', Redundancy::parseAddresses($d['sync_peer_url'] ?? ''))];
+            'sync_node_code' => ['nullable', 'required_if:sync_role,cadangan', 'string', 'max:50', 'regex:/^[A-Z0-9_\-]+$/i'],
+        ], [], ['sync_peer_url' => 'alamat VPS', 'sync_key' => 'kunci cabang', 'sync_node_code' => 'kode cabang']);
+        $values = ['sync_enabled' => $request->boolean('sync_enabled') ? '1' : '0', 'sync_role' => $d['sync_role'],
+            'sync_peer_url' => implode(', ', Redundancy::parseAddresses($d['sync_peer_url'] ?? '')), 'sync_node_code' => strtoupper($d['sync_node_code'] ?? '')];
         if (filled($d['sync_key'] ?? null)) {
             $values['sync_key'] = $d['sync_key'];
         }
@@ -71,6 +77,47 @@ class RedundancyController extends Controller
         Gate::authorize('manage-settings');
 
         return response()->json($redundancy->ping());
+    }
+
+    /** VPS: daftarkan server cabang baru (kunci dibuat otomatis, tampil sekali untuk disalin ke cabang). */
+    public function storeNode(Request $request, AuditLogger $audit): RedirectResponse
+    {
+        Gate::authorize('manage-settings');
+        $d = $request->validate(['node_name' => ['required', 'string', 'max:100'], 'router_ids' => ['array'], 'router_ids.*' => ['integer', 'exists:routers,id']], [], ['node_name' => 'nama cabang']);
+        $node = RedundantNode::register($d['node_name'], $d['router_ids'] ?? []);
+        $audit->log('redundant.node_created', null, ['node' => $node->node_code]);
+
+        return back()->with('status', "Cabang {$node->node_name} didaftarkan (kode {$node->node_code}).")->with('node_key', ['code' => $node->node_code, 'key' => $node->secret]);
+    }
+
+    /** VPS: ubah nama, router milik cabang, atau aktif/nonaktif. */
+    public function updateNode(Request $request, RedundantNode $node, AuditLogger $audit): RedirectResponse
+    {
+        Gate::authorize('manage-settings');
+        $d = $request->validate(['node_name' => ['required', 'string', 'max:100'], 'router_ids' => ['array'], 'router_ids.*' => ['integer', 'exists:routers,id'], 'status' => ['required', 'in:active,inactive']]);
+        $node->update(['node_name' => $d['node_name'], 'router_ids' => array_values(array_map('intval', $d['router_ids'] ?? [])), 'status' => $d['status']]);
+        $audit->log('redundant.node_updated', null, ['node' => $node->node_code, 'status' => $d['status']]);
+
+        return back()->with('status', "Cabang {$node->node_name} diperbarui.");
+    }
+
+    /** VPS: buat kunci baru (kunci lama langsung tidak berlaku). */
+    public function regenerateNodeKey(RedundantNode $node, AuditLogger $audit): RedirectResponse
+    {
+        Gate::authorize('manage-settings');
+        $node->update(RedundantNode::freshKey());
+        $audit->log('redundant.node_key_regenerated', null, ['node' => $node->node_code]);
+
+        return back()->with('status', "Kunci baru untuk {$node->node_name} dibuat. Tempel ke server cabang itu.")->with('node_key', ['code' => $node->node_code, 'key' => $node->secret]);
+    }
+
+    public function destroyNode(RedundantNode $node, AuditLogger $audit): RedirectResponse
+    {
+        Gate::authorize('manage-settings');
+        $node->delete();
+        $audit->log('redundant.node_deleted', null, ['node' => $node->node_code]);
+
+        return back()->with('status', "Cabang {$node->node_name} dihapus; server cabang itu tidak bisa sinkron lagi.");
     }
 
     public function resolveConflict(RedundantLog $log): RedirectResponse

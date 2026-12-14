@@ -1,85 +1,94 @@
-# Server Redundan: Sinkron Dua Arah (VPS ⇄ Server Lokal)
+# Server Redundan Multi-Cabang (VPS ⇄ Server Tiap Cabang)
 
-Dua server S.NET MANAGER saling menyalin data setiap menit. Kalau VPS bermasalah, server lokal tetap bisa
-dipakai (login hotspot/PPPoE, generate voucher, catat pembayaran, penagihan). Setelah VPS hidup lagi,
-perubahan dari kedua sisi digabung otomatis.
+VPS menjadi **pusat (Utama)**. Setiap cabang punya server lokal sendiri (**Cabang**) yang sinkron dua arah
+ke VPS setiap menit. Cabang tidak butuh IP publik: cabang yang memulai koneksi keluar ke VPS.
 
-## Cara kerja singkat
+```
+                 VPS (Utama / pusat)
+            ↗           ↑           ↖
+   Server Cabang A  Server Cabang B  Server Cabang C
+   MikroTik A       MikroTik B       MikroTik C
+   (RADIUS 1 = VPS, RADIUS 2 = server cabang itu sendiri)
+```
 
-- **Server utama (VPS)**: menunggu dan melayani sinkron.
-- **Server cadangan (lokal)**: setiap menit mengirim perubahannya ke VPS, lalu mengambil perubahan dari VPS.
-- Setiap data punya UUID global (`sync_uuid`), jadi ID lokal boleh berbeda tanpa membuat data dobel.
-- Kalau data yang sama diubah di dua server, **perubahan terbaru yang menang**.
-- Data yang dihapus di satu server ikut terhapus di server lain.
-- Data RADIUS tidak disalin mentah. Server penerima membuat ulang data RADIUS dari voucher/pelanggan.
-- Isi sinkron **dienkripsi** (AES-256 + MAC) dengan kunci sinkron yang sama di kedua server.
+- **VPS hidup:** semua cabang sinkron lewat VPS. Perubahan di cabang A sampai ke cabang B dalam ±1–2 menit.
+- **VPS mati:** setiap cabang tetap jalan sendiri. Pelanggan tetap bisa login (RADIUS cabang), dan admin
+  cabang tetap bisa generate voucher, mencatat pembayaran, dan penagihan.
+- **VPS hidup lagi:** semua cabang otomatis menggabungkan datanya ke VPS, lalu tersebar ke cabang lain.
 
-**Yang disinkronkan:** akun admin/teknisi, router, paket hotspot, voucher, penjualan, pelanggan PPPoE
-(termasuk password PPPoE), pembayaran, penagihan reseller, klaim voucher rusak, ODP/ODC/splitter,
-pengaturan PPPoE, dan sesi RADIUS (`radacct`).
+Antar cabang tidak bisa saling sinkron langsung saat VPS mati, karena cabang tidak punya IP publik.
+
+## Cara kerja
+
+- Setiap cabang punya **kode** dan **kunci sendiri** yang dibuat di VPS. Cabang bisa dinonaktifkan atau
+  diganti kuncinya tanpa mengganggu cabang lain.
+- Isi sinkron **dienkripsi** (AES-256 + MAC) dengan kunci cabang itu.
+- Data dicocokkan lewat UUID global (`sync_uuid`), jadi ID lokal boleh berbeda di tiap server.
+- Kalau data yang sama diubah di dua tempat, **perubahan terbaru yang menang**. Data yang dihapus ikut
+  terhapus di server lain.
+- Data RADIUS dan NAS dibuat ulang di server penerima, termasuk password PPPoE. FreeRADIUS direstart
+  otomatis kalau ada router yang berubah.
+
+**Disinkronkan:** akun admin/teknisi, router, paket hotspot, voucher, penjualan, pelanggan PPPoE,
+pembayaran, penagihan reseller, klaim voucher rusak, ODP/ODC/splitter, pengaturan PPPoE, dan sesi RADIUS.
 
 **Tidak disinkronkan:** riwayat konfigurasi ONT, audit log, memori & pengaturan asisten AI, WhatsApp
-gateway, GenieACS, dan WireGuard. Semua itu tetap per server.
+gateway, GenieACS, dan WireGuard.
+
+## Pengingat WA & auto-isolir
+
+- **VPS hidup:** hanya VPS yang mengirim pengingat WA dan menjalankan auto-isolir, untuk semua pelanggan.
+- **VPS tak terhubung lebih dari 10 menit:** setiap cabang mengambil alih, tapi **hanya untuk pelanggan di
+  router milik cabang itu** (diatur di VPS). Pelanggan tidak menerima WA ganda dari beberapa cabang.
 
 ## Syarat
 
-1. Kedua server bisa saling dihubungi lewat **domain** atau **IP** (IP publik maupun IP WireGuard).
-   Isi sinkron tetap terenkripsi walaupun lewat internet. Untuk domain publik, sebaiknya pakai HTTPS.
-2. Kedua server memakai **`APP_KEY` yang sama** di `.env`. Password router, WiFi, dan API key tersimpan
-   terenkripsi dengan APP_KEY.
-3. **Zona waktu dan jam** kedua server sama. Pasang NTP: `timedatectl set-ntp true`. Pesan sinkron yang
-   selisih waktunya lebih dari 5 menit ditolak.
-4. Versi aplikasi sama di kedua server (jalankan `s up` di keduanya).
+1. Server cabang bisa menghubungi VPS lewat domain atau IP (cukup internet keluar).
+2. **`APP_KEY` sama** di VPS dan semua cabang. Password router, WiFi, dan API key tersimpan terenkripsi
+   dengan APP_KEY.
+3. **Zona waktu dan jam sama** di semua server, misalnya `Asia/Jayapura` di `timedatectl` dan
+   `APP_TIMEZONE` di `.env`. Nyalakan NTP: `timedatectl set-ntp true`. Pesan dengan selisih waktu lebih
+   dari 5 menit ditolak.
+4. Versi aplikasi sama. Jalankan `s up` di semua server.
 
 ## Langkah pemasangan
 
-### 1. Server lokal
-1. Pasang aplikasi seperti biasa (`scripts/setup-server.sh all`).
-2. Salin `APP_KEY` dari `.env` VPS ke `.env` server lokal. Lakukan **sebelum** ada data di server lokal.
-3. Isi data awal dengan **salah satu** cara:
-   - **Disarankan:** restore backup database VPS ke server lokal (menu Backup / Restore), lalu `php artisan migrate`.
-   - Atau biarkan kosong, lalu jalankan **Sinkron penuh** pada langkah 3.
+### 1. Di VPS: aktifkan pusat & daftarkan cabang
+1. **Administrasi → Server Redundan** → centang **Aktifkan sinkron**, peran **Utama / pusat (VPS)** → **Simpan**.
+2. Di **Daftar cabang → Tambah cabang**: isi nama (misalnya "Cabang Pangeo") dan centang **router milik
+   cabang itu** → **Tambah & buat kunci**.
+3. Salin **kode cabang** dan **kunci cabang** yang muncul. Kunci bisa dilihat lagi di "Ubah / kunci".
 
-### 2. Pengaturan di kedua server
-Buka **Administrasi → Server Redundan**.
+### 2. Server cabang: pasang aplikasi & salin database VPS
+1. Pasang aplikasi (`scripts/setup-server.sh all`, lalu `install.php`).
+2. Samakan `APP_KEY` dan `APP_TIMEZONE` di `.env` dengan VPS.
+3. Restore backup database VPS ke server cabang, lalu jalankan `php artisan migrate --force`.
 
-| | VPS | Server lokal |
-|---|---|---|
-| Aktifkan sinkron | ✔ | ✔ |
-| Peran | **Utama** | **Cadangan** |
-| Alamat server pasangan | domain/IP server lokal | domain/IP VPS, mis. `smanager.domainanda.com, 10.66.66.1` |
-| Kunci sinkron | klik **Buat kunci**, simpan | tempel kunci **yang sama** |
+### 3. Di server cabang: isi kode & kunci
+**Administrasi → Server Redundan**:
+- Centang **Aktifkan sinkron**, peran **Cabang (server lokal)**. Wajib diganti, karena hasil restore membawa
+  pengaturan VPS.
+- **Alamat VPS:** misalnya `smanager.domainanda.com`. Bisa ditambah IP cadangan:
+  `smanager.domainanda.com, 10.66.66.1`.
+- **Kode cabang** dan **Kunci cabang:** tempel dari VPS → **Simpan**.
+- Badge **VPS (pusat)** harus **Online**. Lalu tekan **Sinkron penuh** sekali.
 
-**Format alamat:** boleh domain atau IP, dengan atau tanpa `http://`/`https://` dan port.
-- Tanpa skema: domain memakai `https://`, IP memakai `http://`.
-- Bisa diisi beberapa alamat dipisah koma. Alamat dicoba berurutan: kalau domain tidak bisa dihubungi
-  (DNS/internet bermasalah), otomatis pindah ke alamat berikutnya, misalnya IP WireGuard.
+Setelah itu sinkron berjalan otomatis setiap menit (`snet:sync` lewat cron).
 
-### 3. Sinkron pertama
-Di server lokal tekan **Sinkron penuh**, atau jalankan:
-
-```bash
-php artisan snet:sync --full
+### 4. MikroTik cabang: dua server RADIUS
 ```
-
-Setelah itu sinkron berjalan otomatis setiap menit lewat scheduler (`snet:sync`).
-
-### 4. MikroTik: dua server RADIUS
-Supaya login pelanggan tetap jalan saat VPS mati, tambahkan server lokal sebagai RADIUS kedua:
-
+/radius add address=IP-VPS              secret=RAHASIA service=hotspot,ppp timeout=3s
+/radius add address=IP-LAN-SERVER-CABANG secret=RAHASIA service=hotspot,ppp timeout=3s
 ```
-/radius add address=IP-WireGuard-VPS   secret=RAHASIA service=hotspot,ppp timeout=3s
-/radius add address=IP-WireGuard-LOKAL secret=RAHASIA service=hotspot,ppp timeout=3s
-```
+MikroTik mencoba VPS dulu. Kalau VPS tidak menjawab, otomatis pindah ke server cabang. Secret harus sama
+dengan yang tercatat di menu Router / NAS (ikut tersinkron).
 
-MikroTik mencoba server pertama. Kalau tidak menjawab, otomatis pindah ke server kedua. Daftarkan juga
-MikroTik sebagai NAS di FreeRADIUS server lokal dengan secret yang sama (menu Router / NAS ikut tersinkron).
+## Mengelola cabang (di VPS)
 
-## Tugas otomatis
-
-Pengingat tagihan WhatsApp dan auto-isolir hanya dijalankan **satu server**: server utama. Kalau server
-cadangan tidak bisa terhubung ke utama lebih dari 10 menit, cadangan mengambil alih, jadi pelanggan
-tidak menerima WA ganda.
+- **Online/Offline** setiap cabang terlihat di Daftar cabang (online = sinkron dalam 3 menit terakhir).
+- **Ubah / kunci:** ganti nama, router milik cabang, nonaktifkan (sinkron cabang itu ditolak), atau
+  **Buat kunci baru** (kunci lama langsung tidak berlaku, lalu tempel kunci baru ke server cabang).
+- **Hapus** cabang: server cabang itu tidak bisa sinkron lagi.
 
 ## Konflik yang perlu dicek
 
@@ -90,7 +99,7 @@ Pembayaran), lalu klik **Sudah dicek**.
 ## Pemeriksaan
 
 - Status, waktu sinkron terakhir, error, dan log ada di halaman **Server Redundan**.
-- Di terminal server lokal:
+- Di terminal server cabang:
   ```bash
   php artisan snet:sync
   ```

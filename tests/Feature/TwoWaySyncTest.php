@@ -7,15 +7,19 @@ use App\Models\Penagihan;
 use App\Models\PppoeCustomer;
 use App\Models\PppoePayment;
 use App\Models\RedundantLog;
+use App\Models\RedundantNode;
 use App\Models\Router;
 use App\Models\SalesLog;
 use App\Models\User;
 use App\Models\Voucher;
 use App\Services\Hotspot\VoucherService;
+use App\Services\Pppoe\BillingService;
+use App\Services\Pppoe\CustomerService;
 use App\Services\Radius\RadiusSync;
 use App\Services\Settings\SnetSettings;
 use App\Services\Sync\Redundancy;
 use App\Services\Sync\SyncService;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
@@ -147,18 +151,34 @@ class TwoWaySyncTest extends TestCase
         $this->assertSame('Pembayaran ganda Budi periode 12/2026', RedundantLog::where('status', 'conflict')->sole()->summary);
     }
 
-    public function test_standby_server_pushes_and_pulls_encrypted_and_primary_rejects_wrong_key(): void
+    /** Server ini sebagai cabang yang sudah diisi kode & kunci dari VPS. */
+    private function configureBranch(string $peer = 'http://10.66.66.1'): SnetSettings
+    {
+        $settings = app(SnetSettings::class);
+        $settings->put('redundant', ['sync_enabled' => '1', 'sync_role' => 'cadangan', 'sync_peer_url' => $peer, 'sync_node_code' => 'PANGEO', 'sync_key' => self::KEY]);
+
+        return $settings;
+    }
+
+    /** POST terenkripsi ke endpoint sinkron VPS atas nama cabang. */
+    private function postAsBranch(string $endpoint, array $data, string $key = self::KEY, string $code = 'PANGEO')
+    {
+        return $this->call('POST', "/webhooks/sync/{$endpoint}", [], [], [], ['CONTENT_TYPE' => 'text/plain', 'HTTP_X_SYNC_NODE' => $code], Redundancy::seal($data, $key));
+    }
+
+    public function test_branch_pushes_and_pulls_encrypted_with_its_own_code_and_key(): void
     {
         $this->seedServerA();
-        $settings = app(SnetSettings::class);
-        $settings->put('redundant', ['sync_enabled' => '1', 'sync_role' => 'cadangan', 'sync_peer_url' => 'http://10.66.66.1', 'sync_key' => self::KEY]);
+        $settings = $this->configureBranch();
         $remote = (new SyncService)->export([]);
         $remote['tables']['routers'][0]['sync_uuid'] = '11111111-1111-4111-8111-111111111111';
         $remote['tables']['routers'][0]['ip_address'] = '10.9.9.9';
         $remote['tables']['routers'][0]['name'] = 'CABANG DARI VPS';
-        $remote = ['tables' => ['routers' => $remote['tables']['routers']], 'tombstones' => [], 'settings' => [], 'radacct' => [], 'cursors' => ['routers' => ['t' => now()->toDateTimeString(), 'u' => 'x']], 'more' => false, 'count' => 1];
+        $remote = ['tables' => ['routers' => $remote['tables']['routers']], 'tombstones' => [], 'settings' => [], 'radacct' => [], 'cursors' => ['routers' => ['t' => now()->toDateTimeString(), 'u' => 'x']],
+            'more' => false, 'count' => 1, 'node' => ['name' => 'Cabang Pangeo', 'routers' => ['11111111-1111-4111-8111-111111111111']]];
         $pushed = null;
         Http::fake(['10.66.66.1/webhooks/sync/push' => function (Request $r) use (&$pushed) {
+            $this->assertSame('PANGEO', $r->header('X-Sync-Node')[0]);
             $pushed = Redundancy::open($r->body(), self::KEY);
 
             return Http::response(Redundancy::seal(['applied' => 1, 'skipped' => 0, 'deleted' => 0, 'errors' => []], self::KEY));
@@ -166,32 +186,63 @@ class TwoWaySyncTest extends TestCase
 
         $this->artisan('snet:sync')->assertSuccessful();
 
-        $this->assertSame('KICI', $pushed['tables']['profiles'][0]['name'], 'perubahan lokal dikirim terenkripsi');
-        $this->assertSame('CABANG DARI VPS', Router::where('ip_address', '10.9.9.9')->value('name'), 'perubahan utama diterima');
-        $this->assertNotNull($settings->get('redundant', 'sync_last_ok_at'));
-        $this->assertFalse(app(Redundancy::class)->runsDuties(), 'cadangan tidak mengirim WA selama utama terhubung');
+        $this->assertSame('KICI', $pushed['tables']['profiles'][0]['name'], 'perubahan cabang dikirim terenkripsi');
+        $this->assertSame('CABANG DARI VPS', Router::where('ip_address', '10.9.9.9')->value('name'), 'perubahan pusat diterima');
+        $this->assertSame('Cabang Pangeo', $settings->get('redundant', 'sync_node_name'), 'info cabang dari VPS disimpan');
+        $this->assertSame([], app(Redundancy::class)->dutyRouterIds(), 'cabang tidak mengirim WA selama VPS terhubung');
         $this->travel(11)->minutes();
-        $this->assertTrue(app(Redundancy::class)->runsDuties(), 'utama putus > 10 menit → cadangan mengambil alih');
-
-        // Sisi server utama: kunci benar dilayani, kunci salah ditolak.
-        $settings->put('redundant', ['sync_role' => 'utama']);
-        $body = $this->call('POST', '/webhooks/sync/pull', [], [], [], ['CONTENT_TYPE' => 'text/plain'], Redundancy::seal(['cursors' => []], self::KEY))->assertOk()->getContent();
-        $this->assertArrayHasKey('routers', Redundancy::open($body, self::KEY)['tables']);
-        $this->call('POST', '/webhooks/sync/pull', [], [], [], ['CONTENT_TYPE' => 'text/plain'], Redundancy::seal(['cursors' => []], 'kunci-salah-0123456789abcdefghijklmnopqrstu'))->assertForbidden();
-        $settings->put('redundant', ['sync_enabled' => '0']);
-        $this->call('POST', '/webhooks/sync/pull', [], [], [], ['CONTENT_TYPE' => 'text/plain'], Redundancy::seal(['cursors' => []], self::KEY))->assertNotFound();
+        $this->assertSame([Router::where('ip_address', '10.9.9.9')->value('id')], app(Redundancy::class)->dutyRouterIds(), 'VPS putus > 10 menit → hanya router milik cabang ini');
     }
 
-    public function test_admin_configures_redundancy_page(): void
+    public function test_vps_serves_each_branch_with_its_own_key_and_tracks_it(): void
+    {
+        $this->seedServerA();
+        app(SnetSettings::class)->put('redundant', ['sync_enabled' => '1', 'sync_role' => 'utama']);
+        $router = Router::sole();
+        $node = RedundantNode::register('Cabang Pangeo', [$router->id]);
+        $other = RedundantNode::register('Cabang Lain', []);
+
+        $body = $this->postAsBranch('pull', ['cursors' => []], $node->secret, $node->node_code)->assertOk()->getContent();
+        $reply = Redundancy::open($body, $node->secret);
+        $this->assertArrayHasKey('routers', $reply['tables']);
+        $this->assertSame(['name' => 'Cabang Pangeo', 'routers' => [$router->sync_uuid]], $reply['node']);
+        $this->assertTrue($node->fresh()->isOnline());
+        $this->assertFalse($other->fresh()->isOnline());
+
+        // Kunci cabang lain, kode tak dikenal, atau cabang nonaktif → ditolak.
+        $this->postAsBranch('pull', ['cursors' => []], $other->secret, $node->node_code)->assertForbidden();
+        $this->postAsBranch('pull', ['cursors' => []], $node->secret, 'TIDAKADA')->assertForbidden();
+        $node->update(['status' => 'inactive']);
+        $this->postAsBranch('ping', ['ping' => true], $node->secret, $node->node_code)->assertForbidden();
+        app(SnetSettings::class)->put('redundant', ['sync_enabled' => '0']);
+        $this->postAsBranch('ping', ['ping' => true], $other->secret, $other->node_code)->assertNotFound();
+    }
+
+    public function test_admin_manages_branches_on_vps_and_branch_settings(): void
     {
         $admin = User::factory()->admin()->create();
-        $this->actingAs($admin)->put('/settings/server-redundan', ['sync_enabled' => 1, 'sync_role' => 'cadangan', 'sync_peer_url' => 'sync.snetwifi.com, 10.66.66.1:8080/', 'sync_key' => self::KEY])
+        $router = Router::factory()->create(['name' => 'S.NET PANGEO']);
+        app(SnetSettings::class)->put('redundant', ['sync_enabled' => '1', 'sync_role' => 'utama']);
+
+        $this->actingAs($admin)->post('/settings/server-redundan/cabang', ['node_name' => 'Cabang Pangeo', 'router_ids' => [$router->id]])
+            ->assertRedirect()->assertSessionHas('node_key', fn ($k) => $k['code'] === 'CABANGPANGEO' && strlen($k['key']) === 48);
+        $node = RedundantNode::sole();
+        $this->assertNotSame($node->secret, $node->getRawOriginal('secret'), 'kunci cabang disimpan terenkripsi');
+        $this->actingAs($admin)->get('/settings/server-redundan')->assertOk()->assertSee('Daftar cabang')->assertSee('CABANGPANGEO')->assertSee('S.NET PANGEO');
+
+        $oldKey = $node->secret;
+        $this->actingAs($admin)->post("/settings/server-redundan/cabang/{$node->id}/kunci")->assertRedirect();
+        $this->assertNotSame($oldKey, $node->fresh()->secret, 'kunci baru, yang lama tidak berlaku');
+        $this->actingAs($admin)->put("/settings/server-redundan/cabang/{$node->id}", ['node_name' => 'Pangeo', 'router_ids' => [], 'status' => 'inactive'])->assertRedirect();
+        $this->assertSame(['Pangeo', [], 'inactive'], [$node->fresh()->node_name, $node->fresh()->router_ids, $node->fresh()->status]);
+
+        // Di server cabang: alamat VPS (domain/IP), kode & kunci cabang.
+        $this->actingAs($admin)->put('/settings/server-redundan', ['sync_enabled' => 1, 'sync_role' => 'cadangan', 'sync_peer_url' => 'smanager.shawir.id, 10.66.66.1:8080/', 'sync_node_code' => 'pangeo', 'sync_key' => self::KEY])
             ->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertSame('https://sync.snetwifi.com, http://10.66.66.1:8080', app(SnetSettings::class)->get('redundant', 'sync_peer_url'), 'domain → https, IP → http');
-        $this->assertSame(self::KEY, app(SnetSettings::class)->secret('redundant', 'sync_key'));
-        $this->assertNotSame(self::KEY, app(SnetSettings::class)->get('redundant', 'sync_key'), 'kunci disimpan terenkripsi');
-        $this->actingAs($admin)->get('/settings/server-redundan')->assertOk()->assertSee('Sinkron sekarang')->assertSee('https://sync.snetwifi.com');
-        $this->actingAs($admin)->put('/settings/server-redundan', ['sync_role' => 'cadangan', 'sync_peer_url' => 'http://', 'sync_key' => self::KEY])->assertSessionHasErrors('sync_peer_url');
+        $s = app(SnetSettings::class);
+        $this->assertSame(['https://smanager.shawir.id, http://10.66.66.1:8080', 'PANGEO', self::KEY], [$s->get('redundant', 'sync_peer_url'), $s->get('redundant', 'sync_node_code'), $s->secret('redundant', 'sync_key')]);
+        $this->actingAs($admin)->put('/settings/server-redundan', ['sync_role' => 'cadangan', 'sync_peer_url' => 'smanager.shawir.id', 'sync_node_code' => ''])->assertSessionHasErrors('sync_node_code');
+        $this->actingAs($admin)->put('/settings/server-redundan', ['sync_role' => 'cadangan', 'sync_peer_url' => 'http://', 'sync_node_code' => 'PANGEO'])->assertSessionHasErrors('sync_peer_url');
         $this->actingAs(User::factory()->teknisi()->create())->get('/settings/server-redundan')->assertForbidden();
     }
 
@@ -200,7 +251,7 @@ class TwoWaySyncTest extends TestCase
         $this->assertSame(['https://sync.snetwifi.com', 'http://10.66.66.1', 'https://vps.snetwifi.com:8443', 'http://localhost:8001', 'http://[::1]:8001'],
             Redundancy::parseAddresses('sync.snetwifi.com 10.66.66.1/, https://vps.snetwifi.com:8443; localhost:8001 [::1]:8001'));
 
-        app(SnetSettings::class)->put('redundant', ['sync_enabled' => '1', 'sync_role' => 'cadangan', 'sync_peer_url' => 'sync.snetwifi.com, 10.66.66.1', 'sync_key' => self::KEY]);
+        $this->configureBranch('sync.snetwifi.com, 10.66.66.1');
         $empty = ['tables' => [], 'tombstones' => [], 'settings' => [], 'radacct' => [], 'cursors' => [], 'more' => false, 'count' => 0];
         Http::fake([
             'sync.snetwifi.com/*' => fn () => throw new ConnectionException('domain tidak bisa dihubungi'),
@@ -213,43 +264,44 @@ class TwoWaySyncTest extends TestCase
         $this->assertNotNull(app(SnetSettings::class)->get('redundant', 'sync_last_ok_at'), 'domain gagal → IP cadangan dipakai');
     }
 
-    public function test_peer_online_status_is_checked_both_ways(): void
+    public function test_branch_checks_vps_online_status(): void
     {
-        $settings = app(SnetSettings::class);
-        $settings->put('redundant', ['sync_enabled' => '1', 'sync_role' => 'utama', 'sync_peer_url' => 'hs.shawir.id, 10.66.66.2', 'sync_key' => self::KEY]);
+        $this->configureBranch('smanager.shawir.id, 10.66.66.1');
         $admin = User::factory()->admin()->create();
-
-        $peer = 'ok';
-        Http::fake(['hs.shawir.id/*' => function () use (&$peer) {
-            return $peer === 'ok' ? Http::response(Redundancy::seal(['role' => 'cadangan', 'time' => time()], self::KEY)) : Http::response('Forbidden', 403);
+        $vps = 'mati';
+        Http::fake(['*' => function () use (&$vps) {
+            return match ($vps) {
+                'mati' => throw new ConnectionException('timeout'),
+                'kunci-salah' => Http::response('Forbidden', 403),
+                default => Http::response(Redundancy::seal(['role' => 'utama', 'time' => time(), 'node' => ['name' => 'Cabang Pangeo', 'routers' => []]], self::KEY)),
+            };
         }]);
 
-        // Pasangan (cadangan) menjawab ping terenkripsi → Online, dengan alamat, peran & waktu respons.
-        $this->actingAs($admin)->getJson('/settings/server-redundan/ping')->assertOk()
-            ->assertJson(['online' => true, 'url' => 'https://hs.shawir.id', 'role' => 'cadangan', 'message' => 'Online.']);
-
-        // Kunci berbeda di pasangan → jelas penyebabnya.
-        $peer = 'kunci-salah';
-        $this->assertStringContainsString('kunci sinkron tidak cocok', app(Redundancy::class)->ping()['message']);
-    }
-
-    public function test_peer_offline_and_same_role_are_reported(): void
-    {
-        app(SnetSettings::class)->put('redundant', ['sync_enabled' => '1', 'sync_role' => 'cadangan', 'sync_peer_url' => 'smanager.shawir.id, 10.66.66.1', 'sync_key' => self::KEY]);
-        $peer = 'mati';
-        Http::fake(['*' => function () use (&$peer) {
-            return $peer === 'mati' ? throw new ConnectionException('timeout') : Http::response(Redundancy::seal(['role' => 'cadangan', 'time' => time()], self::KEY));
-        }]);
         $off = app(Redundancy::class)->ping();
         $this->assertFalse($off['online']);
         $this->assertStringContainsString('https://smanager.shawir.id: tidak bisa dihubungi', $off['message']);
         $this->assertStringContainsString('http://10.66.66.1: tidak bisa dihubungi', $off['message']);
 
-        $peer = 'hidup';
-        $this->assertStringContainsString('peran kedua server sama', app(Redundancy::class)->ping()['message']);
+        $vps = 'kunci-salah';
+        $this->assertStringContainsString('kode/kunci cabang tidak cocok', app(Redundancy::class)->ping()['message']);
 
-        // Endpoint ping juga dilayani server cadangan (dicek dari utama).
-        $body = $this->call('POST', '/webhooks/sync/ping', [], [], [], ['CONTENT_TYPE' => 'text/plain'], Redundancy::seal(['ping' => true], self::KEY))->assertOk()->getContent();
-        $this->assertSame('cadangan', Redundancy::open($body, self::KEY)['role']);
+        $vps = 'hidup';
+        $this->actingAs($admin)->getJson('/settings/server-redundan/ping')->assertOk()
+            ->assertJson(['online' => true, 'url' => 'https://smanager.shawir.id', 'role' => 'utama', 'message' => 'Online.']);
+        $this->assertSame('Cabang Pangeo', app(SnetSettings::class)->get('redundant', 'sync_node_name'));
+    }
+
+    public function test_auto_isolir_on_branch_only_touches_its_own_routers(): void
+    {
+        $mine = Router::factory()->create();
+        $theirs = Router::factory()->create();
+        $billing = app(BillingService::class);
+        $late = fn (Router $r) => PppoeCustomer::factory()->for($r)->create(['status' => 'active', 'is_free' => false, 'monthly_price' => 100000, 'due_day' => 1, 'phone' => '']);
+        [$a, $b] = [$late($mine), $late($theirs)];
+        $this->mock(CustomerService::class, fn ($m) => $m->shouldReceive('setStatus')->once()->withArgs(fn ($c) => $c->is($a))->andReturnTrue());
+
+        $r = app(BillingService::class)->runAutoIsolir(CarbonImmutable::parse('2026-12-20'), [$mine->id]);
+
+        $this->assertSame(1, $r['isolated'], 'pelanggan router cabang lain tidak disentuh');
     }
 }

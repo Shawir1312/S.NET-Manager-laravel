@@ -73,7 +73,7 @@ Aplikasi manajemen ISP / RT-RW Net berbasis web untuk jaringan **S.NET**: pelang
   - Memori/skill yang bisa diajari admin.
 
 ### Server redundan
-- **Sinkron dua arah** VPS ⇄ server lokal lewat WireGuard: data pelanggan, voucher, pembayaran, penagihan, dan RADIUS tetap sama di kedua server. Kalau VPS mati, server lokal tetap bisa dipakai.
+- **Multi-cabang**: VPS sebagai pusat, setiap cabang punya server lokal yang sinkron dua arah (tanpa IP publik, kunci per cabang). Kalau VPS mati, setiap cabang tetap jalan sendiri dan menggabungkan data saat VPS hidup lagi.
 - Data terenkripsi, aturan "perubahan terbaru menang", pembayaran ganda masuk daftar "perlu dicek", dan pengingat WA/auto-isolir hanya dijalankan satu server.
 
 ### Administrasi

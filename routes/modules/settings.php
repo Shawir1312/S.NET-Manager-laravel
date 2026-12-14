@@ -15,6 +15,10 @@ Route::prefix('settings')->name('settings.')->group(function () {
     Route::put('/server-redundan', [RedundancyController::class, 'update'])->name('redundant.update');
     Route::post('/server-redundan/sinkron', [RedundancyController::class, 'run'])->middleware('throttle:10,1')->name('redundant.run');
     Route::get('/server-redundan/ping', [RedundancyController::class, 'ping'])->middleware('throttle:30,1')->name('redundant.ping');
+    Route::post('/server-redundan/cabang', [RedundancyController::class, 'storeNode'])->name('redundant.nodes.store');
+    Route::put('/server-redundan/cabang/{node}', [RedundancyController::class, 'updateNode'])->name('redundant.nodes.update');
+    Route::post('/server-redundan/cabang/{node}/kunci', [RedundancyController::class, 'regenerateNodeKey'])->name('redundant.nodes.key');
+    Route::delete('/server-redundan/cabang/{node}', [RedundancyController::class, 'destroyNode'])->name('redundant.nodes.destroy');
     Route::delete('/server-redundan/konflik/{log}', [RedundancyController::class, 'resolveConflict'])->name('redundant.conflict');
     Route::get('/backup', [SettingController::class, 'backup'])->name('backup');
     Route::post('/backup', [SettingController::class, 'createBackup'])->middleware('throttle:5,1')->name('backup.create');
