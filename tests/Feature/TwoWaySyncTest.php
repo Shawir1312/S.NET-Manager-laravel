@@ -138,6 +138,29 @@ class TwoWaySyncTest extends TestCase
         $this->assertDatabaseMissing('radcheck', ['username' => $voucherUser]);
     }
 
+    public function test_vps_relays_late_branch_changes_and_deletions_to_other_branches(): void
+    {
+        $a = $this->seedServerA();
+        $fromBranchA = $this->sync()->export([]);
+        $deleteOnA = ['tombstones' => [['table' => 'vouchers', 'uuid' => $a['voucher']->sync_uuid, 'at' => now()->toDateTimeString()]]];
+
+        // Cabang B sudah menarik semuanya; cursornya sudah melewati waktu ubah data di bawah.
+        $this->travel(1)->hours();
+        $cursorsB = $this->sync()->export([])['cursors'];
+
+        // Cabang A (sempat putus dari VPS) baru mengirim perubahan lama + penghapusan.
+        $fromBranchA['tables']['pppoe_customers'][0]['full_name'] = 'Budi Cabang A';
+        $fromBranchA['tables']['pppoe_customers'][0]['updated_at'] = now()->subMinutes(30)->toDateTimeString();
+        $this->travel(1)->minutes();
+        $this->sync()->import(['tables' => ['pppoe_customers' => $fromBranchA['tables']['pppoe_customers']]]);
+        $this->sync()->import($deleteOnA);
+
+        $forB = $this->sync()->export($cursorsB);
+        $this->assertSame('Budi Cabang A', $forB['tables']['pppoe_customers'][0]['full_name'] ?? null, 'VPS meneruskan perubahan cabang A ke cabang B');
+        $this->assertArrayNotHasKey('synced_at', $forB['tables']['pppoe_customers'][0]);
+        $this->assertSame($a['voucher']->sync_uuid, collect($forB['tombstones'])->firstWhere('table', 'vouchers')['uuid'] ?? null, 'penghapusan ikut diteruskan');
+    }
+
     public function test_same_month_paid_on_both_servers_is_flagged_for_owner(): void
     {
         $a = $this->seedServerA();

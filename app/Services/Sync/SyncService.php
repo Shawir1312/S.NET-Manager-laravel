@@ -5,6 +5,7 @@ namespace App\Services\Sync;
 use App\Models\PppoeCustomer;
 use App\Models\RedundantLog;
 use App\Models\Router;
+use App\Models\SyncTombstone;
 use App\Models\Voucher;
 use App\Services\Hotspot\VoucherService;
 use App\Services\Radius\RadiusSync;
@@ -76,12 +77,14 @@ class SyncService
         foreach (array_keys(self::TABLES) as $table) {
             $this->assignMissingUuids($table);
             $c = $cursors[$table] ?? self::START;
-            $rows = DB::table($table)->where(fn ($q) => $q->where('updated_at', '>', $c['t'])
-                ->orWhere(fn ($w) => $w->where('updated_at', $c['t'])->where('sync_uuid', '>', $c['u'])))
-                ->whereNotNull('updated_at')->orderBy('updated_at')->orderBy('sync_uuid')->limit($limit)->get();
+            $changed = self::changedAt('updated_at');
+            $rows = DB::table($table)->selectRaw("*, {$changed} as _changed")
+                ->where(fn ($q) => $q->whereRaw("{$changed} > ?", [$c['t']])
+                    ->orWhere(fn ($w) => $w->whereRaw("{$changed} = ?", [$c['t']])->where('sync_uuid', '>', $c['u'])))
+                ->whereNotNull('updated_at')->orderByRaw($changed)->orderBy('sync_uuid')->limit($limit)->get();
             if ($rows->isNotEmpty()) {
                 $last = $rows->last();
-                $out['cursors'][$table] = ['t' => (string) $last->updated_at, 'u' => $last->sync_uuid];
+                $out['cursors'][$table] = ['t' => (string) $last->_changed, 'u' => $last->sync_uuid];
                 $out['tables'][$table] = $this->pack($table, $rows);
                 $out['count'] += $rows->count();
             }
@@ -103,28 +106,39 @@ class SyncService
         }
 
         $sc = (string) ($cursors['_settings'] ?? self::START['t']);
-        $settings = DB::table('pppoe_settings')->where('updated_at', '>', $sc)->orderBy('updated_at')->get(['setting_key', 'setting_value', 'updated_at'])
+        $changed = self::changedAt('updated_at');
+        $settings = DB::table('pppoe_settings')->selectRaw("setting_key, setting_value, updated_at, {$changed} as _changed")
+            ->whereRaw("{$changed} > ?", [$sc])->orderByRaw($changed)->get()
             ->reject(fn ($s) => Str::startsWith($s->setting_key, self::LOCAL_SETTING_PREFIXES))->values();
         if ($settings->isNotEmpty()) {
-            $out['settings'] = $settings->map(fn ($s) => (array) $s)->all();
-            $out['cursors']['_settings'] = (string) $settings->max('updated_at');
+            $out['settings'] = $settings->map(fn ($s) => collect((array) $s)->except('_changed')->all())->all();
+            $out['cursors']['_settings'] = (string) $settings->max('_changed');
             $out['count'] += $settings->count();
         }
 
         $rc = $cursors['_radacct'] ?? self::START;
-        $changed = 'COALESCE(acctstoptime, acctupdatetime, acctstarttime)';
+        $changed = self::changedAt('COALESCE(acctstoptime, acctupdatetime, acctstarttime)');
         $sessions = DB::table('radacct')->selectRaw("*, {$changed} as _changed")
             ->where(fn ($q) => $q->whereRaw("{$changed} > ?", [$rc['t']])->orWhere(fn ($w) => $w->whereRaw("{$changed} = ?", [$rc['t']])->where('acctuniqueid', '>', $rc['u'])))
             ->orderByRaw($changed)->orderBy('acctuniqueid')->limit($limit)->get();
         if ($sessions->isNotEmpty()) {
             $last = $sessions->last();
             $out['cursors']['_radacct'] = ['t' => (string) $last->_changed, 'u' => $last->acctuniqueid];
-            $out['radacct'] = $sessions->map(fn ($s) => collect((array) $s)->except(['radacctid', '_changed'])->all())->all();
+            $out['radacct'] = $sessions->map(fn ($s) => collect((array) $s)->except(['radacctid', '_changed', 'synced_at'])->all())->all();
             $out['count'] += $sessions->count();
             $out['more'] = $out['more'] || $sessions->count() >= $limit;
         }
 
         return $out;
+    }
+
+    /**
+     * Waktu perubahan untuk cursor: waktu ubah asli, atau waktu diterima dari server lain bila lebih baru.
+     * Dengan begitu VPS tetap meneruskan data cabang A ke cabang lain walau datangnya terlambat.
+     */
+    private static function changedAt(string $column): string
+    {
+        return "CASE WHEN synced_at > {$column} THEN synced_at ELSE {$column} END";
     }
 
     /** Baris yang dibuat lewat query langsung (tanpa model) diberi UUID acak sebelum dikirim. */
@@ -149,7 +163,7 @@ class SyncService
             : collect();
 
         return $rows->map(function ($row) use ($table, $cfg, $passwords) {
-            $data = collect((array) $row)->except(['id', ...($cfg['local'] ?? [])])->all();
+            $data = collect((array) $row)->except(['id', '_changed', 'synced_at', ...($cfg['local'] ?? [])])->all();
             foreach ($cfg['refs'] ?? [] as $col => $parent) {
                 $data[$col] = $data[$col] ? ($this->uuidOf[$parent][$data[$col]] ?? null) : null;
             }
@@ -196,7 +210,7 @@ class SyncService
         foreach ($payload['settings'] ?? [] as $s) {
             $local = DB::table('pppoe_settings')->where('setting_key', $s['setting_key'])->first();
             if (! Str::startsWith($s['setting_key'], self::LOCAL_SETTING_PREFIXES) && (! $local || $this->newer($s['updated_at'], $local->updated_at))) {
-                DB::table('pppoe_settings')->updateOrInsert(['setting_key' => $s['setting_key']], ['setting_value' => $s['setting_value'], 'updated_at' => $s['updated_at']]);
+                DB::table('pppoe_settings')->updateOrInsert(['setting_key' => $s['setting_key']], ['setting_value' => $s['setting_value'], 'updated_at' => $s['updated_at'], 'synced_at' => now()]);
                 $result['applied']++;
             }
         }
@@ -217,7 +231,7 @@ class SyncService
     {
         $uuid = $row['sync_uuid'];
         $password = $row['_pppoe_password'] ?? null;
-        $data = collect($row)->except(['sync_uuid', '_pppoe_password'])->only($this->columnsOf($table))->except(['id', ...($cfg['local'] ?? [])])->all();
+        $data = collect($row)->except(['sync_uuid', '_pppoe_password', 'synced_at'])->only($this->columnsOf($table))->except(['id', ...($cfg['local'] ?? [])])->all();
         foreach ($cfg['refs'] ?? [] as $col => $parent) {
             if (array_key_exists($col, $data)) {
                 $data[$col] = $data[$col] ? DB::table($parent)->where('sync_uuid', $data[$col])->value('id') : null;
@@ -228,6 +242,7 @@ class SyncService
         if ($local && ! $this->newer($data['updated_at'] ?? null, $local->updated_at ?? null)) {
             return false; // versi di server ini sama / lebih baru
         }
+        $data['synced_at'] = now();
         if ($local) {
             DB::table($table)->where('id', $local->id)->update($data);
         } else {
@@ -303,6 +318,8 @@ class SyncService
             $this->radiusClientsChanged = true;
         }
         DB::table($table)->where('id', $local->id)->delete();
+        // Dicatat ulang agar penghapusan dari satu cabang ikut diteruskan VPS ke cabang lain.
+        SyncTombstone::create(['table_name' => $table, 'sync_uuid' => $uuid, 'deleted_at' => $deletedAt]);
 
         return true;
     }
@@ -310,13 +327,13 @@ class SyncService
     /** @param  array<string, mixed>  $s */
     private function upsertSession(array $s): bool
     {
-        $s = collect($s)->only($this->columnsOf('radacct'))->except('radacctid')->all();
+        $s = collect($s)->only($this->columnsOf('radacct'))->except(['radacctid', 'synced_at'])->all();
         $local = DB::table('radacct')->where('acctuniqueid', $s['acctuniqueid'])->first();
         $changed = fn ($r) => $r['acctstoptime'] ?? $r['acctupdatetime'] ?? $r['acctstarttime'] ?? null;
         if ($local && ! $this->newer($changed($s), $changed((array) $local)) && ($local->acctsessiontime ?? 0) >= ($s['acctsessiontime'] ?? 0)) {
             return false;
         }
-        DB::table('radacct')->updateOrInsert(['acctuniqueid' => $s['acctuniqueid']], $s);
+        DB::table('radacct')->updateOrInsert(['acctuniqueid' => $s['acctuniqueid']], ['synced_at' => now()] + $s);
 
         return true;
     }
