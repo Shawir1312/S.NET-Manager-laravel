@@ -66,6 +66,8 @@ class SyncWebhookController extends Controller
     private function reply(RedundantNode $node, array $data): Response
     {
         $data['node'] = ['name' => $node->node_name];
+        // Jam lokal VPS (bukan unix time): cabang menolak sinkron bila zona waktu / jam berbeda.
+        $data['clock'] = ['now' => now()->toDateTimeString(), 'tz' => config('app.timezone')];
 
         return response(Redundancy::seal($data, $node->secret), 200, ['Content-Type' => 'text/plain']);
     }

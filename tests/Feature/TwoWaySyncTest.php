@@ -294,6 +294,8 @@ class TwoWaySyncTest extends TestCase
             return match ($vps) {
                 'mati' => throw new ConnectionException('timeout'),
                 'kunci-salah' => Http::response('Forbidden', 403),
+                'wib' => Http::response(Redundancy::seal(['role' => 'utama', 'time' => time(), 'clock' => ['now' => now()->subHours(2)->toDateTimeString(), 'tz' => 'Asia/Jakarta'],
+                    'tables' => [], 'cursors' => [], 'count' => 0, 'more' => false], self::KEY)),
                 default => Http::response(Redundancy::seal(['role' => 'utama', 'time' => time(), 'node' => ['name' => 'Cabang Pangeo']], self::KEY)),
             };
         }]);
@@ -310,6 +312,12 @@ class TwoWaySyncTest extends TestCase
         $this->actingAs($admin)->getJson('/settings/server-redundan/ping')->assertOk()
             ->assertJson(['online' => true, 'url' => 'https://smanager.shawir.id', 'role' => 'utama', 'message' => 'Online.']);
         $this->assertSame('Cabang Pangeo', app(SnetSettings::class)->get('redundant', 'sync_node_name'));
+
+        // VPS masih WIB, cabang WIT → ditolak, bukan diam-diam melewatkan perubahan VPS.
+        $vps = 'wib';
+        $this->assertStringContainsString('beda 120 menit', app(Redundancy::class)->ping()['message']);
+        rescue(fn () => app(Redundancy::class)->run(), report: false);
+        $this->assertStringContainsString('Asia/Jakarta', app(SnetSettings::class)->get('redundant', 'sync_last_error'));
     }
 
     public function test_auto_isolir_on_branch_only_touches_its_own_routers(): void

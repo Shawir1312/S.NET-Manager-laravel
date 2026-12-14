@@ -22,6 +22,9 @@ class Redundancy
     /** Cursor dimundurkan sedikit tiap putaran agar transaksi yang telat tersimpan tidak terlewat (baris sama aman dikirim ulang). */
     public const OVERLAP_SECONDS = 60;
 
+    /** Selisih jam lokal maksimum antara VPS & cabang. */
+    public const MAX_CLOCK_DIFF_MINUTES = 5;
+
     /** Server cadangan mengambil alih tugas otomatis (pengingat WA, auto-isolir) bila utama tak terhubung selama ini. */
     public const PEER_DOWN_MINUTES = 10;
 
@@ -236,6 +239,9 @@ class Redundancy
             }
             $peer = self::open($res->body(), $key);
             $this->rememberNode($peer['node'] ?? null);
+            if ($clockProblem = self::clockProblem($peer['clock'] ?? null)) {
+                return ['online' => true, 'url' => $url, 'ms' => $ms, 'role' => $peer['role'] ?? null, 'clock_diff' => null, 'message' => "Online, tapi {$clockProblem}"];
+            }
 
             return ['online' => true, 'url' => $url, 'ms' => $ms, 'role' => $peer['role'] ?? null, 'clock_diff' => isset($peer['time']) ? (int) $peer['time'] - time() : null,
                 'message' => ($peer['role'] ?? null) === $this->role() ? 'Online, tapi peran kedua server sama — satu harus Utama, satu Cadangan.' : 'Online.'];
@@ -267,10 +273,35 @@ class Redundancy
                 throw new RuntimeException("Server utama ({$url}) menolak sinkron ({$res->status()}). Cek kode & kunci cabang, status cabang di VPS, dan peran server.");
             }
 
-            return self::open($res->body(), $this->key());
+            $reply = self::open($res->body(), $this->key());
+            if ($clockProblem = self::clockProblem($reply['clock'] ?? null)) {
+                throw new RuntimeException("Sinkron dihentikan: {$clockProblem}");
+            }
+
+            return $reply;
         }
 
         throw new RuntimeException('Server utama tidak bisa dihubungi: '.implode('; ', $failures));
+    }
+
+    /**
+     * Jam lokal VPS vs cabang. Waktu ubah data dibandingkan apa adanya, jadi zona waktu berbeda (mis. WIB vs WIT)
+     * membuat perubahan di satu server selalu dianggap lebih lama dan dilewati.
+     *
+     * @param  array{now?: string, tz?: string}|null  $clock
+     */
+    public static function clockProblem(?array $clock): ?string
+    {
+        if (! isset($clock['now'])) {
+            return null;
+        }
+        $diff = (int) round(abs(Carbon::parse($clock['now'])->diffInMinutes(now())));
+        if ($diff <= self::MAX_CLOCK_DIFF_MINUTES) {
+            return null;
+        }
+        $tz = config('app.timezone');
+
+        return "jam VPS ({$clock['now']}, ".($clock['tz'] ?? '?').") beda {$diff} menit dengan server ini ({$tz}). Samakan APP_TIMEZONE & jam kedua server, lalu tekan Sinkron penuh.";
     }
 
     public function log(string $status, string $summary, ?string $details = null): void
