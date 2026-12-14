@@ -29,12 +29,15 @@ class SyncService
     /**
      * Urutan = induk sebelum anak. refs: kolom → tabel induk. local: kolom khusus server ini (tidak dikirim).
      * natural: kunci alami untuk mengadopsi baris yang sudah ada tapi belum punya UUID yang sama.
+     * insert_only: dikirim, tapi tidak menimpa baris yang sudah ada di penerima.
      *
-     * @var array<string, array{refs?: array<string, string>, local?: list<string>, natural?: list<string>}>
+     * @var array<string, array{refs?: array<string, string>, local?: list<string>, natural?: list<string>, insert_only?: list<string>}>
      */
     public const TABLES = [
         'users' => ['local' => ['remember_token', 'last_login_at', 'last_login_ip', 'router_access'], 'natural' => ['email']],
-        'routers' => ['local' => ['nas_id', 'genie_acs_setting_id', 'pppoe_template_id', 'hotspot_template_id', 'is_online', 'last_checked_at', 'last_error', 'last_seen'], 'natural' => ['ip_address']],
+        'routers' => ['local' => ['nas_id', 'genie_acs_setting_id', 'pppoe_template_id', 'hotspot_template_id', 'is_online', 'last_checked_at', 'last_error', 'last_seen'], 'natural' => ['ip_address'],
+            // Koneksi router (IP lewat WireGuard / LAN, login API, secret RADIUS) bisa beda per server: hanya dipakai saat router belum ada.
+            'insert_only' => ['ip_address', 'nas_ip', 'api_user', 'api_password', 'api_port', 'radius_secret']],
         'profiles' => ['refs' => ['router_id' => 'routers'], 'natural' => ['name', 'router_id']],
         'splitters' => ['refs' => ['router_id' => 'routers']],
         'odcs' => ['refs' => ['router_id' => 'routers', 'splitter_id' => 'splitters']],
@@ -79,6 +82,7 @@ class SyncService
             $c = $cursors[$table] ?? self::START;
             $changed = self::changedAt('updated_at');
             $rows = DB::table($table)->selectRaw("*, {$changed} as _changed")
+                ->where(fn ($q) => $q->where('updated_at', '>=', $c['t'])->orWhere('synced_at', '>=', $c['t']))
                 ->where(fn ($q) => $q->whereRaw("{$changed} > ?", [$c['t']])
                     ->orWhere(fn ($w) => $w->whereRaw("{$changed} = ?", [$c['t']])->where('sync_uuid', '>', $c['u'])))
                 ->whereNotNull('updated_at')->orderByRaw($changed)->orderBy('sync_uuid')->limit($limit)->get();
@@ -119,6 +123,9 @@ class SyncService
         $rc = $cursors['_radacct'] ?? self::START;
         $changed = self::changedAt('COALESCE(acctstoptime, acctupdatetime, acctstarttime)');
         $sessions = DB::table('radacct')->selectRaw("*, {$changed} as _changed")
+            // Saringan ber-index dulu (radacct bisa sangat besar), baru urutan pasti lewat {$changed}.
+            ->where(fn ($q) => $q->where('synced_at', '>=', $rc['t'])->orWhere('acctstarttime', '>=', $rc['t'])
+                ->orWhere('acctupdatetime', '>=', $rc['t'])->orWhere('acctstoptime', '>=', $rc['t']))
             ->where(fn ($q) => $q->whereRaw("{$changed} > ?", [$rc['t']])->orWhere(fn ($w) => $w->whereRaw("{$changed} = ?", [$rc['t']])->where('acctuniqueid', '>', $rc['u'])))
             ->orderByRaw($changed)->orderBy('acctuniqueid')->limit($limit)->get();
         if ($sessions->isNotEmpty()) {
@@ -244,7 +251,7 @@ class SyncService
         }
         $data['synced_at'] = now();
         if ($local) {
-            DB::table($table)->where('id', $local->id)->update($data);
+            DB::table($table)->where('id', $local->id)->update(collect($data)->except($cfg['insert_only'] ?? [])->all());
         } else {
             DB::table($table)->insert($data + ['sync_uuid' => $uuid]);
         }

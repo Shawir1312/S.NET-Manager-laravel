@@ -161,6 +161,20 @@ class TwoWaySyncTest extends TestCase
         $this->assertSame($a['voucher']->sync_uuid, collect($forB['tombstones'])->firstWhere('table', 'vouchers')['uuid'] ?? null, 'penghapusan ikut diteruskan');
     }
 
+    public function test_router_connection_settings_stay_per_server(): void
+    {
+        $a = $this->seedServerA();
+        $payload = $this->sync()->export([]);
+        $a['router']->update(['ip_address' => '10.66.66.5', 'api_password' => 'lokal', 'name' => 'Nama Lama']);
+
+        $this->travel(1)->minutes();
+        $payload['tables']['routers'][0] = ['name' => 'PANGEO BARU', 'ip_address' => '192.168.1.1', 'api_password' => 'vps', 'updated_at' => now()->toDateTimeString()] + $payload['tables']['routers'][0];
+        $this->sync()->import($payload);
+
+        $r = $a['router']->fresh();
+        $this->assertSame(['PANGEO BARU', '10.66.66.5', 'lokal'], [$r->name, $r->ip_address, $r->api_password], 'nama ikut, koneksi router tetap milik server ini');
+    }
+
     public function test_same_month_paid_on_both_servers_is_flagged_for_owner(): void
     {
         $a = $this->seedServerA();
