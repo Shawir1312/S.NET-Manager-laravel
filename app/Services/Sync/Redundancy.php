@@ -5,6 +5,7 @@ namespace App\Services\Sync;
 use App\Models\RedundantLog;
 use App\Services\Settings\SnetSettings;
 use Illuminate\Encryption\Encrypter;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -29,7 +30,7 @@ class Redundancy
 
     public function enabled(): bool
     {
-        return $this->settings->get('redundant', 'sync_enabled') === '1' && filled($this->key()) && filled($this->peerUrl());
+        return $this->settings->get('redundant', 'sync_enabled') === '1' && filled($this->key()) && $this->peerUrls() !== [];
     }
 
     public function role(): string
@@ -42,9 +43,33 @@ class Redundancy
         return $this->settings->secret('redundant', 'sync_key');
     }
 
-    public function peerUrl(): string
+    /**
+     * Alamat server pasangan (domain atau IP), dicoba berurutan: mis. domain publik lalu IP WireGuard.
+     *
+     * @return list<string>
+     */
+    public function peerUrls(): array
     {
-        return rtrim((string) $this->settings->get('redundant', 'sync_peer_url', ''), '/');
+        return self::parseAddresses((string) $this->settings->get('redundant', 'sync_peer_url', ''));
+    }
+
+    /**
+     * "sync.domain.com, 10.66.66.1:8080" → ["https://sync.domain.com", "http://10.66.66.1:8080"].
+     * Tanpa skema: IP / localhost memakai http, domain memakai https. Alamat yang tidak valid diabaikan.
+     *
+     * @return list<string>
+     */
+    public static function parseAddresses(string $raw): array
+    {
+        return collect(preg_split('/[\s,;]+/', trim($raw), -1, PREG_SPLIT_NO_EMPTY))->map(function (string $a) {
+            if (! preg_match('#^https?://#i', $a)) {
+                $host = strtolower((string) parse_url('http://'.$a, PHP_URL_HOST));
+                $a = (filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) || $host === 'localhost' ? 'http://' : 'https://').$a;
+            }
+            $a = rtrim($a, '/');
+
+            return filter_var($a, FILTER_VALIDATE_URL) && parse_url($a, PHP_URL_HOST) ? $a : null;
+        })->filter()->unique()->values()->all();
     }
 
     /**
@@ -146,16 +171,32 @@ class Redundancy
         })->all();
     }
 
-    /** @return array<string, mixed> */
+    /** Kirim ke alamat pertama yang bisa dihubungi; alamat berikutnya dicoba bila koneksi gagal / server error. */
     private function call(string $endpoint, array $data): array
     {
-        $res = Http::timeout(90)->connectTimeout(10)->withBody(self::seal($data, $this->key()), 'text/plain')
-            ->post($this->peerUrl().'/webhooks/sync/'.$endpoint);
-        if (! $res->successful()) {
-            throw new RuntimeException("Server utama menolak sinkron ({$res->status()}).");
+        $body = self::seal($data, $this->key());
+        $failures = [];
+        foreach ($this->peerUrls() as $url) {
+            try {
+                $res = Http::timeout(90)->connectTimeout(10)->withBody($body, 'text/plain')->post($url.'/webhooks/sync/'.$endpoint);
+            } catch (ConnectionException $e) {
+                $failures[] = "{$url}: tidak bisa dihubungi";
+
+                continue;
+            }
+            if ($res->serverError()) {
+                $failures[] = "{$url}: error {$res->status()}";
+
+                continue;
+            }
+            if (! $res->successful()) {
+                throw new RuntimeException("Server utama ({$url}) menolak sinkron ({$res->status()}). Cek kunci sinkron & peran server.");
+            }
+
+            return self::open($res->body(), $this->key());
         }
 
-        return self::open($res->body(), $this->key());
+        throw new RuntimeException('Server utama tidak bisa dihubungi: '.implode('; ', $failures));
     }
 
     public function log(string $status, string $summary, ?string $details = null): void

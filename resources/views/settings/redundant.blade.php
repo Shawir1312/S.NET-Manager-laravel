@@ -23,9 +23,10 @@
                     </div>
                 @endforeach
 
-                <label class="form-label fw-semibold mt-3" for="peerUrl">Alamat server pasangan</label>
-                <input class="form-control font-monospace" id="peerUrl" name="sync_peer_url" value="{{ old('sync_peer_url', $s['sync_peer_url'] ?? '') }}" placeholder="http://10.66.66.1 (IP WireGuard server pasangan)">
-                <div class="form-text">Pakai IP WireGuard supaya lalu lintas sinkron tidak lewat internet terbuka. Di server utama isi alamat server cadangan, dan sebaliknya.</div>
+                <label class="form-label fw-semibold mt-3" for="peerUrl">Alamat server pasangan (domain atau IP)</label>
+                <input class="form-control font-monospace" id="peerUrl" name="sync_peer_url" value="{{ old('sync_peer_url', $s['sync_peer_url'] ?? '') }}" placeholder="sync.domainanda.com, 10.66.66.1">
+                <div class="form-text">Boleh domain atau IP, dengan/tanpa <code>http://</code>/<code>https://</code> dan port. Tanpa skema: domain memakai https, IP memakai http.
+                    Pisahkan dengan koma untuk alamat cadangan. Dicoba berurutan, mis. domain dulu lalu IP WireGuard. Di server utama isi alamat server cadangan, dan sebaliknya.</div>
 
                 <label class="form-label fw-semibold mt-3" for="syncKey">Kunci sinkron @if ($key)<span class="badge text-bg-success">tersimpan</span>@endif</label>
                 <div class="input-group">

@@ -33,10 +33,15 @@ class RedundancyController extends Controller
         $d = $request->validate([
             'sync_enabled' => ['sometimes', 'boolean'],
             'sync_role' => ['required', 'in:utama,cadangan'],
-            'sync_peer_url' => ['nullable', 'url:http,https', 'max:200'],
+            'sync_peer_url' => ['nullable', 'string', 'max:300', function ($attr, $value, $fail) {
+                $parts = preg_split('/[\s,;]+/', trim((string) $value), -1, PREG_SPLIT_NO_EMPTY);
+                if (count(Redundancy::parseAddresses((string) $value)) !== count(array_unique($parts))) {
+                    $fail('Alamat server pasangan harus berupa domain atau IP yang valid, mis. sync.domainanda.com atau 10.66.66.1.');
+                }
+            }],
             'sync_key' => ['nullable', 'string', 'min:32', 'max:128', 'regex:/^[A-Za-z0-9_\-]+$/'],
         ], [], ['sync_peer_url' => 'alamat server pasangan', 'sync_key' => 'kunci sinkron']);
-        $values = ['sync_enabled' => $request->boolean('sync_enabled') ? '1' : '0', 'sync_role' => $d['sync_role'], 'sync_peer_url' => rtrim($d['sync_peer_url'] ?? '', '/')];
+        $values = ['sync_enabled' => $request->boolean('sync_enabled') ? '1' : '0', 'sync_role' => $d['sync_role'], 'sync_peer_url' => implode(', ', Redundancy::parseAddresses($d['sync_peer_url'] ?? ''))];
         if (filled($d['sync_key'] ?? null)) {
             $values['sync_key'] = $d['sync_key'];
         }

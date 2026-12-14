@@ -17,6 +17,7 @@ use App\Services\Settings\SnetSettings;
 use App\Services\Sync\Redundancy;
 use App\Services\Sync\SyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -184,11 +185,31 @@ class TwoWaySyncTest extends TestCase
     public function test_admin_configures_redundancy_page(): void
     {
         $admin = User::factory()->admin()->create();
-        $this->actingAs($admin)->put('/settings/server-redundan', ['sync_enabled' => 1, 'sync_role' => 'cadangan', 'sync_peer_url' => 'http://10.66.66.1/', 'sync_key' => self::KEY])
+        $this->actingAs($admin)->put('/settings/server-redundan', ['sync_enabled' => 1, 'sync_role' => 'cadangan', 'sync_peer_url' => 'sync.snetwifi.com, 10.66.66.1:8080/', 'sync_key' => self::KEY])
             ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame('https://sync.snetwifi.com, http://10.66.66.1:8080', app(SnetSettings::class)->get('redundant', 'sync_peer_url'), 'domain → https, IP → http');
         $this->assertSame(self::KEY, app(SnetSettings::class)->secret('redundant', 'sync_key'));
         $this->assertNotSame(self::KEY, app(SnetSettings::class)->get('redundant', 'sync_key'), 'kunci disimpan terenkripsi');
-        $this->actingAs($admin)->get('/settings/server-redundan')->assertOk()->assertSee('Sinkron sekarang')->assertSee('http://10.66.66.1');
+        $this->actingAs($admin)->get('/settings/server-redundan')->assertOk()->assertSee('Sinkron sekarang')->assertSee('https://sync.snetwifi.com');
+        $this->actingAs($admin)->put('/settings/server-redundan', ['sync_role' => 'cadangan', 'sync_peer_url' => 'http://', 'sync_key' => self::KEY])->assertSessionHasErrors('sync_peer_url');
         $this->actingAs(User::factory()->teknisi()->create())->get('/settings/server-redundan')->assertForbidden();
+    }
+
+    public function test_peer_addresses_accept_domain_or_ip_and_fall_back_to_the_next_one(): void
+    {
+        $this->assertSame(['https://sync.snetwifi.com', 'http://10.66.66.1', 'https://vps.snetwifi.com:8443', 'http://localhost:8001', 'http://[::1]:8001'],
+            Redundancy::parseAddresses('sync.snetwifi.com 10.66.66.1/, https://vps.snetwifi.com:8443; localhost:8001 [::1]:8001'));
+
+        app(SnetSettings::class)->put('redundant', ['sync_enabled' => '1', 'sync_role' => 'cadangan', 'sync_peer_url' => 'sync.snetwifi.com, 10.66.66.1', 'sync_key' => self::KEY]);
+        $empty = ['tables' => [], 'tombstones' => [], 'settings' => [], 'radacct' => [], 'cursors' => [], 'more' => false, 'count' => 0];
+        Http::fake([
+            'sync.snetwifi.com/*' => fn () => throw new ConnectionException('domain tidak bisa dihubungi'),
+            '10.66.66.1/webhooks/sync/pull' => Http::response(Redundancy::seal($empty, self::KEY)),
+        ]);
+
+        $this->artisan('snet:sync')->assertSuccessful();
+
+        Http::assertSent(fn (Request $r) => $r->url() === 'http://10.66.66.1/webhooks/sync/pull');
+        $this->assertNotNull(app(SnetSettings::class)->get('redundant', 'sync_last_ok_at'), 'domain gagal → IP cadangan dipakai');
     }
 }

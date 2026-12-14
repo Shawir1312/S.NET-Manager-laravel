@@ -23,7 +23,8 @@ gateway, GenieACS, dan WireGuard. Semua itu tetap per server.
 
 ## Syarat
 
-1. Kedua server terhubung lewat **WireGuard** (pakai IP WireGuard, bukan IP publik).
+1. Kedua server bisa saling dihubungi lewat **domain** atau **IP** (IP publik maupun IP WireGuard).
+   Isi sinkron tetap terenkripsi walaupun lewat internet. Untuk domain publik, sebaiknya pakai HTTPS.
 2. Kedua server memakai **`APP_KEY` yang sama** di `.env`. Password router, WiFi, dan API key tersimpan
    terenkripsi dengan APP_KEY.
 3. **Zona waktu dan jam** kedua server sama. Pasang NTP: `timedatectl set-ntp true`. Pesan sinkron yang
@@ -46,8 +47,13 @@ Buka **Administrasi → Server Redundan**.
 |---|---|---|
 | Aktifkan sinkron | ✔ | ✔ |
 | Peran | **Utama** | **Cadangan** |
-| Alamat server pasangan | `http://IP-WireGuard-lokal` | `http://IP-WireGuard-VPS` |
+| Alamat server pasangan | domain/IP server lokal | domain/IP VPS, mis. `smanager.domainanda.com, 10.66.66.1` |
 | Kunci sinkron | klik **Buat kunci**, simpan | tempel kunci **yang sama** |
+
+**Format alamat:** boleh domain atau IP, dengan atau tanpa `http://`/`https://` dan port.
+- Tanpa skema: domain memakai `https://`, IP memakai `http://`.
+- Bisa diisi beberapa alamat dipisah koma. Alamat dicoba berurutan: kalau domain tidak bisa dihubungi
+  (DNS/internet bermasalah), otomatis pindah ke alamat berikutnya, misalnya IP WireGuard.
 
 ### 3. Sinkron pertama
 Di server lokal tekan **Sinkron penuh**, atau jalankan:
