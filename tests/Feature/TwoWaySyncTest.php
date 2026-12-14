@@ -212,4 +212,44 @@ class TwoWaySyncTest extends TestCase
         Http::assertSent(fn (Request $r) => $r->url() === 'http://10.66.66.1/webhooks/sync/pull');
         $this->assertNotNull(app(SnetSettings::class)->get('redundant', 'sync_last_ok_at'), 'domain gagal → IP cadangan dipakai');
     }
+
+    public function test_peer_online_status_is_checked_both_ways(): void
+    {
+        $settings = app(SnetSettings::class);
+        $settings->put('redundant', ['sync_enabled' => '1', 'sync_role' => 'utama', 'sync_peer_url' => 'hs.shawir.id, 10.66.66.2', 'sync_key' => self::KEY]);
+        $admin = User::factory()->admin()->create();
+
+        $peer = 'ok';
+        Http::fake(['hs.shawir.id/*' => function () use (&$peer) {
+            return $peer === 'ok' ? Http::response(Redundancy::seal(['role' => 'cadangan', 'time' => time()], self::KEY)) : Http::response('Forbidden', 403);
+        }]);
+
+        // Pasangan (cadangan) menjawab ping terenkripsi → Online, dengan alamat, peran & waktu respons.
+        $this->actingAs($admin)->getJson('/settings/server-redundan/ping')->assertOk()
+            ->assertJson(['online' => true, 'url' => 'https://hs.shawir.id', 'role' => 'cadangan', 'message' => 'Online.']);
+
+        // Kunci berbeda di pasangan → jelas penyebabnya.
+        $peer = 'kunci-salah';
+        $this->assertStringContainsString('kunci sinkron tidak cocok', app(Redundancy::class)->ping()['message']);
+    }
+
+    public function test_peer_offline_and_same_role_are_reported(): void
+    {
+        app(SnetSettings::class)->put('redundant', ['sync_enabled' => '1', 'sync_role' => 'cadangan', 'sync_peer_url' => 'smanager.shawir.id, 10.66.66.1', 'sync_key' => self::KEY]);
+        $peer = 'mati';
+        Http::fake(['*' => function () use (&$peer) {
+            return $peer === 'mati' ? throw new ConnectionException('timeout') : Http::response(Redundancy::seal(['role' => 'cadangan', 'time' => time()], self::KEY));
+        }]);
+        $off = app(Redundancy::class)->ping();
+        $this->assertFalse($off['online']);
+        $this->assertStringContainsString('https://smanager.shawir.id: tidak bisa dihubungi', $off['message']);
+        $this->assertStringContainsString('http://10.66.66.1: tidak bisa dihubungi', $off['message']);
+
+        $peer = 'hidup';
+        $this->assertStringContainsString('peran kedua server sama', app(Redundancy::class)->ping()['message']);
+
+        // Endpoint ping juga dilayani server cadangan (dicek dari utama).
+        $body = $this->call('POST', '/webhooks/sync/ping', [], [], [], ['CONTENT_TYPE' => 'text/plain'], Redundancy::seal(['ping' => true], self::KEY))->assertOk()->getContent();
+        $this->assertSame('cadangan', Redundancy::open($body, self::KEY)['role']);
+    }
 }

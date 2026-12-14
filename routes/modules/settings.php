@@ -14,6 +14,7 @@ Route::prefix('settings')->name('settings.')->group(function () {
     Route::get('/server-redundan', [RedundancyController::class, 'edit'])->name('redundant');
     Route::put('/server-redundan', [RedundancyController::class, 'update'])->name('redundant.update');
     Route::post('/server-redundan/sinkron', [RedundancyController::class, 'run'])->middleware('throttle:10,1')->name('redundant.run');
+    Route::get('/server-redundan/ping', [RedundancyController::class, 'ping'])->middleware('throttle:30,1')->name('redundant.ping');
     Route::delete('/server-redundan/konflik/{log}', [RedundancyController::class, 'resolveConflict'])->name('redundant.conflict');
     Route::get('/backup', [SettingController::class, 'backup'])->name('backup');
     Route::post('/backup', [SettingController::class, 'createBackup'])->middleware('throttle:5,1')->name('backup.create');

@@ -1,6 +1,6 @@
 @extends('layouts.app')
 @section('title', 'Server Redundan')
-@section('subtitle', 'Sinkron dua arah antara server utama (VPS) dan server cadangan (lokal) lewat WireGuard.')
+@section('subtitle', 'Sinkron dua arah antara server utama (VPS) dan server cadangan (lokal) lewat domain atau IP.')
 @section('content')
 @include('partials.errors')
 <div class="row g-4">
@@ -59,6 +59,10 @@
             <div class="card-header fw-semibold"><i class="bi bi-activity me-1"></i>Status</div>
             <div class="card-body">
                 <table class="table table-sm mb-3">
+                    <tr><th>Server ini</th><td><span class="badge bg-success">Online</span> <span class="badge text-bg-light border">{{ ucfirst($role) }}</span></td></tr>
+                    <tr><th>Server pasangan</th><td><span id="peerBadge" class="badge bg-secondary">Memeriksa…</span>
+                        <button type="button" class="btn btn-link btn-sm p-0 ms-1" id="peerCheck">Cek sekarang</button>
+                        <div class="small text-body-secondary" id="peerInfo"></div></td></tr>
                     <tr><th>Sinkron</th><td>{!! $enabled ? '<span class="badge bg-success">Aktif</span>' : '<span class="badge bg-secondary">Tidak aktif</span>' !!} <span class="badge text-bg-light border">{{ ucfirst($role) }}</span></td></tr>
                     <tr><th>Terakhir berhasil</th><td>{{ ($s['sync_last_ok_at'] ?? null) ? \Illuminate\Support\Carbon::parse($s['sync_last_ok_at'])->diffForHumans() : 'Belum pernah' }}</td></tr>
                     <tr><th>Error terakhir</th><td class="text-danger">{{ ($s['sync_last_error'] ?? '') ?: '—' }}</td></tr>
@@ -106,6 +110,27 @@
     </div>
 </div>
 <script>
+// Status online server pasangan: dicek saat halaman dibuka lalu tiap 30 detik.
+(function () {
+    const badge = document.getElementById('peerBadge'), info = document.getElementById('peerInfo');
+    const check = async () => {
+        badge.className = 'badge bg-secondary'; badge.textContent = 'Memeriksa…';
+        try {
+            const p = await (await fetch(@json(route('settings.redundant.ping')), { headers: { Accept: 'application/json' } })).json();
+            badge.className = 'badge ' + (p.online ? (p.message === 'Online.' ? 'bg-success' : 'bg-warning text-dark') : 'bg-danger');
+            badge.textContent = p.online ? 'Online' : 'Offline';
+            const parts = [p.url, p.ms !== null ? p.ms + ' ms' : null, p.role ? 'peran ' + p.role : null,
+                p.clock_diff !== null && Math.abs(p.clock_diff) > 30 ? 'selisih jam ' + p.clock_diff + ' dtk' : null].filter(Boolean);
+            info.textContent = (p.message !== 'Online.' ? p.message + ' ' : '') + parts.join(' · ');
+        } catch (e) {
+            badge.className = 'badge bg-danger'; badge.textContent = 'Gagal cek'; info.textContent = '';
+        }
+    };
+    document.getElementById('peerCheck').addEventListener('click', check);
+    check();
+    setInterval(check, 30000);
+})();
+
 document.getElementById('genKey')?.addEventListener('click', () => {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789', bytes = crypto.getRandomValues(new Uint8Array(48));
     document.getElementById('syncKey').value = Array.from(bytes, b => chars[b % chars.length]).join('');

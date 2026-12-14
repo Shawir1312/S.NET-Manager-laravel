@@ -33,6 +33,19 @@ class SyncWebhookController extends Controller
         return $this->reply($result);
     }
 
+    /** Cek online dari server pasangan (dua arah: utama maupun cadangan bisa dicek). */
+    public function ping(Request $request): Response
+    {
+        abort_unless($this->redundancy->enabled(), 404);
+        try {
+            Redundancy::open($request->getContent(), (string) $this->redundancy->key());
+        } catch (Throwable) {
+            abort(403, 'Kunci sinkron tidak cocok atau pesan kedaluwarsa.');
+        }
+
+        return $this->reply(['role' => $this->redundancy->role(), 'time' => time()]);
+    }
+
     /** @return array<string, mixed> */
     private function open(Request $request): array
     {

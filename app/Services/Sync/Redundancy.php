@@ -171,6 +171,46 @@ class Redundancy
         })->all();
     }
 
+    /**
+     * Cek apakah server pasangan online: dicoba tiap alamat, berhenti di yang pertama menjawab.
+     *
+     * @return array{online: bool, url: ?string, ms: ?int, role: ?string, clock_diff: ?int, message: string}
+     */
+    public function ping(): array
+    {
+        $key = (string) $this->key();
+        if ($key === '' || $this->peerUrls() === []) {
+            return ['online' => false, 'url' => null, 'ms' => null, 'role' => null, 'clock_diff' => null, 'message' => 'Isi alamat server pasangan & kunci sinkron dulu.'];
+        }
+        $failures = [];
+        foreach ($this->peerUrls() as $url) {
+            $start = microtime(true);
+            try {
+                $res = Http::timeout(10)->connectTimeout(5)->withBody(self::seal(['ping' => true], $key), 'text/plain')->post($url.'/webhooks/sync/ping');
+            } catch (ConnectionException) {
+                $failures[] = "{$url}: tidak bisa dihubungi";
+
+                continue;
+            }
+            $ms = (int) round((microtime(true) - $start) * 1000);
+            $problem = match (true) {
+                $res->status() === 404 => 'sinkron belum aktif / belum ada fitur sinkron (jalankan s up)',
+                $res->status() === 403 => 'kunci sinkron tidak cocok atau jam kedua server berbeda',
+                ! $res->successful() => "error {$res->status()}",
+                default => null,
+            };
+            if ($problem) {
+                return ['online' => false, 'url' => $url, 'ms' => $ms, 'role' => null, 'clock_diff' => null, 'message' => "Server pasangan menjawab, tapi {$problem}."];
+            }
+            $peer = self::open($res->body(), $key);
+
+            return ['online' => true, 'url' => $url, 'ms' => $ms, 'role' => $peer['role'] ?? null, 'clock_diff' => isset($peer['time']) ? (int) $peer['time'] - time() : null,
+                'message' => ($peer['role'] ?? null) === $this->role() ? 'Online, tapi peran kedua server sama — satu harus Utama, satu Cadangan.' : 'Online.'];
+        }
+
+        return ['online' => false, 'url' => null, 'ms' => null, 'role' => null, 'clock_diff' => null, 'message' => 'Offline: '.implode('; ', $failures)];
+    }
+
     /** Kirim ke alamat pertama yang bisa dihubungi; alamat berikutnya dicoba bila koneksi gagal / server error. */
     private function call(string $endpoint, array $data): array
     {

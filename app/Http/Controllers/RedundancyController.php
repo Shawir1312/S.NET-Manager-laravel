@@ -6,6 +6,7 @@ use App\Models\RedundantLog;
 use App\Services\Audit\AuditLogger;
 use App\Services\Settings\SnetSettings;
 use App\Services\Sync\Redundancy;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -62,6 +63,14 @@ class RedundancyController extends Controller
         }
 
         return back()->with('status', "Sinkron selesai: kirim {$s['pushed']}, terima {$s['pulled']} (diterapkan {$s['applied']}, dihapus {$s['deleted']})".($s['errors'] ? ', '.count($s['errors']).' baris gagal (lihat log).' : '.'));
+    }
+
+    /** Status online server pasangan (dipanggil halaman tiap 30 detik). */
+    public function ping(Redundancy $redundancy): JsonResponse
+    {
+        Gate::authorize('manage-settings');
+
+        return response()->json($redundancy->ping());
     }
 
     public function resolveConflict(RedundantLog $log): RedirectResponse
