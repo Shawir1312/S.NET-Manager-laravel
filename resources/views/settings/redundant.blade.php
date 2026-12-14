@@ -84,7 +84,8 @@
                                     </select>
                                     <button class="btn btn-sm btn-primary">Simpan</button>
                                 </form>
-                                <div class="mt-2">Kunci: <code class="user-select-all">{{ $n->secret }}</code></div>
+                                <div class="mt-2">Kode cabang: <code class="user-select-all">{{ $n->node_code }}</code></div>
+                                <div>Kunci cabang: <code class="user-select-all">{{ $n->secret }}</code></div>
                                 <form method="POST" action="{{ route('settings.redundant.nodes.key', $n) }}" class="mt-1" onsubmit="return confirm('Buat kunci baru? Kunci lama langsung tidak berlaku sampai cabang diisi kunci baru.')">@csrf
                                     <button class="btn btn-sm btn-outline-warning"><i class="bi bi-arrow-repeat me-1"></i>Buat kunci baru</button></form>
                             </details>
