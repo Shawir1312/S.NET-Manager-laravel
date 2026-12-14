@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\RedundancyController;
 use App\Http\Controllers\SettingController;
 use Illuminate\Support\Facades\Route;
 
@@ -10,6 +11,10 @@ Route::prefix('settings')->name('settings.')->group(function () {
     Route::post('/announcements/{announcement}/toggle', [SettingController::class, 'toggleAnnouncement'])->name('announcements.toggle');
     Route::delete('/announcements/{announcement}', [SettingController::class, 'destroyAnnouncement'])->name('announcements.destroy');
     Route::get('/audit', [SettingController::class, 'audit'])->name('audit');
+    Route::get('/server-redundan', [RedundancyController::class, 'edit'])->name('redundant');
+    Route::put('/server-redundan', [RedundancyController::class, 'update'])->name('redundant.update');
+    Route::post('/server-redundan/sinkron', [RedundancyController::class, 'run'])->middleware('throttle:10,1')->name('redundant.run');
+    Route::delete('/server-redundan/konflik/{log}', [RedundancyController::class, 'resolveConflict'])->name('redundant.conflict');
     Route::get('/backup', [SettingController::class, 'backup'])->name('backup');
     Route::post('/backup', [SettingController::class, 'createBackup'])->middleware('throttle:5,1')->name('backup.create');
     Route::get('/backup/{file}', [SettingController::class, 'downloadBackup'])->where('file', '[A-Za-z0-9.\-]+')->name('backup.download');

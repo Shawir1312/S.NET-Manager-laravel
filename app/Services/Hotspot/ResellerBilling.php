@@ -118,7 +118,7 @@ class ResellerBilling
                         // Penjualan di periode ini cukup dihapus; yang sudah ditagih sebelumnya dikurangkan dari tunggakan.
                         $inWindow = (clone $sale)->when($last, fn ($q) => $q->where('sold_at', '>', $last->created_at))->exists() && ! ($ignorePrevious && ! $last);
                         $deduct += $inWindow ? 0 : 1;
-                        $sale->delete();
+                        $sale->get()->each->delete();
                         app(VoucherService::class)->retire(Voucher::find($c['voucher_id']), 'rusak');
                     }
                     $claims[] = ['voucher_id' => $c['voucher_id'], 'voucher_username' => $c['kode'], 'status' => $status, 'evidence' => $c['bukti']];

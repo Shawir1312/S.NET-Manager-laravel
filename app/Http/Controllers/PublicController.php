@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\PppoeCustomer;
-use App\Models\SalesLog;
 use App\Models\Voucher;
 use App\Services\Hotspot\VoucherService;
 use App\Services\Payment\PaymentGatewayService;
@@ -14,7 +13,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 use RuntimeException;
 
-/** Halaman tanpa login: isolir (dibuka router saat pelanggan diisolir), cek & perpanjang voucher. */
+/** Halaman tanpa login: isolir (dibuka router saat pelanggan diisolir) dan cek voucher. */
 class PublicController extends Controller
 {
     /**
@@ -65,35 +64,5 @@ class PublicController extends Controller
         }
 
         return view('portal.voucher', compact('voucher', 'remaining'));
-    }
-
-    /** Perpanjang: voucher lama (aktif/expired) diganti voucher baru dengan paket yang sama. */
-    public function extend(Request $request, VoucherService $vouchers): View
-    {
-        $d = $request->validate(['old_code' => ['required', 'string', 'max:64'], 'new_code' => ['required', 'string', 'max:64', 'different:old_code']]);
-        $old = Voucher::with('profile')->where('username', $d['old_code'])->whereIn('status', ['active', 'expired'])->first();
-        $new = Voucher::where('username', $d['new_code'])->where('status', 'unused')->first();
-
-        $error = match (true) {
-            ! $old => 'Voucher lama tidak ditemukan atau belum pernah dipakai.',
-            ! $new => 'Voucher baru tidak ditemukan atau sudah terpakai.',
-            $old->profile_id !== $new->profile_id => 'Paket voucher baru harus sama dengan voucher lama.',
-            default => null,
-        };
-        if ($error) {
-            return view('portal.voucher', ['voucher' => null, 'remaining' => null, 'extendError' => $error]);
-        }
-
-        DB::transaction(function () use ($old, $new, $vouchers) {
-            $p = $old->profile;
-            $new->update(['status' => 'active', 'used_at' => now(), 'expired_at' => now()->addSeconds(VoucherService::seconds((int) $p->validity_value, $p->validity_unit))]);
-            // Dulu voucher hasil perpanjangan tidak pernah tercatat sebagai penjualan.
-            if ($p->include_in_sales && ! SalesLog::where('voucher_id', $new->id)->exists()) {
-                SalesLog::create(['voucher_id' => $new->id, 'voucher_username' => $new->username, 'profile_id' => $p->id, 'profile_name' => $p->name, 'router_id' => $new->router_id, 'sold_by' => $new->generated_by, 'price' => $p->price, 'sold_at' => now()]);
-            }
-            $vouchers->retire($old, 'expired');
-        });
-
-        return view('portal.voucher', ['voucher' => $new->fresh('profile'), 'remaining' => null, 'extended' => true]);
     }
 }

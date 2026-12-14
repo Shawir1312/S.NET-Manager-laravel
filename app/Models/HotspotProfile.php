@@ -2,12 +2,15 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\Syncable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class HotspotProfile extends Model
 {
+    use Syncable;
+
     protected $table = 'profiles';
 
     /** @var list<string> */

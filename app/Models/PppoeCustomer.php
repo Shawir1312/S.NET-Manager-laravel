@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\Syncable;
 use Database\Factories\PppoeCustomerFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -12,6 +13,8 @@ class PppoeCustomer extends Model
 {
     /** @use HasFactory<PppoeCustomerFactory> */
     use HasFactory;
+
+    use Syncable;
 
     protected $table = 'pppoe_customers';
 

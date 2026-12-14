@@ -100,16 +100,13 @@ class PortalTest extends TestCase
         $this->withServerVariables(['REMOTE_ADDR' => '10.1.1.1'])->withHeader('X-Forwarded-For', '10.9.9.9')->get('/isolir')->assertDontSee(explode(' ', $this->customer->full_name)[0]);
     }
 
-    public function test_voucher_extend_logs_sale_and_retires_old(): void
+    public function test_voucher_check_shows_status_without_extend_form(): void
     {
         $profile = HotspotProfile::create(['name' => '1H', 'validity_value' => 1, 'validity_unit' => 'days', 'duration_value' => 0, 'duration_unit' => 'hours', 'price' => 5000, 'include_in_sales' => true, 'is_active' => true]);
-        $old = Voucher::create(['username' => 'OLD1', 'password' => 'OLD1', 'profile_id' => $profile->id, 'status' => 'expired']);
-        Voucher::create(['username' => 'NEW1', 'password' => 'NEW1', 'profile_id' => $profile->id, 'status' => 'unused']);
+        Voucher::create(['username' => 'CEK1', 'password' => 'CEK1', 'profile_id' => $profile->id, 'status' => 'active']);
 
-        $this->post('/voucher/extend', ['old_code' => 'OLD1', 'new_code' => 'NEW1'])->assertOk()->assertSee('berhasil diperpanjang');
-        $this->assertSame('active', Voucher::where('username', 'NEW1')->value('status'));
-        $this->assertDatabaseHas('sales_log', ['voucher_username' => 'NEW1', 'price' => 5000]);
-        $this->post('/voucher/extend', ['old_code' => 'OLD1', 'new_code' => 'NEW1'])->assertSee('sudah terpakai');
-        $this->get('/voucher?code=NEW1')->assertOk()->assertHeaderMissing('X-Frame-Options');
+        $this->get('/voucher?code=CEK1')->assertOk()->assertSee('Aktif')->assertDontSee('Perpanjang')->assertHeaderMissing('X-Frame-Options');
+        $this->get('/voucher?code=TIDAKADA')->assertOk()->assertSee('Voucher tidak ditemukan');
+        $this->post('/voucher/extend', ['old_code' => 'CEK1', 'new_code' => 'X'])->assertNotFound();
     }
 }

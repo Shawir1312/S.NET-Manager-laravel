@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\Syncable;
 use Illuminate\Database\Eloquent\Model;
 
 class SalesLog extends Model
 {
-    protected $table = 'sales_log';
+    use Syncable;
 
-    public $timestamps = false;
+    protected $table = 'sales_log';
 
     /** @var list<string> */
     protected $fillable = ['voucher_id', 'voucher_username', 'profile_id', 'profile_name', 'router_id', 'sold_by', 'price', 'sold_at', 'synced_to_master'];

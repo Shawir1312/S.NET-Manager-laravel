@@ -11,6 +11,7 @@ use App\Services\Network\OntRemoteService;
 use App\Services\ONT\OntLookupService;
 use App\Services\Pppoe\BillingService;
 use App\Services\Settings\BackupService;
+use App\Services\Sync\Redundancy;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 
@@ -59,8 +60,26 @@ Artisan::command('snet:reminders', function (BillingService $billing) {
     $this->info("Pengingat terkirim: H-3 {$r['reminder_h3']} | H-1 {$r['reminder_h1']} | H-0 {$r['reminder_h0']}");
 })->purpose('Kirim pengingat tagihan WhatsApp H-3, H-1 dan hari H');
 
-Schedule::command('snet:auto-isolir')->hourly()->withoutOverlapping();
-Schedule::command('snet:reminders')->dailyAt('08:00')->withoutOverlapping();
+// Server redundan: hanya satu server yang mengirim WA & mengisolir (utama, atau cadangan bila utama mati).
+Schedule::command('snet:auto-isolir')->hourly()->withoutOverlapping()->when(fn () => app(Redundancy::class)->runsDuties());
+Schedule::command('snet:reminders')->dailyAt('08:00')->withoutOverlapping()->when(fn () => app(Redundancy::class)->runsDuties());
+
+Artisan::command('snet:sync {--full : Kirim & ambil semua data dari awal (pertama kali)}', function (Redundancy $redundancy) {
+    if (! $redundancy->enabled() || $redundancy->role() !== 'cadangan') {
+        $this->line('Sinkron tidak aktif di server ini (hanya dijalankan server cadangan).');
+
+        return 0;
+    }
+    $s = $redundancy->run((bool) $this->option('full'));
+    $this->info("Kirim {$s['pushed']}, terima {$s['pulled']} (diterapkan {$s['applied']}, dihapus {$s['deleted']}), gagal ".count($s['errors']).'.');
+    foreach (array_slice($s['errors'], 0, 10) as $e) {
+        $this->warn($e);
+    }
+
+    return 0;
+})->purpose('Sinkron dua arah dengan server utama (dijalankan di server cadangan)');
+
+Schedule::command('snet:sync')->everyMinute()->withoutOverlapping(10)->when(fn () => app(Redundancy::class)->enabled() && app(Redundancy::class)->role() === 'cadangan');
 
 Artisan::command('snet:vouchers-expire', function (VoucherService $vouchers) {
     $r = $vouchers->expire();

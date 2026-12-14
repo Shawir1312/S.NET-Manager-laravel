@@ -42,7 +42,7 @@ class RouterController extends Controller
         Gate::authorize('manage-settings');
         $router = DB::transaction(function () use ($request) {
             $router = Router::create($this->validated($request));
-            $this->syncNas($router);
+            $router->syncNas();
 
             return $router;
         });
@@ -63,7 +63,7 @@ class RouterController extends Controller
         Gate::authorize('manage-settings');
         DB::transaction(function () use ($request, $router) {
             $router->update($this->validated($request, $router));
-            $this->syncNas($router);
+            $router->syncNas();
         });
         $this->audit->log('router.updated', $router, ['name' => $router->name]);
 
@@ -116,7 +116,7 @@ class RouterController extends Controller
     public function syncRadius(RadiusSync $radius, VoucherService $vouchers): RedirectResponse
     {
         Gate::authorize('manage-settings');
-        Router::all()->each(fn (Router $r) => $this->syncNas($r));
+        Router::all()->each(fn (Router $r) => $r->syncNas());
         $customers = 0;
         PppoeCustomer::query()->each(function (PppoeCustomer $c) use ($radius, &$customers) {
             $radius->syncCustomer($c);
@@ -159,16 +159,5 @@ class RouterController extends Controller
         }
 
         return $d;
-    }
-
-    /** FreeRADIUS hanya menerima request dari NAS yang terdaftar di tabel `nas`. */
-    private function syncNas(Router $router): void
-    {
-        $row = ['nasname' => $router->nas_ip, 'shortname' => mb_substr($router->name, 0, 32), 'type' => 'mikrotik', 'secret' => $router->radius_secret, 'description' => 'S.NET: '.$router->name];
-        if ($router->nas_id && DB::table('nas')->where('id', $router->nas_id)->exists()) {
-            DB::table('nas')->where('id', $router->nas_id)->update($row);
-        } else {
-            $router->forceFill(['nas_id' => DB::table('nas')->insertGetId($row)])->save();
-        }
     }
 }

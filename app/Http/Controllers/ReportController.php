@@ -66,8 +66,9 @@ class ReportController extends Controller
     {
         Gate::authorize('manage-settings');
         $n = DB::transaction(function () {
-            SalesLog::query()->delete();
-            Penagihan::query()->delete();
+            // Hapus per baris agar penghapusan tercatat & ikut tersinkron ke server pasangan.
+            SalesLog::query()->lazyById()->each->delete();
+            Penagihan::query()->lazyById()->each->delete();
             $n = 0;
             Voucher::with('profile')->whereIn('status', ['active', 'expired'])->whereNotNull('used_at')
                 ->whereHas('profile', fn ($q) => $q->where('include_in_sales', true))

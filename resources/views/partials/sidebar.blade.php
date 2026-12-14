@@ -50,6 +50,7 @@
             ['Config GenieACS', 'bi-hdd-rack', 'settings.genieacs.edit', 'manage-settings'],
             ['Audit Log', 'bi-journal-text', 'settings.audit', 'view-audit'],
             ['Backup / Restore', 'bi-cloud-download', 'settings.backup', 'manage-settings'],
+            ['Server Redundan', 'bi-hdd-network', 'settings.redundant', 'manage-settings'],
             ['Status Sistem', 'bi-activity', 'system.index', 'manage-users'],
             ['Pengaturan', 'bi-sliders', 'settings.general', 'manage-settings'],
         ],

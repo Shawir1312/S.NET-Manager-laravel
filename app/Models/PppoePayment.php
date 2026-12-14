@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\Syncable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class PppoePayment extends Model
 {
+    use Syncable;
+
     protected $table = 'pppoe_payments';
 
     /** @var list<string> */

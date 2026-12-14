@@ -2,16 +2,20 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\Syncable;
 use Database\Factories\RouterFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 class Router extends Model
 {
     /** @use HasFactory<RouterFactory> */
     use HasFactory;
+
+    use Syncable;
 
     protected $table = 'routers';
 
@@ -68,5 +72,16 @@ class Router extends Model
             $this->is_online === null || ! $this->last_checked_at || $this->last_checked_at->lt(now()->subMinutes(5)) => 'unknown',
             default => $this->is_online ? 'online' : 'offline',
         };
+    }
+
+    /** FreeRADIUS hanya menerima request dari NAS yang terdaftar di tabel `nas`. */
+    public function syncNas(): void
+    {
+        $row = ['nasname' => $this->nas_ip, 'shortname' => mb_substr($this->name, 0, 32), 'type' => 'mikrotik', 'secret' => $this->radius_secret, 'description' => 'S.NET: '.$this->name];
+        if ($this->nas_id && DB::table('nas')->where('id', $this->nas_id)->exists()) {
+            DB::table('nas')->where('id', $this->nas_id)->update($row);
+        } else {
+            $this->forceFill(['nas_id' => DB::table('nas')->insertGetId($row)])->saveQuietly();
+        }
     }
 }

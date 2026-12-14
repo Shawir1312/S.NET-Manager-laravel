@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\Syncable;
 use Database\Factories\SplitterFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -12,6 +13,8 @@ class Splitter extends Model
 {
     /** @use HasFactory<SplitterFactory> */
     use HasFactory;
+
+    use Syncable;
 
     public const RATIOS = [2, 4, 8, 16];
 

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\Syncable;
 use Database\Factories\OdcFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -13,6 +14,8 @@ class Odc extends Model
 {
     /** @use HasFactory<OdcFactory> */
     use HasFactory;
+
+    use Syncable;
 
     /** @var list<string> */
     protected $fillable = ['router_id', 'splitter_id', 'path', 'name', 'latitude', 'longitude', 'capacity', 'notes'];

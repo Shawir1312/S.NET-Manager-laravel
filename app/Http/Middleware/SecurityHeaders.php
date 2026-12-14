@@ -13,7 +13,7 @@ class SecurityHeaders
         $response = $next($request);
 
         // Halaman voucher publik ditanam (iframe) di halaman login hotspot MikroTik.
-        if (! $request->routeIs('voucher.check', 'voucher.extend')) {
+        if (! $request->routeIs('voucher.check')) {
             $response->headers->set('X-Frame-Options', 'DENY');
         }
         $response->headers->set('X-Content-Type-Options', 'nosniff');

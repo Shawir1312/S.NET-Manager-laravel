@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\Syncable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Voucher extends Model
 {
+    use Syncable;
+
     protected $table = 'vouchers';
 
     /** @var list<string> */
