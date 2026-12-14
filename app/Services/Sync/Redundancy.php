@@ -89,8 +89,8 @@ class Redundancy
 
     /**
      * Router yang pelanggannya diurus server ini untuk pengingat WA & auto-isolir:
-     * null = semua (server utama / sinkron mati); [] = tidak ada (cabang selagi VPS terhubung);
-     * daftar id = router milik cabang ini, hanya saat VPS tak terhubung > PEER_DOWN_MINUTES (tidak dobel antar cabang).
+     * null = semua (server utama / sinkron mati / cabang saat VPS tak terhubung > PEER_DOWN_MINUTES);
+     * [] = tidak ada (cabang selagi VPS terhubung).
      *
      * @return list<int>|null
      */
@@ -104,20 +104,14 @@ class Redundancy
             return [];
         }
 
-        return Router::whereIn('sync_uuid', $this->nodeRouterUuids())->pluck('id')->map(fn ($id) => (int) $id)->all();
+        return null;
     }
 
-    /** @return list<string> UUID router milik cabang ini (dikirim VPS tiap sinkron) */
-    public function nodeRouterUuids(): array
-    {
-        return json_decode((string) $this->settings->get('redundant', 'sync_routers', '[]'), true) ?: [];
-    }
-
-    /** Simpan info cabang dari VPS (nama & router yang diurus). */
+    /** Simpan info cabang dari VPS (nama cabang). */
     private function rememberNode(mixed $node): void
     {
         if (is_array($node)) {
-            $this->settings->put('redundant', ['sync_node_name' => (string) ($node['name'] ?? ''), 'sync_routers' => json_encode(array_values((array) ($node['routers'] ?? [])))]);
+            $this->settings->put('redundant', ['sync_node_name' => (string) ($node['name'] ?? '')]);
         }
     }
 

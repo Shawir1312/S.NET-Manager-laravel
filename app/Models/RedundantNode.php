@@ -26,7 +26,7 @@ class RedundantNode extends Model
     protected $hidden = ['api_key', 'secret'];
 
     /** Cabang baru dengan kode unik & kunci acak. */
-    public static function register(string $name, array $routerIds): self
+    public static function register(string $name): self
     {
         $base = Str::upper(Str::limit(Str::slug($name, ''), 20, '')) ?: 'CABANG';
         $code = $base;
@@ -34,7 +34,7 @@ class RedundantNode extends Model
             $code = $base.$i;
         }
 
-        return static::create(['node_name' => $name, 'node_code' => $code, 'router_ids' => array_values(array_map('intval', $routerIds)), 'status' => 'active']
+        return static::create(['node_name' => $name, 'node_code' => $code, 'status' => 'active']
             + self::freshKey());
     }
 

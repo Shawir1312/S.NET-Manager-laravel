@@ -38,8 +38,8 @@ gateway, GenieACS, dan WireGuard.
 ## Pengingat WA & auto-isolir
 
 - **VPS hidup:** hanya VPS yang mengirim pengingat WA dan menjalankan auto-isolir, untuk semua pelanggan.
-- **VPS tak terhubung lebih dari 10 menit:** setiap cabang mengambil alih, tapi **hanya untuk pelanggan di
-  router milik cabang itu** (diatur di VPS). Pelanggan tidak menerima WA ganda dari beberapa cabang.
+- **VPS tak terhubung lebih dari 10 menit:** setiap cabang mengambil alih untuk **semua router / semua pelanggan**.
+  Bila ada beberapa cabang, pelanggan bisa menerima WA pengingat lebih dari sekali selama VPS mati.
 
 ## Syarat
 
@@ -55,8 +55,8 @@ gateway, GenieACS, dan WireGuard.
 
 ### 1. Di VPS: aktifkan pusat & daftarkan cabang
 1. **Administrasi → Server Redundan** → centang **Aktifkan sinkron**, peran **Utama / pusat (VPS)** → **Simpan**.
-2. Di **Daftar cabang → Tambah cabang**: isi nama (misalnya "Cabang Pangeo") dan centang **router milik
-   cabang itu** → **Tambah & buat kunci**.
+2. Di **Daftar cabang → Tambah cabang**: isi nama (misalnya "Cabang Pangeo") → **Tambah & buat kunci**.
+   Setiap cabang mendapat salinan seluruh database (semua router).
 3. Salin **kode cabang** dan **kunci cabang** yang muncul. Kunci bisa dilihat lagi di "Ubah / kunci".
 
 ### 2. Server cabang: pasang aplikasi & salin database VPS
@@ -86,7 +86,7 @@ dengan yang tercatat di menu Router / NAS (ikut tersinkron).
 ## Mengelola cabang (di VPS)
 
 - **Online/Offline** setiap cabang terlihat di Daftar cabang (online = sinkron dalam 3 menit terakhir).
-- **Ubah / kunci:** ganti nama, router milik cabang, nonaktifkan (sinkron cabang itu ditolak), atau
+- **Ubah / kunci:** ganti nama, nonaktifkan (sinkron cabang itu ditolak), atau
   **Buat kunci baru** (kunci lama langsung tidak berlaku, lalu tempel kunci baru ke server cabang).
 - **Hapus** cabang: server cabang itu tidak bisa sinkron lagi.
 

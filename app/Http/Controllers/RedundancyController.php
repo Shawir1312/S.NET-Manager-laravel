@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Models\RedundantLog;
 use App\Models\RedundantNode;
-use App\Models\Router;
 use App\Services\Audit\AuditLogger;
 use App\Services\Settings\SnetSettings;
 use App\Services\Sync\Redundancy;
@@ -26,7 +25,6 @@ class RedundancyController extends Controller
             's' => $settings->all('redundant'), 'key' => $redundancy->key(), 'role' => $redundancy->role(), 'enabled' => $redundancy->enabled(),
             'runsDuties' => $redundancy->runsDuties(), 'nodeCode' => $redundancy->nodeCode(),
             'nodes' => RedundantNode::orderBy('node_name')->get(),
-            'routers' => Router::orderBy('name')->get(['id', 'name', 'sync_uuid']),
             'conflicts' => RedundantLog::where('status', 'conflict')->latest('id')->get(),
             'logs' => RedundantLog::where('status', '!=', 'conflict')->latest('id')->limit(50)->get(),
         ]);
@@ -83,19 +81,19 @@ class RedundancyController extends Controller
     public function storeNode(Request $request, AuditLogger $audit): RedirectResponse
     {
         Gate::authorize('manage-settings');
-        $d = $request->validate(['node_name' => ['required', 'string', 'max:100'], 'router_ids' => ['array'], 'router_ids.*' => ['integer', 'exists:routers,id']], [], ['node_name' => 'nama cabang']);
-        $node = RedundantNode::register($d['node_name'], $d['router_ids'] ?? []);
+        $d = $request->validate(['node_name' => ['required', 'string', 'max:100']], [], ['node_name' => 'nama cabang']);
+        $node = RedundantNode::register($d['node_name']);
         $audit->log('redundant.node_created', null, ['node' => $node->node_code]);
 
         return back()->with('status', "Cabang {$node->node_name} didaftarkan (kode {$node->node_code}).")->with('node_key', ['code' => $node->node_code, 'key' => $node->secret]);
     }
 
-    /** VPS: ubah nama, router milik cabang, atau aktif/nonaktif. */
+    /** VPS: ubah nama atau aktif/nonaktif. */
     public function updateNode(Request $request, RedundantNode $node, AuditLogger $audit): RedirectResponse
     {
         Gate::authorize('manage-settings');
-        $d = $request->validate(['node_name' => ['required', 'string', 'max:100'], 'router_ids' => ['array'], 'router_ids.*' => ['integer', 'exists:routers,id'], 'status' => ['required', 'in:active,inactive']]);
-        $node->update(['node_name' => $d['node_name'], 'router_ids' => array_values(array_map('intval', $d['router_ids'] ?? [])), 'status' => $d['status']]);
+        $d = $request->validate(['node_name' => ['required', 'string', 'max:100'], 'status' => ['required', 'in:active,inactive']]);
+        $node->update(['node_name' => $d['node_name'], 'status' => $d['status']]);
         $audit->log('redundant.node_updated', null, ['node' => $node->node_code, 'status' => $d['status']]);
 
         return back()->with('status', "Cabang {$node->node_name} diperbarui.");

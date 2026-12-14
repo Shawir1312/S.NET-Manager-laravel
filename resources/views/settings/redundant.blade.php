@@ -3,7 +3,6 @@
 @section('subtitle', 'VPS sebagai pusat, server tiap cabang sinkron dua arah ke VPS (cukup internet keluar, tanpa IP publik).')
 @section('content')
 @include('partials.errors')
-@php($routerNames = $routers->pluck('name', 'id'))
 @if (session('node_key'))
     <div class="alert alert-warning">
         <div class="fw-bold mb-1"><i class="bi bi-key me-1"></i>Salin ke server cabang sekarang (Administrasi → Server Redundan):</div>
@@ -26,7 +25,7 @@
 
                 <div class="form-label fw-semibold">Peran server ini</div>
                 @foreach (['utama' => ['Utama / pusat (VPS)', 'Melayani sinkron semua cabang. Menjalankan pengingat WA & auto-isolir untuk semua pelanggan.'],
-                    'cadangan' => ['Cabang (server lokal)', 'Sinkron ke VPS tiap menit. Bila VPS tak terhubung '.\App\Services\Sync\Redundancy::PEER_DOWN_MINUTES.' menit, menjalankan pengingat WA & auto-isolir hanya untuk router milik cabang ini.']] as $value => [$label, $hint])
+                    'cadangan' => ['Cabang (server lokal)', 'Sinkron ke VPS tiap menit. Bila VPS tak terhubung '.\App\Services\Sync\Redundancy::PEER_DOWN_MINUTES.' menit, menjalankan pengingat WA & auto-isolir untuk semua router.']] as $value => [$label, $hint])
                     <div class="form-check mb-1">
                         <input class="form-check-input js-role" type="radio" name="sync_role" value="{{ $value }}" id="role_{{ $value }}" @checked(old('sync_role', $role) === $value)>
                         <label class="form-check-label" for="role_{{ $value }}"><strong>{{ $label }}</strong> <span class="text-body-secondary small d-block">{{ $hint }}</span></label>
@@ -51,8 +50,7 @@
                     </div>
                     <div class="form-text">Kode & kunci dibuat di VPS: Server Redundan → Daftar cabang → Tambah cabang.</div>
                     @if (($s['sync_node_name'] ?? '') !== '')
-                        <div class="small mt-2">Terdaftar di VPS sebagai <strong>{{ $s['sync_node_name'] }}</strong>; router milik cabang ini:
-                            {{ $routers->whereIn('sync_uuid', json_decode($s['sync_routers'] ?? '[]', true) ?: [])->pluck('name')->implode(', ') ?: 'belum ada (atur di VPS)' }}.</div>
+                        <div class="small mt-2">Terdaftar di VPS sebagai <strong>{{ $s['sync_node_name'] }}</strong> (semua router).</div>
                     @endif
                 </div>
             </div>
@@ -73,7 +71,6 @@
                                     <strong>{{ $n->node_name }}</strong> <code>{{ $n->node_code }}</code>
                                     {!! $n->status !== 'active' ? '<span class="badge bg-secondary">Nonaktif</span>' : ($n->isOnline() ? '<span class="badge bg-success">Online</span>' : '<span class="badge bg-danger">Offline</span>') !!}
                                     <div class="text-body-secondary">Terakhir sinkron: {{ $n->last_sync_at?->diffForHumans() ?? 'belum pernah' }}@if ($n->node_ip) · IP {{ $n->node_ip }}@endif</div>
-                                    <div>Router: {{ collect($n->router_ids)->map(fn ($id) => $routerNames[$id] ?? null)->filter()->implode(', ') ?: '—' }}</div>
                                 </div>
                                 <form method="POST" action="{{ route('settings.redundant.nodes.destroy', $n) }}" onsubmit="return confirm('Hapus cabang {{ $n->node_name }}? Server cabang itu tidak bisa sinkron lagi.')">@csrf @method('DELETE')
                                     <button class="btn btn-sm btn-outline-danger" aria-label="Hapus cabang {{ $n->node_name }}"><i class="bi bi-trash"></i></button></form>
@@ -81,9 +78,6 @@
                             <details class="mt-2"><summary>Ubah / kunci</summary>
                                 <form method="POST" action="{{ route('settings.redundant.nodes.update', $n) }}" class="mt-2">@csrf @method('PUT')
                                     <input class="form-control form-control-sm mb-2" name="node_name" value="{{ $n->node_name }}" required maxlength="100" aria-label="Nama cabang">
-                                    <div class="mb-2">@foreach ($routers as $r)
-                                        <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="router_ids[]" value="{{ $r->id }}" @checked(in_array($r->id, (array) $n->router_ids))> <span class="form-check-label">{{ $r->name }}</span></label>
-                                    @endforeach</div>
                                     <select class="form-select form-select-sm mb-2" name="status" aria-label="Status cabang">
                                         <option value="active" @selected($n->status === 'active')>Aktif</option>
                                         <option value="inactive" @selected($n->status !== 'active')>Nonaktif (tolak sinkron)</option>
@@ -102,10 +96,6 @@
                     <form method="POST" action="{{ route('settings.redundant.nodes.store') }}" class="border-top pt-3 mt-2">@csrf
                         <div class="fw-semibold mb-1">Tambah cabang</div>
                         <input class="form-control form-control-sm mb-2" name="node_name" required maxlength="100" placeholder="mis. Cabang Pangeo" aria-label="Nama cabang baru">
-                        <div class="mb-2 text-body-secondary">Router milik cabang ini (diurus cabang saat VPS mati):</div>
-                        <div class="mb-2">@foreach ($routers as $r)
-                            <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="router_ids[]" value="{{ $r->id }}"> <span class="form-check-label">{{ $r->name }}</span></label>
-                        @endforeach</div>
                         <button class="btn btn-sm btn-success"><i class="bi bi-plus-lg me-1"></i>Tambah &amp; buat kunci</button>
                     </form>
                 </div>
@@ -141,7 +131,7 @@
                     <tr><th>Terakhir berhasil</th><td>{{ ($s['sync_last_ok_at'] ?? null) ? \Illuminate\Support\Carbon::parse($s['sync_last_ok_at'])->diffForHumans() : 'Belum pernah' }}</td></tr>
                     <tr><th>Error terakhir</th><td class="text-danger">{{ ($s['sync_last_error'] ?? '') ?: '—' }}</td></tr>
                     <tr><th>Pengingat WA &amp; auto-isolir</th><td>{!! $runsDuties
-                        ? ($role === 'utama' || ! $enabled ? '<span class="badge bg-primary">Semua pelanggan (server ini)</span>' : '<span class="badge bg-warning text-dark">VPS tak terhubung: router milik cabang ini</span>')
+                        ? ($role === 'utama' || ! $enabled ? '<span class="badge bg-primary">Semua pelanggan (server ini)</span>' : '<span class="badge bg-warning text-dark">VPS tak terhubung: semua pelanggan</span>')
                         : '<span class="badge bg-secondary">Dijalankan VPS</span>' !!}</td></tr>
                 </table>
                 @if ($enabled && $role === 'cadangan')

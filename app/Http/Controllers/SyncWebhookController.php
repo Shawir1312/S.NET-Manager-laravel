@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\RedundantNode;
-use App\Models\Router;
 use App\Services\Settings\SnetSettings;
 use App\Services\Sync\Redundancy;
 use App\Services\Sync\SyncService;
@@ -66,8 +65,7 @@ class SyncWebhookController extends Controller
 
     private function reply(RedundantNode $node, array $data): Response
     {
-        // Info cabang ikut tiap balasan: router yang diurus cabang saat VPS mati (sebagai UUID, karena ID tiap server berbeda).
-        $data['node'] = ['name' => $node->node_name, 'routers' => Router::whereIn('id', (array) $node->router_ids)->pluck('sync_uuid')->filter()->values()->all()];
+        $data['node'] = ['name' => $node->node_name];
 
         return response(Redundancy::seal($data, $node->secret), 200, ['Content-Type' => 'text/plain']);
     }

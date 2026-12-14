@@ -198,7 +198,7 @@ class TwoWaySyncTest extends TestCase
         $remote['tables']['routers'][0]['ip_address'] = '10.9.9.9';
         $remote['tables']['routers'][0]['name'] = 'CABANG DARI VPS';
         $remote = ['tables' => ['routers' => $remote['tables']['routers']], 'tombstones' => [], 'settings' => [], 'radacct' => [], 'cursors' => ['routers' => ['t' => now()->toDateTimeString(), 'u' => 'x']],
-            'more' => false, 'count' => 1, 'node' => ['name' => 'Cabang Pangeo', 'routers' => ['11111111-1111-4111-8111-111111111111']]];
+            'more' => false, 'count' => 1, 'node' => ['name' => 'Cabang Pangeo']];
         $pushed = null;
         Http::fake(['10.66.66.1/webhooks/sync/push' => function (Request $r) use (&$pushed) {
             $this->assertSame('PANGEO', $r->header('X-Sync-Node')[0]);
@@ -214,21 +214,20 @@ class TwoWaySyncTest extends TestCase
         $this->assertSame('Cabang Pangeo', $settings->get('redundant', 'sync_node_name'), 'info cabang dari VPS disimpan');
         $this->assertSame([], app(Redundancy::class)->dutyRouterIds(), 'cabang tidak mengirim WA selama VPS terhubung');
         $this->travel(11)->minutes();
-        $this->assertSame([Router::where('ip_address', '10.9.9.9')->value('id')], app(Redundancy::class)->dutyRouterIds(), 'VPS putus > 10 menit → hanya router milik cabang ini');
+        $this->assertNull(app(Redundancy::class)->dutyRouterIds(), 'VPS putus > 10 menit → cabang mengurus semua router');
     }
 
     public function test_vps_serves_each_branch_with_its_own_key_and_tracks_it(): void
     {
         $this->seedServerA();
         app(SnetSettings::class)->put('redundant', ['sync_enabled' => '1', 'sync_role' => 'utama']);
-        $router = Router::sole();
-        $node = RedundantNode::register('Cabang Pangeo', [$router->id]);
-        $other = RedundantNode::register('Cabang Lain', []);
+        $node = RedundantNode::register('Cabang Pangeo');
+        $other = RedundantNode::register('Cabang Lain');
 
         $body = $this->postAsBranch('pull', ['cursors' => []], $node->secret, $node->node_code)->assertOk()->getContent();
         $reply = Redundancy::open($body, $node->secret);
         $this->assertArrayHasKey('routers', $reply['tables']);
-        $this->assertSame(['name' => 'Cabang Pangeo', 'routers' => [$router->sync_uuid]], $reply['node']);
+        $this->assertSame(['name' => 'Cabang Pangeo'], $reply['node']);
         $this->assertTrue($node->fresh()->isOnline());
         $this->assertFalse($other->fresh()->isOnline());
 
@@ -244,20 +243,19 @@ class TwoWaySyncTest extends TestCase
     public function test_admin_manages_branches_on_vps_and_branch_settings(): void
     {
         $admin = User::factory()->admin()->create();
-        $router = Router::factory()->create(['name' => 'S.NET PANGEO']);
         app(SnetSettings::class)->put('redundant', ['sync_enabled' => '1', 'sync_role' => 'utama']);
 
-        $this->actingAs($admin)->post('/settings/server-redundan/cabang', ['node_name' => 'Cabang Pangeo', 'router_ids' => [$router->id]])
+        $this->actingAs($admin)->post('/settings/server-redundan/cabang', ['node_name' => 'Cabang Pangeo'])
             ->assertRedirect()->assertSessionHas('node_key', fn ($k) => $k['code'] === 'CABANGPANGEO' && strlen($k['key']) === 48);
         $node = RedundantNode::sole();
         $this->assertNotSame($node->secret, $node->getRawOriginal('secret'), 'kunci cabang disimpan terenkripsi');
-        $this->actingAs($admin)->get('/settings/server-redundan')->assertOk()->assertSee('Daftar cabang')->assertSee('CABANGPANGEO')->assertSee('S.NET PANGEO');
+        $this->actingAs($admin)->get('/settings/server-redundan')->assertOk()->assertSee('Daftar cabang')->assertSee('CABANGPANGEO')->assertDontSee('router_ids[]', false);
 
         $oldKey = $node->secret;
         $this->actingAs($admin)->post("/settings/server-redundan/cabang/{$node->id}/kunci")->assertRedirect();
         $this->assertNotSame($oldKey, $node->fresh()->secret, 'kunci baru, yang lama tidak berlaku');
-        $this->actingAs($admin)->put("/settings/server-redundan/cabang/{$node->id}", ['node_name' => 'Pangeo', 'router_ids' => [], 'status' => 'inactive'])->assertRedirect();
-        $this->assertSame(['Pangeo', [], 'inactive'], [$node->fresh()->node_name, $node->fresh()->router_ids, $node->fresh()->status]);
+        $this->actingAs($admin)->put("/settings/server-redundan/cabang/{$node->id}", ['node_name' => 'Pangeo', 'status' => 'inactive'])->assertRedirect();
+        $this->assertSame(['Pangeo', 'inactive'], [$node->fresh()->node_name, $node->fresh()->status]);
 
         // Di server cabang: alamat VPS (domain/IP), kode & kunci cabang.
         $this->actingAs($admin)->put('/settings/server-redundan', ['sync_enabled' => 1, 'sync_role' => 'cadangan', 'sync_peer_url' => 'smanager.shawir.id, 10.66.66.1:8080/', 'sync_node_code' => 'pangeo', 'sync_key' => self::KEY])
@@ -296,7 +294,7 @@ class TwoWaySyncTest extends TestCase
             return match ($vps) {
                 'mati' => throw new ConnectionException('timeout'),
                 'kunci-salah' => Http::response('Forbidden', 403),
-                default => Http::response(Redundancy::seal(['role' => 'utama', 'time' => time(), 'node' => ['name' => 'Cabang Pangeo', 'routers' => []]], self::KEY)),
+                default => Http::response(Redundancy::seal(['role' => 'utama', 'time' => time(), 'node' => ['name' => 'Cabang Pangeo']], self::KEY)),
             };
         }]);
 
