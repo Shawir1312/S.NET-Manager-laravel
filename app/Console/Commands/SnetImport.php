@@ -417,11 +417,11 @@ class SnetImport extends Command
         };
         foreach ($this->src->table('radacct')->lazyById(500, 'radacctid')->chunk(500) as $chunk) {
             $rows = $chunk->collect()->map(fn ($r) => $convert(array_intersect_key((array) $r, $columns)))->keyBy('acctuniqueid');
-            $here = DB::table('radacct')->whereIn('acctuniqueid', $rows->keys())->pluck('acctstoptime', 'acctuniqueid');
+            $here = DB::table('radacct')->whereIn('acctuniqueid', $rows->keys())->get(['acctuniqueid', 'acctstoptime', 'acctsessiontime'])->keyBy('acctuniqueid');
             $fresh = $rows->diffKeys($here);
             DB::table('radacct')->insert($fresh->values()->all());
-            // Sesi yang di v2 masih terbuka tapi di v1 sudah selesai.
-            foreach ($here->filter(fn ($stop, $uid) => $stop === null && $rows[$uid]['acctstoptime'] !== null) as $uid => $_) {
+            // Masih terbuka di sini, atau berlanjut di v1 sejak impor sebelumnya (pemakaian di v1 lebih besar).
+            foreach ($here->filter(fn ($h, $uid) => $h->acctstoptime === null || (int) ($rows[$uid]['acctsessiontime'] ?? 0) > (int) $h->acctsessiontime) as $uid => $_) {
                 DB::table('radacct')->where('acctuniqueid', $uid)->update($rows[$uid]);
                 $closed++;
             }

@@ -186,6 +186,22 @@ class SnetImportTest extends TestCase
         $this->assertSame(0, SalesLog::whereNull('updated_at')->count());
     }
 
+    public function test_second_import_continues_sessions_and_voucher_status(): void
+    {
+        $this->artisan('snet:import')->assertSuccessful();
+
+        // v1 masih dipakai setelah impor pertama: sesi terbuka berlanjut lalu selesai, voucher jadi aktif.
+        $legacy = DB::connection('legacy');
+        $legacy->table('radacct')->where('acctuniqueid', 'sesi2')->update(['acctstoptime' => '2026-12-02 12:00:00', 'acctsessiontime' => 7200]);
+        $legacy->table('vouchers')->where('username', 'baruv1')->update(['status' => 'active']);
+        $this->artisan('snet:import')->assertSuccessful();
+
+        $session = DB::table('radacct')->where('acctuniqueid', 'sesi2')->sole();
+        $this->assertSame(['2026-12-02 12:00:00', 7200], [$session->acctstoptime, (int) $session->acctsessiontime]);
+        $this->assertSame('active', Voucher::where('username', 'baruv1')->value('status'));
+        $this->assertDatabaseHas('radcheck', ['username' => 'baruv1']);
+    }
+
     public function test_incomplete_legacy_database_is_refused(): void
     {
         Schema::connection('legacy')->drop('routers');
@@ -243,6 +259,7 @@ class SnetImportTest extends TestCase
             $t->string('nasipaddress');
             $t->dateTime('acctstarttime');
             $t->dateTime('acctstoptime')->nullable();
+            $t->integer('acctsessiontime')->nullable();
         });
         DB::connection('legacy')->table('radacct')->insert([
             ['acctuniqueid' => 'sesi1', 'username' => 'terpakai', 'nasipaddress' => '10.0.0.1', 'acctstarttime' => '2026-12-01 10:00:00', 'acctstoptime' => '2026-12-01 11:00:00'],
