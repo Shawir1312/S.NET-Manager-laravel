@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Enums\Role;
 use App\Models\PppoeCustomer;
+use App\Models\Router;
 use App\Services\Radius\RadiusSync;
 use App\Services\Settings\BackupService;
 use App\Services\Settings\SnetSettings;
@@ -20,6 +21,8 @@ use Illuminate\Support\Str;
  *
  * - Baris dicocokkan lewat kunci alami (username voucher, IP router, …), bukan ID. ID lama dipakai bila masih
  *   kosong, selain itu diberi ID baru dan semua relasinya ikut disesuaikan, jadi data v2 tidak tertimpa.
+ * - WireGuard & server redundan tidak diimpor: kunci, IP, dan jalur LAN-nya milik VPS lama, dan bisa merebut
+ *   jalur tunnel yang sudah jalan di server ini.
  * - Semua dalam satu transaksi: gagal di tengah = tidak ada yang berubah. Aman diulang.
  */
 class SnetImport extends Command
@@ -81,16 +84,16 @@ class SnetImport extends Command
         $this->importGenieServers();
         $this->importSettings();
 
-        $this->merge('nas', fn ($r) => $r, fn ($r) => $r['nasname']);
         $nasIp = $this->exists('nas') ? $this->src->table('nas')->pluck('nasname', 'id') : collect();
         // Router sama bila IP-nya sama, atau namanya sama (IP boleh beda per server).
         $nameByIp = DB::table('routers')->pluck('name', 'ip_address');
-        $this->merge('routers', fn ($r) => [
+        $new = $this->merge('routers', fn ($r) => [
             'genie_acs_setting_id' => $this->ref('genie_config', $r['genie_server_id'] ?? null),
-            'api_password' => $this->enc($r['api_password'] ?? null), 'nas_id' => $this->ref('nas', $r['nas_id'] ?? null),
+            'api_password' => $this->enc($r['api_password'] ?? null), 'nas_id' => null,
             // v1 menyimpan 0.0.0.0/0 di router dan IP asli di tabel nas; v2 menulis nas dari kolom ini.
             'nas_ip' => ($r['nas_ip'] ?? '0.0.0.0/0') !== '0.0.0.0/0' ? $r['nas_ip'] : ($nasIp[$r['nas_id'] ?? 0] ?? $r['ip_address']),
         ] + $r, fn ($r) => $nameByIp[$r['ip_address']] ?? $r['name']);
+        Router::whereIn('id', $new)->get()->each->syncNas();
         $this->mapRouterAccess();
 
         // Nilai v1 dipakai kecuali barisnya sudah diedit di v2.
@@ -116,9 +119,6 @@ class SnetImport extends Command
         $this->merge('wa_templates', fn ($r) => $r, fn ($r) => $r['code'], $unlessEdited);
         $this->merge('wa_logs', fn ($r) => ['customer_id' => $this->ref('pppoe_customers', $r['customer_id'])] + $r, fn ($r) => implode('|', [$r['phone'], $r['message_type'], $r['created_at'], md5($r['message_text'])]));
         $this->merge('wa_inbox', fn ($r) => ['customer_id' => $this->ref('pppoe_customers', $r['customer_id'])] + $r, fn ($r) => implode('|', [$r['sender_phone'], $r['message_id'], $r['created_at']]));
-        $this->merge('wg_routers', fn ($r) => ['private_key' => $this->enc($r['private_key'] ?? null)] + $r, fn ($r) => $r['tunnel_ip']);
-        $this->merge('wg_port_forwards', fn ($r) => ['router_id' => $this->ref('wg_routers', $r['router_id'])] + $r, fn ($r) => $r['public_port'].'|'.$r['protocol']);
-        $this->merge('wg_logs', fn ($r) => ['router_id' => $this->ref('wg_routers', $r['router_id'])] + $r, fn ($r) => $r['event'].'|'.$r['router_name'].'|'.$r['created_at'].'|'.md5((string) $r['details']));
         $this->merge('announcements', fn ($r) => ['created_by' => $this->ref('admins', $r['created_by'] ?? null)] + $r, fn ($r) => $r['title'].'|'.$r['created_at']);
 
         $this->importRadius();
@@ -268,18 +268,15 @@ class SnetImport extends Command
         }
     }
 
-    /** Pengaturan v2 yang sudah diisi tetap dipakai; v1 hanya mengisi yang kosong. Server redundan v1 tidak kompatibel, dilewati. */
+    /** Pengaturan v2 yang sudah diisi tetap dipakai; v1 hanya mengisi yang kosong. */
     private function importSettings(): void
     {
         $settings = app(SnetSettings::class);
-        foreach (['pppoe_settings' => ['pppoe', 'setting_key', 'setting_value'], 'wg_settings' => ['wireguard', 'key', 'value']] as $table => [$group, $key, $value]) {
-            if ($this->exists($table)) {
-                $legacy = $this->src->table($table)->pluck($value, $key);
-                // Private key server WireGuard cukup ada di /etc/wireguard, tidak disalin ke DB baru.
-                $fill = $legacy->except('wg_server_privkey')->filter(fn ($v, $k) => filled($v) && blank($settings->get($group, $k)));
-                $settings->put($group, $fill->all());
-                $this->summary[] = [$table, $legacy->count(), $fill->count(), 0, $legacy->count() - $fill->count()];
-            }
+        if ($this->exists('pppoe_settings')) {
+            $legacy = $this->src->table('pppoe_settings')->pluck('setting_value', 'setting_key');
+            $fill = $legacy->filter(fn ($v, $k) => filled($v) && blank($settings->get('pppoe', $k)));
+            $settings->put('pppoe', $fill->all());
+            $this->summary[] = ['pppoe_settings', $legacy->count(), $fill->count(), 0, $legacy->count() - $fill->count()];
         }
         if ($this->exists('wa_config') && ! DB::table('wa_config')->exists()) {
             foreach ($this->src->table('wa_config')->get() as $w) {
@@ -380,8 +377,25 @@ class SnetImport extends Command
     {
         $columns = array_flip(array_diff(Schema::getColumnListing('radacct'), ['radacctid']));
         $total = $new = $closed = 0;
+        // IP router bisa berbeda di VPS ini (tunnel lain): riwayat sesi ikut IP router yang baru agar laporan per cabang tetap cocok.
+        $nasMap = [];
+        $here = DB::table('routers')->get(['id', 'ip_address', 'nas_ip'])->keyBy('id');
+        foreach ($this->exists('routers') ? $this->src->table('routers')->pluck('ip_address', 'id') : [] as $id => $ip) {
+            $router = $here[$this->ref('routers', $id)];
+            $nas = explode('/', (string) $router->nas_ip)[0];
+            $nasMap[$ip] = $nas === '' || $nas === '0.0.0.0' ? $router->ip_address : $nas;
+        }
+        $convert = function (array $r) use ($nasMap): array {
+            if (isset($r['nasipaddress'])) {
+                $r['nasipaddress'] = $nasMap[$r['nasipaddress']] ?? $r['nasipaddress'];
+            }
+            // Sesi yang masih terbuka di v1 tidak akan pernah ditutup di sini, dan menahan login berikutnya (Simultaneous-Use 1).
+            $r['acctstoptime'] ??= $r['acctupdatetime'] ?? $r['acctstarttime'];
+
+            return $r;
+        };
         foreach ($this->src->table('radacct')->lazyById(500, 'radacctid')->chunk(500) as $chunk) {
-            $rows = $chunk->collect()->map(fn ($r) => array_intersect_key((array) $r, $columns))->keyBy('acctuniqueid');
+            $rows = $chunk->collect()->map(fn ($r) => $convert(array_intersect_key((array) $r, $columns)))->keyBy('acctuniqueid');
             $here = DB::table('radacct')->whereIn('acctuniqueid', $rows->keys())->pluck('acctstoptime', 'acctuniqueid');
             $fresh = $rows->diffKeys($here);
             DB::table('radacct')->insert($fresh->values()->all());

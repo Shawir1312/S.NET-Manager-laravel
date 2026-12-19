@@ -169,7 +169,12 @@ class SnetImportTest extends TestCase
         $this->assertSame('Profil V1', $new->profile->name);
         $this->assertSame(2, DB::table('radcheck')->where('username', 'baruv1')->count(), 'atribut dobel v1 dirapikan');
 
-        $this->assertSame('2026-12-01 11:00:00', DB::table('radacct')->sole()->acctstoptime, 'sesi yang sudah selesai di v1 ikut ditutup');
+        $this->assertSame('2026-12-01 11:00:00', DB::table('radacct')->where('acctuniqueid', 'sesi1')->value('acctstoptime'), 'sesi yang sudah selesai di v1 ikut ditutup');
+
+        $open = DB::table('radacct')->where('acctuniqueid', 'sesi2')->sole();
+        $this->assertNotNull($open->acctstoptime, 'sesi terbuka v1 tidak menahan login di v2');
+        $this->assertSame('172.16.0.1', $open->nasipaddress, 'riwayat sesi mengikuti IP router v2');
+        $this->assertDatabaseCount('wg_routers', 0);
 
         // Penjualan menempel ke voucher yang benar; voucher yang sudah dihapus di v1 tidak menunjuk voucher v2.
         $this->assertSame(2, SalesLog::count());
@@ -225,10 +230,19 @@ class SnetImportTest extends TestCase
             $t->id('radacctid');
             $t->string('acctuniqueid');
             $t->string('username');
+            $t->string('nasipaddress');
             $t->dateTime('acctstarttime');
             $t->dateTime('acctstoptime')->nullable();
         });
-        DB::connection('legacy')->table('radacct')->insert(['acctuniqueid' => 'sesi1', 'username' => 'terpakai', 'acctstarttime' => '2026-12-01 10:00:00', 'acctstoptime' => '2026-12-01 11:00:00']);
+        DB::connection('legacy')->table('radacct')->insert([
+            ['acctuniqueid' => 'sesi1', 'username' => 'terpakai', 'nasipaddress' => '10.0.0.1', 'acctstarttime' => '2026-12-01 10:00:00', 'acctstoptime' => '2026-12-01 11:00:00'],
+            ['acctuniqueid' => 'sesi2', 'username' => 'baruv1', 'nasipaddress' => '10.0.0.1', 'acctstarttime' => '2026-12-02 10:00:00', 'acctstoptime' => null],
+        ]);
+        $s->create('wg_routers', function (Blueprint $t) {
+            $t->id();
+            $t->string('tunnel_ip');
+        });
+        DB::connection('legacy')->table('wg_routers')->insert(['tunnel_ip' => '10.77.77.3']);
         $db = DB::connection('legacy');
         $db->table('profiles')->insert(['id' => 1, 'name' => 'Profil V1', 'price' => 5000, 'router_id' => 5, 'created_at' => now()]);
         $db->table('vouchers')->insert([
