@@ -146,6 +146,14 @@ class SnetImport extends Command
         return sprintf('%s-%s-5%s-a%s-%s', substr($h, 0, 8), substr($h, 8, 4), substr($h, 13, 3), substr($h, 17, 3), substr($h, 20, 12));
     }
 
+    /** Kemajuan: tanpa ini impor besar di VPS lambat terlihat seperti macet. */
+    private function progress(string $table, int $done = 0): void
+    {
+        if ($done % 10000 === 0) {
+            $this->line('  ['.now()->format('H:i:s')."] {$table}".($done ? ': '.number_format($done, 0, ',', '.') : ' …'));
+        }
+    }
+
     private function enc(?string $v): ?string
     {
         return $v === null || $v === '' ? null : Crypt::encryptString($v);
@@ -173,6 +181,7 @@ class SnetImport extends Command
         if (! $this->exists($table)) {
             return [];
         }
+        $this->progress($table);
         // Perbandingan unik MySQL tidak membedakan huruf besar/kecil.
         $keyOf = fn (array $r) => mb_strtolower((string) $key($r));
         $existing = $used = [];
@@ -187,6 +196,7 @@ class SnetImport extends Command
         $count = ['new' => 0, 'updated' => 0, 'same' => 0];
 
         foreach ($this->lazy($table) as $legacy) {
+            $this->progress($table, array_sum($count) + 1);
             if ($skip && $skip($legacy)) {
                 $count['same']++;
 
@@ -342,6 +352,7 @@ class SnetImport extends Command
         // Voucher: salin atribut v1 untuk yang masih berlaku dan belum ada di v2; yang sudah selesai dicabut.
         $valid = DB::table('vouchers')->whereIn('status', ['unused', 'active'])->pluck('username')->mapWithKeys(fn ($u) => [mb_strtolower($u) => true])->all();
         foreach (['radcheck', 'radreply'] as $table) {
+            $this->progress($table);
             foreach (DB::table('vouchers')->whereNotIn('status', ['unused', 'active'])->orderBy('id')->select('id', 'username')->lazyById(1000)->chunk(1000) as $chunk) {
                 DB::table($table)->whereIn('username', $chunk->pluck('username'))->delete();
             }
@@ -352,7 +363,7 @@ class SnetImport extends Command
             $seen = $batch = [];
             $total = $new = 0;
             foreach ($this->lazy($table) as $r) {
-                $total++;
+                $this->progress($table, ++$total);
                 $u = mb_strtolower($r['username']);
                 // v1 menyimpan sebagian atribut dobel (nilai sama).
                 if (! isset($valid[$u]) || isset($have[$u]) || isset($seen[$u.'|'.$r['attribute']])) {
@@ -372,6 +383,7 @@ class SnetImport extends Command
         // Tabel yang tidak diolah aplikasi: disalin hanya bila di sini masih kosong.
         foreach (['radgroupcheck', 'radgroupreply', 'radpostauth'] as $table) {
             if ($this->exists($table) && ! DB::table($table)->exists()) {
+                $this->progress($table);
                 foreach ($this->lazy($table)->chunk(1000) as $chunk) {
                     DB::table($table)->insert($chunk->values()->all());
                 }
@@ -414,6 +426,7 @@ class SnetImport extends Command
                 $closed++;
             }
             $total += $rows->count();
+            $this->progress('radacct', $total);
             $new += $fresh->count();
         }
         $this->summary[] = ['radacct', $total, $new, $closed, $total - $new - $closed];
@@ -424,6 +437,7 @@ class SnetImport extends Command
         if (! $this->exists('audit_log')) {
             return;
         }
+        $this->progress('audit_log');
         $last = DB::table('audit_logs')->where('action', 'like', 'legacy.%')->max('created_at');
         $this->src->table('audit_log')->when($last, fn ($q) => $q->where('created_at', '>', $last))->orderBy('id')->chunk(1000, function ($rows) {
             DB::table('audit_logs')->insert($rows->map(fn ($r) => [
