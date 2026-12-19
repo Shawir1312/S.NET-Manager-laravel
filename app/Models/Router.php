@@ -74,14 +74,22 @@ class Router extends Model
         };
     }
 
-    /** FreeRADIUS hanya menerima request dari NAS yang terdaftar di tabel `nas`. */
-    public function syncNas(): void
+    /**
+     * FreeRADIUS hanya menerima request dari NAS yang terdaftar di tabel `nas`.
+     *
+     * @return bool true bila data yang dibaca FreeRADIUS berubah (perlu restart); kolom description tidak dibaca
+     */
+    public function syncNas(): bool
     {
         $row = ['nasname' => $this->nas_ip, 'shortname' => mb_substr($this->name, 0, 32), 'type' => 'mikrotik', 'secret' => $this->radius_secret, 'description' => 'S.NET: '.$this->name];
-        if ($this->nas_id && DB::table('nas')->where('id', $this->nas_id)->exists()) {
-            DB::table('nas')->where('id', $this->nas_id)->update($row);
-        } else {
+        $current = $this->nas_id ? DB::table('nas')->where('id', $this->nas_id)->first() : null;
+        if (! $current) {
             $this->forceFill(['nas_id' => DB::table('nas')->insertGetId($row)])->saveQuietly();
+
+            return true;
         }
+        DB::table('nas')->where('id', $this->nas_id)->update($row);
+
+        return collect($row)->except('description')->contains(fn ($value, $column) => (string) $value !== (string) $current->{$column});
     }
 }

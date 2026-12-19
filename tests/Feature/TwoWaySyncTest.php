@@ -15,6 +15,7 @@ use App\Models\Voucher;
 use App\Services\Hotspot\VoucherService;
 use App\Services\Pppoe\BillingService;
 use App\Services\Pppoe\CustomerService;
+use App\Services\Radius\FreeRadiusService;
 use App\Services\Radius\RadiusSync;
 use App\Services\Settings\SnetSettings;
 use App\Services\Sync\Redundancy;
@@ -25,6 +26,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -159,6 +161,61 @@ class TwoWaySyncTest extends TestCase
         $this->assertSame('Budi Cabang A', $forB['tables']['pppoe_customers'][0]['full_name'] ?? null, 'VPS meneruskan perubahan cabang A ke cabang B');
         $this->assertArrayNotHasKey('synced_at', $forB['tables']['pppoe_customers'][0]);
         $this->assertSame($a['voucher']->sync_uuid, collect($forB['tombstones'])->firstWhere('table', 'vouchers')['uuid'] ?? null, 'penghapusan ikut diteruskan');
+    }
+
+    /** @param  array<string, mixed>  $changes */
+    #[DataProvider('routerChangesFromPeer')]
+    public function test_freeradius_restarts_only_when_nas_data_changes(array $changes, int $restarts): void
+    {
+        $router = Router::factory()->create(['name' => 'S.NET PANGEO']);
+        $router->syncNas();
+        $row = ['updated_at' => now()->addMinute()->toDateTimeString()] + $changes + $this->sync()->export([])['tables']['routers'][0];
+        $this->mock(FreeRadiusService::class)->shouldReceive('restart')->times($restarts);
+
+        $result = $this->sync()->import(['tables' => ['routers' => [$row]]]);
+
+        $this->assertSame([1, []], [$result['applied'], $result['errors']]);
+    }
+
+    /** @return array<string, array{array<string, mixed>, int}> */
+    public static function routerChangesFromPeer(): array
+    {
+        return [
+            'hanya updated_at' => [[], 0],
+            'lokasi' => [['location' => 'Kantor cabang'], 0],
+            'nama' => [['name' => 'S.NET LUSUO'], 1],
+        ];
+    }
+
+    public function test_sync_nas_reports_address_and_secret_changes(): void
+    {
+        $router = Router::factory()->create();
+        $router->syncNas();
+        $this->assertFalse($router->syncNas());
+
+        $router->update(['nas_ip' => '10.66.66.9']);
+        $this->assertTrue($router->syncNas());
+        $router->update(['radius_secret' => 'rahasia-baru']);
+        $this->assertTrue($router->syncNas());
+
+        $this->assertDatabaseHas('nas', ['id' => $router->nas_id, 'nasname' => '10.66.66.9', 'secret' => 'rahasia-baru']);
+        $this->assertFalse($router->syncNas());
+    }
+
+    public function test_freeradius_restarts_when_a_router_is_added_or_deleted_by_the_peer(): void
+    {
+        $router = Router::factory()->create();
+        $payload = $this->sync()->export([]);
+        $this->becomeEmptyServer();
+        $freeRadius = $this->spy(FreeRadiusService::class);
+
+        $this->sync()->import($payload);
+        $freeRadius->shouldHaveReceived('restart')->times(1);
+        $this->assertDatabaseCount('nas', 1);
+
+        $this->sync()->import(['tombstones' => [['table' => 'routers', 'uuid' => $router->sync_uuid, 'at' => now()->addMinute()->toDateTimeString()]]]);
+        $freeRadius->shouldHaveReceived('restart')->times(2);
+        $this->assertDatabaseCount('nas', 0);
     }
 
     public function test_router_connection_settings_stay_per_server(): void

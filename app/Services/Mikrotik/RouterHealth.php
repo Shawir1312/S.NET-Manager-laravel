@@ -19,18 +19,29 @@ class RouterHealth
                 $api->comm('/system/identity/print')[0]['name'] ?? '?',
                 count($api->comm('/ppp/active/print')) + count($api->comm('/ip/hotspot/active/print')),
             ]);
-            $router->forceFill(['is_online' => true, 'last_checked_at' => now(), 'last_seen' => now(), 'last_error' => null])->save();
+            $this->record($router, ['is_online' => true, 'last_checked_at' => now(), 'last_seen' => now(), 'last_error' => null]);
 
             Cache::put(self::usersKey($router), $users, now()->addMinutes(5));
 
             return ['online' => true, 'users' => $users, 'identity' => $identity, 'message' => "Terhubung ke {$router->name} (identity: {$identity})."];
         } catch (MikrotikException $e) {
-            $router->forceFill(['is_online' => false, 'last_checked_at' => now(), 'last_error' => Str::limit($e->getMessage(), 250, '')])->save();
+            $this->record($router, ['is_online' => false, 'last_checked_at' => now(), 'last_error' => Str::limit($e->getMessage(), 250, '')]);
 
             Cache::put(self::usersKey($router), 0, now()->addMinutes(5));
 
             return ['online' => false, 'users' => null, 'identity' => null, 'message' => $e->getMessage()];
         }
+    }
+
+    /**
+     * Status kesehatan hanya milik server ini: updated_at tidak diubah, agar router tidak dianggap
+     * berubah (dan dikirim ulang tiap menit) oleh sinkron antar server.
+     *
+     * @param  array<string, mixed>  $status
+     */
+    private function record(Router $router, array $status): void
+    {
+        Router::withoutTimestamps(fn () => $router->forceFill($status)->save());
     }
 
     private static function usersKey(Router $router): string

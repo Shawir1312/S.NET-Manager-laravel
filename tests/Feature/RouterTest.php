@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Router;
 use App\Models\User;
 use App\Services\Mikrotik\MikrotikConnector;
+use App\Services\Sync\SyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\FakeMikrotik;
@@ -82,6 +83,27 @@ class RouterTest extends TestCase
         $fake->active = ['a', 'b', 'c'];
         $this->artisan('snet:routers-check');
         $this->actingAs($admin)->get('/dashboard')->assertViewHas('activeSessions', 3)->assertViewHas('activeByRouter', fn ($a) => $a[$router->id] === 3);
+    }
+
+    public function test_health_check_does_not_mark_the_router_as_changed_for_sync(): void
+    {
+        $fake = new FakeMikrotik;
+        $this->app->instance(MikrotikConnector::class, $fake);
+        $router = Router::factory()->create();
+        $cursors = app(SyncService::class)->export([])['cursors'];
+        $updatedAt = $router->fresh()->updated_at->toDateTimeString();
+
+        foreach ([false, true] as $offline) {
+            $this->travel(1)->minutes();
+            $fake->offline = $offline;
+            $this->artisan('snet:routers-check')->assertSuccessful();
+
+            $checked = $router->fresh();
+            $this->assertSame(! $offline, $checked->is_online);
+            $this->assertSame(now()->toDateTimeString(), $checked->last_checked_at->toDateTimeString());
+            $this->assertSame($updatedAt, $checked->updated_at->toDateTimeString());
+            $this->assertArrayNotHasKey('routers', app(SyncService::class)->export($cursors)['tables']);
+        }
     }
 
     public function test_mikrotik_check_command_reports_failed_login_without_crashing(): void

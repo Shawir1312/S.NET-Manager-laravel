@@ -8,10 +8,10 @@ use App\Models\Router;
 use App\Models\SyncTombstone;
 use App\Models\Voucher;
 use App\Services\Hotspot\VoucherService;
+use App\Services\Radius\FreeRadiusService;
 use App\Services\Radius\RadiusSync;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Throwable;
@@ -62,7 +62,7 @@ class SyncService
     /** @var array<string, list<string>> */
     private array $columns = [];
 
-    /** Router (NAS) berubah → FreeRADIUS perlu di-restart agar daftar NAS terbaru dibaca. */
+    /** Data NAS di tabel `nas` berubah / router dihapus → FreeRADIUS perlu di-restart agar daftar NAS terbaru dibaca. */
     private bool $radiusClientsChanged = false;
 
     // ------------------------------------------------------------------ ekspor
@@ -227,7 +227,8 @@ class SyncService
 
         $this->flagDoublePayments(array_unique($paidCustomers));
         if ($this->radiusClientsChanged) {
-            $this->restartRadius();
+            $this->radiusClientsChanged = false;
+            app(FreeRadiusService::class)->restart();
         }
 
         return $result;
@@ -284,8 +285,9 @@ class SyncService
     private function afterUpsert(string $table, string $uuid, ?object $before, ?string $password): void
     {
         if ($table === 'routers') {
-            Router::where('sync_uuid', $uuid)->first()?->syncNas();
-            $this->radiusClientsChanged = true;
+            if (Router::where('sync_uuid', $uuid)->first()?->syncNas()) {
+                $this->radiusClientsChanged = true;
+            }
         }
         if ($table === 'vouchers') {
             $v = Voucher::with('profile')->where('sync_uuid', $uuid)->first();
@@ -362,14 +364,6 @@ class SyncService
                         'details' => $payments->map(fn ($p) => "{$p->midtrans_order_id} Rp {$p->amount} ({$p->payment_method}, {$p->paid_at})")->implode("\n"), 'created_at' => now()]);
                 }
             }
-        }
-    }
-
-    private function restartRadius(): void
-    {
-        $this->radiusClientsChanged = false;
-        if (PHP_OS_FAMILY === 'Linux' && ! app()->runningUnitTests()) {
-            rescue(fn () => Process::timeout(30)->run(['sudo', '-n', 'systemctl', 'restart', 'freeradius']), report: false);
         }
     }
 
