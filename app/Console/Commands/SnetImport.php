@@ -50,8 +50,17 @@ class SnetImport extends Command
     public function handle(BackupService $backups): int
     {
         $this->src = DB::connection($this->option('source'));
-        if (! $this->exists('admins') || ! $this->exists('vouchers') && ! $this->exists('pppoe_customers')) {
+        if (! $this->exists('admins')) {
             $this->error('Koneksi "'.$this->option('source').'" bukan database S.NET lama (tabel admins tidak ada). Cek LEGACY_DB_* di .env.');
+
+            return self::FAILURE;
+        }
+        // File backup v1 berurutan abjad; wg_settings tabel terakhir. Tidak ada = proses import file .sql berhenti di tengah.
+        $missing = array_filter(['penagihan', 'pppoe_customers', 'profiles', 'radcheck', 'routers', 'sales_log', 'vouchers', 'wg_settings'], fn ($t) => ! $this->exists($t));
+        if ($missing) {
+            $this->error('Database S.NET lama belum termuat lengkap, tabel tidak ada: '.implode(', ', $missing).'.');
+            $this->line('Biasanya file .sql berhenti di "Unknown collation utf8mb4_0900_ai_ci". Muat ulang ke database lama (bukan database aplikasi ini):');
+            $this->line("  sed 's/utf8mb4_0900_ai_ci/utf8mb4_general_ci/g' /root/v1.sql | mysql -u USER_LAMA -p DATABASE_LAMA");
 
             return self::FAILURE;
         }

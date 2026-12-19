@@ -88,6 +88,9 @@ class SnetImportTest extends TestCase
             $t->string('value');
         });
 
+        $s->create('penagihan', fn (Blueprint $t) => $t->id());
+        $s->create('wg_settings', fn (Blueprint $t) => $t->string('key'));
+
         $db = DB::connection('legacy');
         $db->table('admins')->insert([
             ['id' => 7, 'username' => 'bos', 'password' => password_hash('lamaBos1', PASSWORD_DEFAULT), 'full_name' => 'Pak Bos', 'role' => 'superadmin', 'router_access' => null, 'is_active' => 1, 'created_at' => now()],
@@ -101,6 +104,7 @@ class SnetImportTest extends TestCase
         ]);
         $db->table('pppoe_settings')->insert([['setting_key' => 'company_name', 'setting_value' => 'S.NET'], ['setting_key' => 'midtrans_server_key', 'setting_value' => 'SB-xyz']]);
         $db->table('radcheck')->insert(['username' => 'budi@snet', 'attribute' => 'Cleartext-Password', 'op' => ':=', 'value' => '445566']);
+        $this->legacyVouchers();
     }
 
     public function test_import_maps_data_and_is_idempotent(): void
@@ -136,7 +140,6 @@ class SnetImportTest extends TestCase
 
     public function test_import_merges_without_touching_existing_v2_data(): void
     {
-        $this->legacyVouchers();
         // v2 sudah dipakai: ID-nya bentrok dengan ID v1, dan sebagian data sama.
         $admin = User::factory()->admin()->create(['username' => 'bos', 'password' => 'passwordV2']);
         app(SnetSettings::class)->put('pppoe', ['company_name' => 'Nama di V2']);
@@ -183,9 +186,16 @@ class SnetImportTest extends TestCase
         $this->assertSame(0, SalesLog::whereNull('updated_at')->count());
     }
 
+    public function test_incomplete_legacy_database_is_refused(): void
+    {
+        Schema::connection('legacy')->drop('routers');
+
+        $this->artisan('snet:import')->expectsOutputToContain('belum termuat lengkap, tabel tidak ada: routers')->assertFailed();
+        $this->assertSame(0, User::count());
+    }
+
     public function test_failed_import_changes_nothing(): void
     {
-        $this->legacyVouchers();
         Schema::connection('legacy')->drop('radcheck');
         Schema::connection('legacy')->create('radcheck', fn (Blueprint $t) => $t->id());
         DB::connection('legacy')->table('radcheck')->insert(['id' => 1]);
