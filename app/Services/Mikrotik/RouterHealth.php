@@ -3,6 +3,7 @@
 namespace App\Services\Mikrotik;
 
 use App\Models\Router;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 /** Cek apakah router benar-benar bisa dihubungi (login API MikroTik), hitung user aktif, lalu simpan hasilnya. */
@@ -20,12 +21,27 @@ class RouterHealth
             ]);
             $router->forceFill(['is_online' => true, 'last_checked_at' => now(), 'last_seen' => now(), 'last_error' => null])->save();
 
+            Cache::put(self::usersKey($router), $users, now()->addMinutes(5));
+
             return ['online' => true, 'users' => $users, 'identity' => $identity, 'message' => "Terhubung ke {$router->name} (identity: {$identity})."];
         } catch (MikrotikException $e) {
             $router->forceFill(['is_online' => false, 'last_checked_at' => now(), 'last_error' => Str::limit($e->getMessage(), 250, '')])->save();
 
+            Cache::put(self::usersKey($router), 0, now()->addMinutes(5));
+
             return ['online' => false, 'users' => null, 'identity' => null, 'message' => $e->getMessage()];
         }
+    }
+
+    private static function usersKey(Router $router): string
+    {
+        return "snet.router.{$router->id}.users";
+    }
+
+    /** Jumlah user aktif (hotspot + PPPoE) dari pengecekan terakhir ke MikroTik; null bila belum dicek. */
+    public static function activeUsers(Router $router): ?int
+    {
+        return Cache::get(self::usersKey($router));
     }
 
     public function check(Router $router): bool

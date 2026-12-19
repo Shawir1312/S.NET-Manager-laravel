@@ -10,6 +10,7 @@ use App\Models\SalesLog;
 use App\Models\Voucher;
 use App\Models\WgPortForward;
 use App\Models\WgRouter;
+use App\Services\Mikrotik\RouterHealth;
 use App\Services\WireGuard\WireGuardService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -27,14 +28,18 @@ class DashboardController extends Controller
         $activeByNas = DB::table('radacct')->whereNull('acctstoptime')
             ->selectRaw('nasipaddress, count(distinct username) as cnt')->groupBy('nasipaddress')->pluck('cnt', 'nasipaddress');
 
+        // Angka langsung dari MikroTik (dicek tiap menit); RADIUS hanya cadangan bila router belum pernah dicek.
+        $activeByRouter = $routers->mapWithKeys(fn (Router $r) => [$r->id => RouterHealth::activeUsers($r)
+            ?? (int) $activeByNas->only([$r->ip_address, explode('/', (string) $r->nas_ip)[0]])->sum()]);
+
         $sales = fn ($from) => SalesLog::where('sold_at', '>=', $from)->selectRaw('count(*) as cnt, coalesce(sum(price), 0) as total')->first();
         $peerStatus = $wireguard->peerStatus();
         $wgKeys = WgRouter::pluck('public_key');
 
         return view('dashboard', [
             'routers' => $routers,
-            'activeByRouter' => $routers->mapWithKeys(fn (Router $r) => [$r->id => (int) ($activeByNas[$r->ip_address] ?? 0) + (int) ($activeByNas[explode('/', $r->nas_ip)[0]] ?? 0)]),
-            'activeSessions' => DB::table('radacct')->whereNull('acctstoptime')->distinct()->count('username'),
+            'activeByRouter' => $activeByRouter,
+            'activeSessions' => $activeByRouter->sum(),
             'vouchers' => Voucher::selectRaw('status, count(*) as total')->groupBy('status')->pluck('total', 'status'),
             'todaySales' => $sales($today),
             'monthSales' => $sales($month),

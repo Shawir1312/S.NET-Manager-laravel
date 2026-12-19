@@ -407,6 +407,9 @@ window.RouterStatus = (() => {
             el.classList.toggle('online', d.state === 'online');
             el.classList.toggle('offline', d.state !== 'online');
         }
+        // Kartu "User Aktif" di dashboard = jumlah semua router, supaya selalu cocok.
+        const total = document.getElementById('js-total-users');
+        if (total) total.textContent = [...document.querySelectorAll('.router-card .js-router-users')].reduce((n, u) => n + (parseInt(u.textContent) || 0), 0).toLocaleString('en-US');
     }
 
     function poll(el) {

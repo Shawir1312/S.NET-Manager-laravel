@@ -87,7 +87,7 @@
         <div class="col-6 col-md-4 col-lg-2">
             <div class="stat-card {{ $color }} h-100">
                 <div class="stat-icon"><i class="bi {{ $icon }}"></i></div>
-                <div class="stat-value">{{ number_format($value) }}</div>
+                <div class="stat-value" @if ($label === 'User Aktif') id="js-total-users" @endif>{{ number_format($value) }}</div>
                 <div class="stat-label">{{ $label }}</div>
             </div>
         </div>

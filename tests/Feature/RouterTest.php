@@ -67,6 +67,23 @@ class RouterTest extends TestCase
         $this->actingAs($admin)->getJson("/routers/{$router->id}/status")->assertJson(['state' => 'disabled']);
     }
 
+    public function test_dashboard_active_users_card_matches_the_routers(): void
+    {
+        $fake = new FakeMikrotik;
+        $this->app->instance(MikrotikConnector::class, $fake);
+        $admin = User::factory()->admin()->create();
+        $router = Router::factory()->create(['ip_address' => '10.66.66.2', 'nas_ip' => '10.66.66.2', 'status' => 'active']);
+        DB::table('radacct')->insert(['acctuniqueid' => 'u1', 'username' => 'lama', 'nasipaddress' => '10.66.66.2', 'acctstarttime' => now()]);
+
+        // Belum pernah dicek: dari RADIUS, IP router = IP NAS tidak dihitung dua kali.
+        $this->actingAs($admin)->get('/dashboard')->assertViewHas('activeSessions', 1)->assertViewHas('activeByRouter', fn ($a) => $a[$router->id] === 1);
+
+        // Sudah dicek: angka MikroTik yang dipakai, di kartu maupun per router.
+        $fake->active = ['a', 'b', 'c'];
+        $this->artisan('snet:routers-check');
+        $this->actingAs($admin)->get('/dashboard')->assertViewHas('activeSessions', 3)->assertViewHas('activeByRouter', fn ($a) => $a[$router->id] === 3);
+    }
+
     public function test_mikrotik_check_command_reports_failed_login_without_crashing(): void
     {
         $r = Router::factory()->create(['name' => 'MT-X', 'ip_address' => '127.0.0.1', 'api_port' => 1]);
