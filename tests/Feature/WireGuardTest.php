@@ -7,6 +7,7 @@ use App\Models\WgRouter;
 use App\Services\Settings\SnetSettings;
 use App\Services\WireGuard\WireGuardService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Process;
 use Tests\TestCase;
 
 class WireGuardTest extends TestCase
@@ -15,6 +16,7 @@ class WireGuardTest extends TestCase
 
     public function test_store_derives_public_key_and_tools_and_settings(): void
     {
+        Process::fake(['sudo -n wg set *' => Process::result(), 'sudo -n wg-quick save *' => Process::result()]);
         $admin = User::factory()->admin()->create();
         $keys = $this->actingAs($admin)->getJson('/wireguard-tools?action=generate_keys')->assertOk()->json();
         $this->assertSame(WireGuardService::publicKeyOf($keys['private_key']), $keys['public_key']);
@@ -23,6 +25,8 @@ class WireGuardTest extends TestCase
         $this->actingAs($admin)->post('/wireguard', ['name' => 'Cabang A', 'tunnel_ip' => $ip, 'listen_port' => 13231, 'private_key' => $keys['private_key']])->assertRedirect();
         $router = WgRouter::firstOrFail();
         $this->assertSame($keys['public_key'], $router->public_key);
+        Process::assertRan("sudo -n wg set 'wg0' peer '{$keys['public_key']}' allowed-ips '{$ip}/32' persistent-keepalive 25");
+        Process::assertRan("sudo -n wg-quick save 'wg0'");
         $this->actingAs($admin)->get("/wireguard/{$router->id}")->assertOk()->assertSee($router->tunnel_ip)->assertSee('Skrip Konfigurasi MikroTik');
 
         // Diagnostik hanya untuk IP tunnel terdaftar; aksi tulis wajib POST.
