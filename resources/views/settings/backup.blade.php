@@ -32,11 +32,12 @@
         <pre class="bg-dark text-light p-3 rounded small mb-4">gunzip -c snet-YYYYMMDD-HHMMSS.sql.gz | mysql -u USER -p NAMA_DATABASE
 cd {{ base_path() }} &amp;&amp; php artisan migrate --force</pre>
         <h6 class="fw-bold"><span class="badge bg-primary rounded-circle me-2">2</span>Migrasi dari S.NET Lama (PHP Native / V1–V2)</h6>
-        <p class="text-muted small mb-2">Import database lama ke database terpisah, isi koneksi <code>LEGACY_DB_*</code> di <code>.env</code>, lalu jalankan importer (pelanggan, voucher, router, WireGuard, WhatsApp, pembayaran, dll.):</p>
-        <pre class="bg-dark text-light p-3 rounded small mb-3">cd {{ base_path() }}
-php artisan snet:import --source=legacy            # semua data
-php artisan snet:import --source=legacy --skip-acct  # tanpa riwayat sesi radacct</pre>
-        <p class="text-muted small mb-0"><i class="bi bi-arrow-down-circle me-1"></i>Setelah restore/migrasi, jalankan <strong>Sinkronisasi FreeRADIUS</strong> di bawah.</p>
+        <p class="text-danger small mb-2"><strong>Jangan import file .sql lama ke database aplikasi ini</strong>: isinya menghapus tabel yang namanya sama. Buat database terpisah, import di sana, isi koneksi <code>LEGACY_DB_*</code> di <code>.env</code>, lalu:</p>
+        <pre class="bg-dark text-light p-3 rounded small mb-2">cd {{ base_path() }}
+php artisan snet:import --dry-run   # uji coba, tidak menyimpan apa pun
+php artisan snet:import             # backup otomatis, lalu impor</pre>
+        <p class="text-muted small mb-3">Data yang sudah ada di sini tidak tertimpa, gagal di tengah tidak mengubah apa pun, dan aman diulang dengan backup lama yang lebih baru.</p>
+        <p class="text-muted small mb-0"><i class="bi bi-arrow-down-circle me-1"></i>Setelah restore penuh, jalankan <strong>Sinkronisasi FreeRADIUS</strong> di bawah. Setelah migrasi dari S.NET lama cukup restart FreeRADIUS, lalu tekan <strong>Sinkron penuh</strong> di tiap server cabang.</p>
     </div>
 </div>
 </div>

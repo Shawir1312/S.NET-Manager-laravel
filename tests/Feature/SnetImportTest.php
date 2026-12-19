@@ -3,9 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\GenieAcsSetting;
+use App\Models\HotspotProfile;
 use App\Models\PppoeCustomer;
 use App\Models\Router;
+use App\Models\SalesLog;
 use App\Models\User;
+use App\Models\Voucher;
 use App\Services\Settings\SnetSettings;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -127,6 +130,117 @@ class SnetImportTest extends TestCase
         $this->assertSame('', PppoeCustomer::findOrFail(12)->ont_sn);
 
         $this->assertSame('SB-xyz', app(SnetSettings::class)->secret('pppoe', 'midtrans_server_key'));
-        $this->assertSame(1, DB::table('radcheck')->count());
+        $this->assertSame(1, DB::table('radcheck')->where(['username' => 'budi@snet', 'attribute' => 'Cleartext-Password', 'value' => '445566'])->count());
+        $this->assertDatabaseHas('radusergroup', ['username' => 'ani@snet', 'groupname' => 'isolir']);
+    }
+
+    public function test_import_merges_without_touching_existing_v2_data(): void
+    {
+        $this->legacyVouchers();
+        // v2 sudah dipakai: ID-nya bentrok dengan ID v1, dan sebagian data sama.
+        $admin = User::factory()->admin()->create(['username' => 'bos', 'password' => 'passwordV2']);
+        app(SnetSettings::class)->put('pppoe', ['company_name' => 'Nama di V2']);
+        $router = Router::factory()->create(['name' => 'MT-PUSAT', 'ip_address' => '172.16.0.1', 'api_password' => 'apiV2']);
+        $profile = HotspotProfile::create(['name' => 'Profil V2', 'price' => 9000]);
+        $native = Voucher::create(['username' => 'buatanv2', 'password' => 'x', 'profile_id' => $profile->id, 'status' => 'unused']);
+        $shared = Voucher::create(['username' => 'terpakai', 'password' => 'terpakai', 'profile_id' => $profile->id, 'status' => 'unused']);
+        DB::table('radcheck')->insert(['username' => 'buatanv2', 'attribute' => 'Cleartext-Password', 'op' => ':=', 'value' => 'x']);
+        DB::table('radcheck')->insert(['username' => 'terpakai', 'attribute' => 'Cleartext-Password', 'op' => ':=', 'value' => 'terpakai']);
+
+        DB::table('radacct')->insert(['acctuniqueid' => 'sesi1', 'username' => 'terpakai', 'acctstarttime' => '2026-12-01 10:00:00']);
+
+        $this->artisan('snet:import --dry-run')->assertSuccessful();
+        $this->assertSame(2, Voucher::count(), 'uji coba tidak menyimpan apa pun');
+        $this->artisan('snet:import')->assertSuccessful();
+        $this->artisan('snet:import')->assertSuccessful();
+
+        $this->assertTrue(password_verify('passwordV2', $admin->fresh()->password));
+        $this->assertSame('Nama di V2', app(SnetSettings::class)->get('pppoe', 'company_name'));
+        $this->assertSame(1, Router::count());
+        $this->assertSame(['172.16.0.1', 'apiV2'], [$router->fresh()->ip_address, $router->fresh()->api_password]);
+        $this->assertSame($router->id, PppoeCustomer::where('pppoe_username', 'budi@snet')->value('router_id'), 'relasi ikut ID router v2');
+
+        $this->assertSame(['buatanv2', 'unused'], [$native->fresh()->username, $native->fresh()->status]);
+        $this->assertDatabaseHas('radcheck', ['username' => 'buatanv2']);
+        $this->assertSame('expired', $shared->fresh()->status, 'status v1 yang lebih maju dipakai');
+        $this->assertDatabaseMissing('radcheck', ['username' => 'terpakai']);
+        $new = Voucher::where('username', 'baruv1')->sole();
+        $this->assertNotSame(1, $new->id);
+        $this->assertSame('Profil V1', $new->profile->name);
+        $this->assertSame(2, DB::table('radcheck')->where('username', 'baruv1')->count(), 'atribut dobel v1 dirapikan');
+
+        $this->assertSame('2026-12-01 11:00:00', DB::table('radacct')->sole()->acctstoptime, 'sesi yang sudah selesai di v1 ikut ditutup');
+
+        // Penjualan menempel ke voucher yang benar; voucher yang sudah dihapus di v1 tidak menunjuk voucher v2.
+        $this->assertSame(2, SalesLog::count());
+        $this->assertSame($shared->id, SalesLog::where('voucher_username', 'terpakai')->sole()->voucher_id);
+        $this->assertNull(SalesLog::where('voucher_username', 'sudahdihapus')->sole()->voucher_id);
+        $this->assertSame(0, SalesLog::whereNull('updated_at')->count());
+    }
+
+    public function test_failed_import_changes_nothing(): void
+    {
+        $this->legacyVouchers();
+        Schema::connection('legacy')->drop('radcheck');
+        Schema::connection('legacy')->create('radcheck', fn (Blueprint $t) => $t->id());
+        DB::connection('legacy')->table('radcheck')->insert(['id' => 1]);
+
+        $this->artisan('snet:import')->assertFailed();
+
+        $this->assertSame([0, 0, 0], [User::count(), Voucher::count(), PppoeCustomer::count()]);
+    }
+
+    /** ID 1 & 2 sengaja sama dengan voucher yang dibuat di v2. */
+    private function legacyVouchers(): void
+    {
+        $s = Schema::connection('legacy');
+        $s->create('profiles', function (Blueprint $t) {
+            $t->id();
+            $t->string('name');
+            $t->decimal('price');
+            $t->integer('router_id')->nullable();
+            $t->timestamp('created_at')->nullable();
+        });
+        $s->create('vouchers', function (Blueprint $t) {
+            $t->id();
+            $t->string('username');
+            $t->string('password');
+            $t->integer('profile_id');
+            $t->integer('router_id')->nullable();
+            $t->string('status');
+            $t->integer('generated_by')->nullable();
+            $t->timestamp('created_at')->nullable();
+        });
+        $s->create('sales_log', function (Blueprint $t) {
+            $t->id();
+            $t->integer('voucher_id')->nullable();
+            $t->string('voucher_username');
+            $t->integer('profile_id');
+            $t->integer('router_id');
+            $t->integer('sold_by')->nullable();
+            $t->decimal('price');
+            $t->timestamp('sold_at');
+        });
+        $s->create('radacct', function (Blueprint $t) {
+            $t->id('radacctid');
+            $t->string('acctuniqueid');
+            $t->string('username');
+            $t->dateTime('acctstarttime');
+            $t->dateTime('acctstoptime')->nullable();
+        });
+        DB::connection('legacy')->table('radacct')->insert(['acctuniqueid' => 'sesi1', 'username' => 'terpakai', 'acctstarttime' => '2026-12-01 10:00:00', 'acctstoptime' => '2026-12-01 11:00:00']);
+        $db = DB::connection('legacy');
+        $db->table('profiles')->insert(['id' => 1, 'name' => 'Profil V1', 'price' => 5000, 'router_id' => 5, 'created_at' => now()]);
+        $db->table('vouchers')->insert([
+            ['id' => 1, 'username' => 'baruv1', 'password' => 'baruv1', 'profile_id' => 1, 'router_id' => 5, 'status' => 'unused', 'generated_by' => 8, 'created_at' => now()],
+            ['id' => 2, 'username' => 'terpakai', 'password' => 'terpakai', 'profile_id' => 1, 'router_id' => 5, 'status' => 'expired', 'generated_by' => 8, 'created_at' => now()],
+        ]);
+        $db->table('sales_log')->insert([
+            ['id' => 1, 'voucher_id' => 2, 'voucher_username' => 'terpakai', 'profile_id' => 1, 'router_id' => 5, 'sold_by' => null, 'price' => 5000, 'sold_at' => now()],
+            ['id' => 2, 'voucher_id' => 99, 'voucher_username' => 'sudahdihapus', 'profile_id' => 1, 'router_id' => 5, 'sold_by' => 8, 'price' => 5000, 'sold_at' => now()],
+        ]);
+        foreach ([1, 2] as $_) {
+            $db->table('radcheck')->insert([['username' => 'baruv1', 'attribute' => 'Cleartext-Password', 'op' => ':=', 'value' => 'baruv1'], ['username' => 'baruv1', 'attribute' => 'Simultaneous-Use', 'op' => ':=', 'value' => '1']]);
+        }
     }
 }
