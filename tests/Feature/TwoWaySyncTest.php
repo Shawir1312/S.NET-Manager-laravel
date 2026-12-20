@@ -24,6 +24,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -286,6 +287,108 @@ class TwoWaySyncTest extends TestCase
         $this->assertSame([], app(Redundancy::class)->dutyRouterIds(), 'cabang tidak mengirim WA selama VPS terhubung');
         $this->travel(11)->minutes();
         $this->assertNull(app(Redundancy::class)->dutyRouterIds(), 'VPS putus > 10 menit → cabang mengurus semua router');
+    }
+
+    /** VPS palsu: mencatat UUID voucher yang dikirim cabang; $onPush dijalankan sebelum menjawab (mis. putus koneksi). */
+    private function fakeVps(array &$pushedVouchers, ?callable $onPush = null, array $pull = []): void
+    {
+        Http::fake(['*/webhooks/sync/push' => function (Request $r) use (&$pushedVouchers, $onPush) {
+            if ($onPush) {
+                $onPush();
+            }
+            $payload = Redundancy::open($r->body(), self::KEY);
+            array_push($pushedVouchers, ...array_column($payload['tables']['vouchers'] ?? [], 'sync_uuid'));
+
+            return Http::response(Redundancy::seal(['applied' => 0, 'skipped' => 0, 'deleted' => 0, 'errors' => []], self::KEY));
+        }, '*/webhooks/sync/pull' => Http::response(Redundancy::seal($pull + ['tables' => [], 'tombstones' => [], 'settings' => [], 'radacct' => [], 'cursors' => [], 'more' => false, 'count' => 0], self::KEY))]);
+    }
+
+    /** Ribuan voucher yang masuk sekaligus: waktu ubahnya sama persis. */
+    private function insertBulkVouchers(int $count, HotspotProfile $profile): void
+    {
+        $at = now()->subHour()->toDateTimeString();
+        $rows = array_map(fn (int $i) => ['username' => "massal{$i}", 'password' => 'x', 'profile_id' => $profile->id, 'router_id' => $profile->router_id, 'status' => 'unused',
+            'sync_uuid' => sprintf('00000000-0000-4000-8000-%012d', $i), 'created_at' => $at, 'updated_at' => $at], range(1, $count));
+        foreach (array_chunk($rows, 100) as $chunk) {
+            DB::table('vouchers')->insert($chunk);
+        }
+    }
+
+    public function test_branch_does_not_send_back_rows_received_from_the_vps_until_changed_locally(): void
+    {
+        $voucher = $this->seedServerA()['voucher'];
+        $this->configureBranch();
+        DB::table('vouchers')->where('id', $voucher->id)->update(['updated_at' => now()->subHour(), 'synced_at' => now()->subMinute()]);
+        $session = ['acctsessionid' => 's', 'username' => 'u', 'nasipaddress' => '10.0.0.1', 'acctstarttime' => now()->subHour()];
+        DB::table('radacct')->insert([['acctuniqueid' => 'dari-vps', 'synced_at' => now()->subMinute()] + $session, ['acctuniqueid' => 'lokal', 'synced_at' => null] + $session]);
+
+        $sent = $this->sync()->export([], skipReceived: true);
+        $this->assertArrayNotHasKey('vouchers', $sent['tables'], 'baris dari VPS tidak dikirim balik');
+        $this->assertSame(['lokal'], array_column($sent['radacct'], 'acctuniqueid'));
+        $this->assertCount(1, $this->sync()->export([])['tables']['vouchers'], 'VPS tetap meneruskan data cabang lain');
+
+        $pushed = [];
+        $this->fakeVps($pushed);
+        $this->artisan('snet:sync')->assertSuccessful();
+        $this->assertSame([], $pushed);
+        $voucher->refresh()->update(['status' => 'active']);
+        $this->artisan('snet:sync')->assertSuccessful();
+        $this->assertSame([$voucher->sync_uuid], $pushed, 'perubahan lokal sesudahnya tetap dikirim');
+    }
+
+    public function test_interrupted_push_resumes_without_sending_bulk_rows_again(): void
+    {
+        $this->insertBulkVouchers(1100, $this->seedServerA()['profile']);
+        $this->configureBranch();
+        $pushed = [];
+        $calls = 0;
+        $this->fakeVps($pushed, function () use (&$calls) {
+            if (++$calls === 2) {
+                throw new ConnectionException('putus');
+            }
+        });
+
+        rescue(fn () => app(Redundancy::class)->run(), report: false);
+        $this->assertCount(500, $pushed);
+        $this->assertStringContainsString('tidak bisa dihubungi', app(SnetSettings::class)->get('redundant', 'sync_last_error'));
+        $this->assertSame([], app(Redundancy::class)->dutyRouterIds(), 'sebagian terkirim = VPS terhubung, tugas otomatis tidak diambil alih');
+
+        $this->artisan('snet:sync')->assertSuccessful();
+        $bulk = array_filter($pushed, fn (string $uuid) => str_starts_with($uuid, '00000000-'));
+        $this->assertCount(1100, $bulk);
+        $this->assertCount(1100, array_unique($bulk), 'tidak ada yang dikirim dua kali');
+        $this->assertSame('', (string) app(SnetSettings::class)->get('redundant', 'sync_last_error'));
+    }
+
+    public function test_long_push_stops_after_the_time_limit_and_still_pulls(): void
+    {
+        $this->insertBulkVouchers(1100, $this->seedServerA()['profile']);
+        $this->configureBranch();
+        $pushed = [];
+        $this->fakeVps($pushed, fn () => $this->travel(9)->minutes());
+
+        $stats = app(Redundancy::class)->run();
+
+        $this->assertTrue($stats['unfinished']);
+        $this->assertCount(500, $pushed);
+        Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/webhooks/sync/pull'));
+    }
+
+    public function test_second_sync_does_nothing_while_another_is_running(): void
+    {
+        $this->configureBranch();
+        $pushed = [];
+        $this->fakeVps($pushed);
+        $lock = Cache::lock('snet.sync.run', 60);
+        $lock->get();
+
+        $this->artisan('snet:sync')->expectsOutput('Sinkron lain masih berjalan.')->assertSuccessful();
+        $this->actingAs(User::factory()->admin()->create())->post('/settings/server-redundan/sinkron')->assertSessionHas('status', fn (string $s) => str_contains($s, 'masih berjalan'));
+        Http::assertNothingSent();
+
+        $lock->release();
+        $this->assertFalse(app(Redundancy::class)->run()['busy']);
+        $this->assertFalse(app(Redundancy::class)->run()['busy'], 'kunci dilepas setelah selesai');
     }
 
     public function test_vps_serves_each_branch_with_its_own_key_and_tracks_it(): void

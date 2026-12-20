@@ -71,6 +71,11 @@ Artisan::command('snet:sync {--full : Kirim & ambil semua data dari awal (pertam
         return 0;
     }
     $s = $redundancy->run((bool) $this->option('full'));
+    if ($s['busy']) {
+        $this->line('Sinkron lain masih berjalan.');
+
+        return 0;
+    }
     $this->info("Kirim {$s['pushed']}, terima {$s['pulled']} (diterapkan {$s['applied']}, dihapus {$s['deleted']}), gagal ".count($s['errors']).'.');
     foreach (array_slice($s['errors'], 0, 10) as $e) {
         $this->warn($e);
@@ -79,7 +84,7 @@ Artisan::command('snet:sync {--full : Kirim & ambil semua data dari awal (pertam
     return 0;
 })->purpose('Sinkron dua arah dengan server utama (dijalankan di server cadangan)');
 
-Schedule::command('snet:sync')->everyMinute()->withoutOverlapping(10)->when(fn () => app(Redundancy::class)->enabled() && app(Redundancy::class)->role() === 'cadangan');
+Schedule::command('snet:sync')->everyMinute()->withoutOverlapping(15)->when(fn () => app(Redundancy::class)->enabled() && app(Redundancy::class)->role() === 'cadangan');
 
 Artisan::command('snet:vouchers-expire', function (VoucherService $vouchers) {
     $r = $vouchers->expire();

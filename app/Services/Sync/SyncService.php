@@ -70,10 +70,13 @@ class SyncService
     /**
      * Perubahan sejak cursor, maksimal $limit baris per bagian. "more" = masih ada sisa (minta lagi dengan cursor baru).
      *
+     * $skipReceived = lewati baris yang diterima dari server pasangan dan belum diubah lagi di sini (dipakai cabang saat
+     * mengirim: tanpa ini semua data kiriman VPS dikirim balik ke VPS). VPS tidak memakainya karena meneruskan data antar cabang.
+     *
      * @param  array<string, mixed>  $cursors
      * @return array{tables: array<string, list<array<string, mixed>>>, tombstones: list<array<string, mixed>>, settings: list<array<string, mixed>>, radacct: list<array<string, mixed>>, cursors: array<string, mixed>, more: bool, count: int}
      */
-    public function export(array $cursors, int $limit = 500): array
+    public function export(array $cursors, int $limit = 500, bool $skipReceived = false): array
     {
         $out = ['tables' => [], 'tombstones' => [], 'settings' => [], 'radacct' => [], 'cursors' => $cursors, 'more' => false, 'count' => 0];
 
@@ -85,6 +88,7 @@ class SyncService
                 ->where(fn ($q) => $q->where('updated_at', '>=', $c['t'])->orWhere('synced_at', '>=', $c['t']))
                 ->where(fn ($q) => $q->whereRaw("{$changed} > ?", [$c['t']])
                     ->orWhere(fn ($w) => $w->whereRaw("{$changed} = ?", [$c['t']])->where('sync_uuid', '>', $c['u'])))
+                ->when($skipReceived, fn ($q) => $q->whereRaw(self::changedHere('updated_at')))
                 ->whereNotNull('updated_at')->orderByRaw($changed)->orderBy('sync_uuid')->limit($limit)->get();
             if ($rows->isNotEmpty()) {
                 $last = $rows->last();
@@ -112,7 +116,8 @@ class SyncService
         $sc = (string) ($cursors['_settings'] ?? self::START['t']);
         $changed = self::changedAt('updated_at');
         $settings = DB::table('pppoe_settings')->selectRaw("setting_key, setting_value, updated_at, {$changed} as _changed")
-            ->whereRaw("{$changed} > ?", [$sc])->orderByRaw($changed)->get()
+            ->whereRaw("{$changed} > ?", [$sc])
+            ->when($skipReceived, fn ($q) => $q->whereRaw(self::changedHere('updated_at')))->orderByRaw($changed)->get()
             ->reject(fn ($s) => Str::startsWith($s->setting_key, self::LOCAL_SETTING_PREFIXES))->values();
         if ($settings->isNotEmpty()) {
             $out['settings'] = $settings->map(fn ($s) => collect((array) $s)->except('_changed')->all())->all();
@@ -121,12 +126,14 @@ class SyncService
         }
 
         $rc = $cursors['_radacct'] ?? self::START;
-        $changed = self::changedAt('COALESCE(acctstoptime, acctupdatetime, acctstarttime)');
+        $sessionTime = 'COALESCE(acctstoptime, acctupdatetime, acctstarttime)';
+        $changed = self::changedAt($sessionTime);
         $sessions = DB::table('radacct')->selectRaw("*, {$changed} as _changed")
             // Saringan ber-index dulu (radacct bisa sangat besar), baru urutan pasti lewat {$changed}.
             ->where(fn ($q) => $q->where('synced_at', '>=', $rc['t'])->orWhere('acctstarttime', '>=', $rc['t'])
                 ->orWhere('acctupdatetime', '>=', $rc['t'])->orWhere('acctstoptime', '>=', $rc['t']))
             ->where(fn ($q) => $q->whereRaw("{$changed} > ?", [$rc['t']])->orWhere(fn ($w) => $w->whereRaw("{$changed} = ?", [$rc['t']])->where('acctuniqueid', '>', $rc['u'])))
+            ->when($skipReceived, fn ($q) => $q->whereRaw(self::changedHere($sessionTime)))
             ->orderByRaw($changed)->orderBy('acctuniqueid')->limit($limit)->get();
         if ($sessions->isNotEmpty()) {
             $last = $sessions->last();
@@ -146,6 +153,12 @@ class SyncService
     private static function changedAt(string $column): string
     {
         return "CASE WHEN synced_at > {$column} THEN synced_at ELSE {$column} END";
+    }
+
+    /** Baris dibuat / diubah di server ini: belum pernah diterima dari server lain, atau diubah lagi setelah diterima. */
+    private static function changedHere(string $column): string
+    {
+        return "(synced_at IS NULL OR synced_at <= {$column})";
     }
 
     /** Baris yang dibuat lewat query langsung (tanpa model) diberi UUID acak sebelum dikirim. */

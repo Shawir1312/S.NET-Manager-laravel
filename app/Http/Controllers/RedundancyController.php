@@ -66,7 +66,12 @@ class RedundancyController extends Controller
             return back()->withErrors(['sync' => 'Sinkron gagal: '.$e->getMessage()]);
         }
 
-        return back()->with('status', "Sinkron selesai: kirim {$s['pushed']}, terima {$s['pulled']} (diterapkan {$s['applied']}, dihapus {$s['deleted']})".($s['errors'] ? ', '.count($s['errors']).' baris gagal (lihat log).' : '.'));
+        if ($s['busy']) {
+            return back()->with('status', 'Sinkron lain masih berjalan. Tunggu sampai selesai, tidak perlu ditekan lagi.');
+        }
+        $title = $s['unfinished'] ? 'Sinkron belum selesai, dilanjutkan otomatis tiap menit' : 'Sinkron selesai';
+
+        return back()->with('status', "{$title}: kirim {$s['pushed']}, terima {$s['pulled']} (diterapkan {$s['applied']}, dihapus {$s['deleted']})".($s['errors'] ? ', '.count($s['errors']).' baris gagal (lihat log).' : '.'));
     }
 
     /** Status online server pasangan (dipanggil halaman tiap 30 detik). */

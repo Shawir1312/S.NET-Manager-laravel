@@ -8,6 +8,7 @@ use App\Services\Settings\SnetSettings;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 use Throwable;
@@ -22,6 +23,9 @@ class Redundancy
     /** Cursor dimundurkan sedikit tiap putaran agar transaksi yang telat tersimpan tidak terlewat (baris sama aman dikirim ulang). */
     public const OVERLAP_SECONDS = 60;
 
+    /** Data dianggap baru (posisi masih dimundurkan) selama ini; lebih besar dari selisih jam maksimum kedua server. */
+    private const FRESH_MINUTES = 10;
+
     /** Selisih jam lokal maksimum antara VPS & cabang. */
     public const MAX_CLOCK_DIFF_MINUTES = 5;
 
@@ -30,6 +34,12 @@ class Redundancy
 
     /** Pesan lebih tua dari ini ditolak (mencegah pengiriman ulang pesan lama). */
     private const MAX_AGE_SECONDS = 300;
+
+    /** Satu putaran berhenti setelah selama ini dan dilanjutkan putaran berikutnya dari posisi terakhir. */
+    private const MAX_RUN_SECONDS = 480;
+
+    /** Kunci "sedang berjalan" lepas sendiri setelah ini bila prosesnya mati; harus lebih lama dari satu putaran. */
+    private const LOCK_SECONDS = 900;
 
     public function __construct(private readonly SnetSettings $settings, private readonly SyncService $sync) {}
 
@@ -142,21 +152,29 @@ class Redundancy
 
     /**
      * Satu putaran sinkron dua arah (dijalankan server cadangan). $full = kirim & ambil semuanya dari awal.
+     * Posisi disimpan tiap kiriman, jadi putaran yang terputus dilanjutkan, bukan diulang.
+     * "unfinished" = masih ada sisa untuk putaran berikutnya; "busy" = putaran lain masih berjalan, tidak ada yang dikerjakan.
      *
-     * @return array{pushed: int, pulled: int, applied: int, deleted: int, errors: list<string>}
+     * @return array{pushed: int, pulled: int, applied: int, deleted: int, errors: list<string>, unfinished: bool, busy: bool}
      */
     public function run(bool $full = false): array
     {
         if (! $this->enabled() || $this->role() !== 'cadangan') {
             throw new RuntimeException('Sinkron hanya dijalankan dari server cadangan yang sudah diaktifkan.');
         }
-        $stats = ['pushed' => 0, 'pulled' => 0, 'applied' => 0, 'deleted' => 0, 'errors' => []];
+        $stats = ['pushed' => 0, 'pulled' => 0, 'applied' => 0, 'deleted' => 0, 'errors' => [], 'unfinished' => false, 'busy' => false];
+        // Dua putaran bersamaan (jadwal + tombol) saling menimpa posisi sinkron.
+        $lock = Cache::lock('snet.sync.run', self::LOCK_SECONDS);
+        if (! $lock->get()) {
+            return ['busy' => true] + $stats;
+        }
+        $deadline = now()->addSeconds(self::MAX_RUN_SECONDS);
         try {
             foreach (['push', 'pull'] as $direction) {
-                $cursors = $full ? [] : $this->overlap(json_decode((string) $this->settings->get('redundant', "sync_{$direction}_cursors", '{}'), true) ?: []);
+                $cursors = $full ? [] : $this->startCursors($direction);
                 for ($round = 0; $round < 500; $round++) {
                     if ($direction === 'push') {
-                        $payload = $this->sync->export($cursors);
+                        $payload = $this->sync->export($cursors, skipReceived: ! $full);
                         if ($payload['count'] > 0) {
                             $res = $this->call('push', $payload);
                             $stats['pushed'] += $payload['count'];
@@ -172,8 +190,14 @@ class Redundancy
                         $stats['errors'] = [...$stats['errors'], ...$res['errors']];
                     }
                     $cursors = $payload['cursors'];
-                    $this->settings->put('redundant', ["sync_{$direction}_cursors" => json_encode($cursors)]);
-                    if (! ($payload['more'] ?? false)) {
+                    $more = (bool) ($payload['more'] ?? false);
+                    $this->settings->put('redundant', ["sync_{$direction}_cursors" => json_encode($cursors), "sync_{$direction}_saved_at" => now()->toDateTimeString()]
+                        + (($payload['count'] ?? 0) > 0 ? ['sync_last_ok_at' => now()->toDateTimeString()] : []));
+                    if (! $more) {
+                        break;
+                    }
+                    if (now()->gte($deadline)) {
+                        $stats['unfinished'] = true;
                         break;
                     }
                 }
@@ -186,9 +210,31 @@ class Redundancy
             $this->settings->put('redundant', ['sync_last_error' => mb_substr($e->getMessage(), 0, 250)]);
             $this->log('failed', 'Sinkron gagal: '.mb_substr($e->getMessage(), 0, 200));
             throw $e;
+        } finally {
+            $lock->release();
         }
 
         return $stats;
+    }
+
+    /**
+     * Posisi awal putaran. Dimundurkan sedikit (lihat OVERLAP_SECONDS) hanya bila datanya masih baru saat posisi disimpan.
+     * Data lama tidak mungkin tersusul transaksi yang telat, dan ribuan baris yang masuk sekaligus punya waktu yang sama:
+     * mundur berarti mengirim ulang semuanya tiap putaran, dan pada koneksi yang sering putus tidak pernah selesai.
+     *
+     * @return array<string, mixed>
+     */
+    private function startCursors(string $direction): array
+    {
+        $saved = json_decode((string) $this->settings->get('redundant', "sync_{$direction}_cursors", '{}'), true) ?: [];
+        $savedAt = $this->settings->get('redundant', "sync_{$direction}_saved_at");
+        if (! $savedAt) {
+            return $this->overlap($saved);
+        }
+        $fresh = Carbon::parse($savedAt)->subMinutes(self::FRESH_MINUTES);
+        [$old, $recent] = collect($saved)->partition(fn ($c) => is_array($c) && Carbon::parse($c['t'])->lt($fresh));
+
+        return $old->all() + $this->overlap($recent->all());
     }
 
     /** @param  array<string, mixed>  $cursors */
