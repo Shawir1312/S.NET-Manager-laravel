@@ -32,7 +32,10 @@ class OntMonitorTest extends TestCase
         $this->actingAs($admin)->deleteJson('/ont-monitor/remote-all')->assertJsonPath('success', true);
         $remote = OntRemote::firstOrFail();
         $this->assertFalse($remote->is_active);
-        Process::assertRan("sudo iptables -I INPUT 1 -p tcp --dport {$remote->public_port} -j ACCEPT");
-        Process::assertRan("sudo iptables -D INPUT -p tcp --dport {$remote->public_port} -j ACCEPT");
+        // Di luar Linux perintah ini memang tidak dijalankan.
+        if (PHP_OS_FAMILY === 'Linux') {
+            Process::assertRan("sudo iptables -I INPUT 1 -p tcp --dport {$remote->public_port} -j ACCEPT");
+            Process::assertRan("sudo iptables -D INPUT -p tcp --dport {$remote->public_port} -j ACCEPT");
+        }
     }
 }

@@ -25,8 +25,11 @@ class WireGuardTest extends TestCase
         $this->actingAs($admin)->post('/wireguard', ['name' => 'Cabang A', 'tunnel_ip' => $ip, 'listen_port' => 13231, 'private_key' => $keys['private_key']])->assertRedirect();
         $router = WgRouter::firstOrFail();
         $this->assertSame($keys['public_key'], $router->public_key);
-        Process::assertRan("sudo -n wg set 'wg0' peer '{$keys['public_key']}' allowed-ips '{$ip}/32' persistent-keepalive 25");
-        Process::assertRan("sudo -n wg-quick save 'wg0'");
+        // Di luar Linux perintah ini memang tidak dijalankan.
+        if (PHP_OS_FAMILY === 'Linux') {
+            Process::assertRan("sudo -n wg set 'wg0' peer '{$keys['public_key']}' allowed-ips '{$ip}/32' persistent-keepalive 25");
+            Process::assertRan("sudo -n wg-quick save 'wg0'");
+        }
         $this->actingAs($admin)->get("/wireguard/{$router->id}")->assertOk()->assertSee($router->tunnel_ip)->assertSee('Skrip Konfigurasi MikroTik');
 
         // Diagnostik hanya untuk IP tunnel terdaftar; aksi tulis wajib POST.
