@@ -11,6 +11,7 @@ use App\Services\Audit\AuditLogger;
 use App\Services\GenieACS\GenieACSService;
 use App\Services\GenieACS\ParameterTree;
 use App\Support\SerialNumber;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * Orkestrasi alur "Input SN": cari di GenieACS -> validasi -> deteksi vendor/model
@@ -215,7 +216,7 @@ class OntLookupService
      *
      * @return array{synced: int, removed: int, pages: int}
      */
-    public function syncAll(int $pageSize = 500, int $maxPages = 200): array
+    public function syncAll(int $pageSize = 500, int $maxPages = 200, bool $audit = true): array
     {
         $start = now()->startOfSecond();
         $synced = 0;
@@ -244,9 +245,20 @@ class OntLookupService
         }
 
         $removed = $complete ? $this->pruneMissing($start) : 0;
-        $this->audit->log('ont.sync', null, ['synced' => $synced, 'removed' => $removed]);
+        if ($serverId = GenieACSService::currentSetting()?->id) {
+            Cache::put(self::syncKey($serverId), now()->getTimestamp(), now()->addDay());
+        }
+        if ($audit) {
+            $this->audit->log('ont.sync', null, ['synced' => $synced, 'removed' => $removed]);
+        }
 
         return ['synced' => $synced, 'removed' => $removed, 'pages' => $page + 1];
+    }
+
+    /** Waktu (unix) data lengkap terakhir dibaca dari satu server. */
+    public static function syncKey(int $serverId): string
+    {
+        return "ont-monitor:last-sync:{$serverId}";
     }
 
     /** ONT server aktif yang tidak terlihat pada sinkron penuh terakhir. */

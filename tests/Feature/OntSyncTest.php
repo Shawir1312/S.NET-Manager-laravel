@@ -5,10 +5,13 @@ namespace Tests\Feature;
 use App\Models\ConfigurationJob;
 use App\Models\GenieAcsSetting;
 use App\Models\OntDevice;
+use App\Models\PppoeCustomer;
 use App\Models\User;
 use App\Services\GenieACS\ParameterTree;
 use App\Services\ONT\OntLiveInfo;
+use App\Services\ONT\OntLookupService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -52,14 +55,14 @@ class OntSyncTest extends TestCase
         Http::fake(['acs-baru.test:7557/devices/*' => Http::response([$this->doc('ZTEGNEW00001', ['_tags' => ['Warung Ani'], 'VirtualParameters' => ['RXPower' => ['_value' => '-18.2']]])])]);
         $admin = User::factory()->admin()->create();
 
-        $this->actingAs($admin)->postJson('/ont-monitor/sync?server_id='.$server->id)->assertJsonPath('success', true);
+        $this->artisan('ont:sync')->assertSuccessful();
 
         $this->assertModelMissing($old);
         $this->assertNull($withHistory->fresh()->genie_acs_setting_id, 'ONT berriwayat dilepas dari server, tidak dihapus');
         $new = OntDevice::where('serial_number', 'ZTEGNEW00001')->firstOrFail();
         $this->assertSame('-18.2', $new->parameters_snapshot['rx']);
-        $this->actingAs($admin)->get('/ont-monitor')->assertOk()->assertSee('ZTEGNEW00001')->assertDontSee('OLDSN0000001')->assertSee('Sinkron')
-            ->assertSee('title="Warung Ani"', false)->assertSee('#Warung Ani');
+        $this->actingAs($admin)->get('/ont-monitor')->assertOk()->assertSee('ZTEGNEW00001')->assertDontSee('OLDSN0000001')
+            ->assertViewHas('initial', fn (array $i) => $i['devices'][0]['name'] === 'Warung Ani');
     }
 
     public function test_live_status_updates_online_without_full_sync(): void
@@ -73,12 +76,47 @@ class OntSyncTest extends TestCase
             ['_id' => 'OUI-F670L-ZTEG00000002', '_lastInform' => now()->subHours(2)->toIso8601String()],
         ])]);
 
-        $res = $this->actingAs(User::factory()->teknisi()->create())->getJson("/ont-monitor/status?server_id={$server->id}")->assertOk()->json();
+        Cache::put(OntLookupService::syncKey($server->id), now()->getTimestamp());
 
-        $this->assertSame([1, 2], [$res['online'], $res['total']]);
-        $this->assertSame(['online' => true, 'last_seen' => 'Baru saja'], $res['devices']['OUI-F670L-ZTEG00000001']);
-        $this->assertFalse($res['devices']['OUI-F670L-ZTEG00000002']['online']);
+        $res = $this->actingAs(User::factory()->teknisi()->create())->getJson('/ont-monitor/status')->assertOk();
+
+        $this->assertSame(['ZTEG00000001' => true, 'ZTEG00000002' => false], collect($res->json('devices'))->pluck('online', 'sn')->sortKeys()->all());
         $this->assertTrue(OntDevice::where('serial_number', 'ZTEG00000001')->first()->last_inform_at->gt(now()->subMinute()), 'DB ikut diperbarui');
         $this->artisan('ont:status')->assertSuccessful();
+    }
+
+    public function test_monitor_shows_every_branch_and_keeps_data_fresh_without_manual_sync(): void
+    {
+        [$lusuo, $pangeo, $inactive] = [$this->server('LUSUO'), $this->server('PANGEO'), $this->server('LAMA', false)];
+        OntDevice::create(['genie_acs_setting_id' => $pangeo->id, 'genieacs_id' => 'P-1', 'serial_number' => 'HWTC00000009', 'last_inform_at' => now()->subDay()]);
+        OntDevice::create(['genie_acs_setting_id' => $inactive->id, 'genieacs_id' => 'L-1', 'serial_number' => 'ZTEGTIDAKADA', 'last_inform_at' => now()]);
+        PppoeCustomer::factory()->create(['full_name' => 'Budi', 'ont_sn' => '4857544300000009']);
+        Http::fake([
+            'acs-lusuo.test:7557/*' => Http::response([$this->doc('ZTEG00000001', ['_tags' => ['Masjid'], 'VirtualParameters' => ['RXPower' => ['_value' => '-28.1']]])]),
+            'acs-pangeo.test:7557/*' => Http::failedConnection(),
+        ]);
+        $teknisi = User::factory()->teknisi()->create();
+
+        // Panggilan pertama membaca status; data lengkap (ONT baru, sinyal) terisi sendiri setelahnya.
+        $first = $this->actingAs($teknisi)->getJson('/ont-monitor/status')->assertOk();
+        $this->assertSame(['HWTC00000009'], array_column($first->json('devices'), 'sn'));
+        $this->assertSame('Budi', $first->json('devices.0.customer.name'), 'SN pelanggan bentuk hex tetap cocok');
+        $this->assertNull($first->json('servers.0.error'));
+        $this->assertNotNull($first->json('servers.1.error'), 'cabang yang mati dilaporkan, cabang lain tetap jalan');
+
+        $devices = collect($this->actingAs($teknisi)->getJson('/ont-monitor/status')->json('devices'))->keyBy('server');
+        $this->assertSame(['LUSUO', 'PANGEO'], $devices->keys()->sort()->values()->all());
+        $this->assertSame(['Masjid', true, -28.1], [$devices['LUSUO']['name'], $devices['LUSUO']['online'], $devices['LUSUO']['rx']]);
+        $this->assertDatabaseMissing('audit_logs', ['action' => 'ont.sync']);
+
+        // Status dipakai bersama: membuka halaman berkali-kali tidak menambah beban ACS.
+        $sent = count(Http::recorded());
+        $this->actingAs($teknisi)->getJson('/ont-monitor/status');
+        $this->assertCount($sent, Http::recorded());
+    }
+
+    private function server(string $name, bool $active = true): GenieAcsSetting
+    {
+        return GenieAcsSetting::create(['name' => $name, 'nbi_url' => 'http://acs-'.strtolower($name).'.test:7557', 'is_active' => $active]);
     }
 }

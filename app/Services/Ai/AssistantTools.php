@@ -2,7 +2,6 @@
 
 namespace App\Services\Ai;
 
-use App\Http\Controllers\OntMonitorController;
 use App\Models\AiMemory;
 use App\Models\ConfigurationJob;
 use App\Models\ConfigurationTemplate;
@@ -399,18 +398,15 @@ class AssistantTools
         ], fn ($v) => $v !== null && $v !== '');
     }
 
-    /** Segarkan data ONT dari GenieACS bila sinkron terakhir server lebih dari 5 menit lalu (seperti tombol Sinkron di Monitor ONT). */
+    /** Segarkan data ONT dari GenieACS bila sinkron terakhir server lebih dari 5 menit lalu. */
     private function freshOnts(): void
     {
         foreach (GenieAcsSetting::where('is_active', true)->get() as $server) {
-            if ((int) Cache::get(OntMonitorController::syncKey($server->id)) > now()->subMinutes(5)->getTimestamp()) {
+            if ((int) Cache::get(OntLookupService::syncKey($server->id)) > now()->subMinutes(5)->getTimestamp()) {
                 continue;
             }
             GenieACSService::use($server);
-            rescue(function () use ($server) {
-                app(OntLookupService::class)->syncAll();
-                Cache::put(OntMonitorController::syncKey($server->id), now()->getTimestamp(), now()->addDay());
-            }, report: false);
+            rescue(fn () => app(OntLookupService::class)->syncAll(), report: false);
         }
     }
 

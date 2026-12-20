@@ -23,11 +23,11 @@ class OntMonitorTest extends TestCase
         $admin = User::factory()->admin()->create();
 
         $this->actingAs($admin)->get('/ont-monitor')->assertOk()
-            ->assertSee('ZTEG00000001')->assertSee('RUMAH-BUDI')->assertSee('text-danger fw-bold', false)->assertSee('Online');
+            ->assertSee('ZTEG00000001')->assertSee('RUMAH-BUDI');
 
         $res = $this->actingAs($admin)->postJson("/ont-monitor/{$device->id}/remote")->assertJsonPath('success', true);
         $this->assertGreaterThan(0, $res->json('remaining_seconds'));
-        $this->actingAs($admin)->get('/ont-monitor')->assertSee('Akses Remote ONT Sedang Aktif');
+        $this->actingAs($admin)->get('/ont-monitor')->assertViewHas('initial', fn (array $i) => $i['devices'][0]['remote']['url'] === $res->json('remote_url'));
 
         $this->actingAs($admin)->deleteJson('/ont-monitor/remote-all')->assertJsonPath('success', true);
         $remote = OntRemote::firstOrFail();

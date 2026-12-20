@@ -1,262 +1,190 @@
 @extends('layouts.app')
-@section('title', 'Monitor ONT (GenieACS)')
+@section('title', 'Monitor ONT')
 @section('page-header')
 @endsection
 @section('content')
 @include('partials.errors')
-<div class="card border-0 shadow-sm mb-4">
-    <div class="card-body p-3">
-        <label class="form-label small fw-bold text-muted mb-1 text-uppercase" style="letter-spacing: .5px;"><i class="bi bi-search me-1 text-primary"></i> Cari Serial / SSID / Tag</label>
-        <div class="input-group">
-            <input type="text" id="ontSearchInput" class="form-control form-control-lg font-monospace" placeholder="Ketik Serial Number, Nama Pelanggan, SSID, atau IP ONT..." autofocus>
-            <button class="btn btn-primary px-4 fw-bold" type="button" id="ontSearchBtn"><i class="bi bi-search me-1"></i> Cari</button>
-        </div>
-    </div>
-</div>
-
-<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-    <div class="d-flex align-items-center gap-2">
-        <h5 class="fw-bold mb-0 text-dark d-flex align-items-center"><i class="bi bi-router-fill text-primary me-2"></i>Server: <span class="text-primary ms-1">{{ $selServer->name ?? 'SERVER ACS' }}</span></h5>
-        <span class="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 px-2 py-1 fs-7">{{ $devices->count() }} ONT</span>
-        <small class="text-muted" id="syncInfo"><i class="bi bi-clock-history me-1"></i>{{ $lastSync ? 'Sinkron '.\Illuminate\Support\Carbon::createFromTimestamp($lastSync)->diffForHumans() : 'Belum pernah sinkron' }}</small>
-    </div>
-    <div class="d-flex align-items-center gap-2">
-        @if ($servers->count() > 1)
-        <form method="GET" class="m-0">
-            <select name="server_id" class="form-select form-select-sm" onchange="this.form.submit()">
-                @foreach ($servers as $srv)<option value="{{ $srv->id }}" @selected($selServer?->id === $srv->id)>{{ $srv->name }}</option>@endforeach
-            </select>
-        </form>
-        @endif
-        @can('configure-ont')
-        <form method="POST" action="{{ route('ont-monitor.sync') }}" class="m-0">@csrf<button class="btn btn-sm btn-outline-primary"><i class="bi bi-arrow-repeat me-1"></i> Sinkron dari ACS</button></form>
-        @endcan
-        @can('manage-settings')<a href="{{ route('settings.genieacs.edit') }}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-gear me-1"></i> Config ACS</a>@endcan
-    </div>
-</div>
-
 @if ($servers->isEmpty())
     <div class="alert alert-warning py-3">
-        <h5 class="alert-heading"><i class="bi bi-exclamation-triangle me-2"></i>Belum Ada Server GenieACS!</h5>
-        <p class="mb-0">Anda perlu mengkonfigurasi server GenieACS terlebih dahulu di menu <strong>Administrasi &gt; Config GenieACS</strong>.</p>
+        <h5 class="alert-heading"><i class="bi bi-exclamation-triangle me-2"></i>Belum ada server GenieACS</h5>
+        <p class="mb-0">Tambahkan server GenieACS tiap cabang di menu <strong>Administrasi &gt; Config GenieACS</strong>.</p>
     </div>
 @else
-    <div id="activeRemotesBanner" class="alert alert-warning border-warning justify-content-between align-items-center flex-wrap gap-2 mb-4 {{ $remotes->isEmpty() ? 'd-none' : 'd-flex' }}">
-        <div class="d-flex align-items-center gap-2">
-            <span class="spinner-grow spinner-grow-sm text-danger" role="status"></span>
-            <div>
-                <strong>Akses Remote ONT Sedang Aktif:</strong>
-                <span id="activeRemotesText" class="ms-1 small">
-                    @foreach ($remotes as $sn => $ar)
-                    <span class="badge bg-dark me-1">SN: {{ $sn }} &rarr; <a href="{{ $remoteService->url($ar) }}" target="_blank" rel="noopener" class="text-warning text-decoration-none font-monospace">{{ $remoteService->url($ar) }}</a> (Sisa {{ (int) floor(now()->diffInSeconds($ar->expires_at) / 60) }}m)</span>
-                    @endforeach
-                </span>
-            </div>
-        </div>
-        @can('configure-ont')
-        <div class="d-flex align-items-center gap-2">
-            <button type="button" class="btn btn-xs btn-outline-danger py-1 px-2" style="font-size: .75rem;" onclick="closeAllRemotes()"><i class="bi bi-x-circle me-1"></i> Tutup Semua Sesi Remote</button>
-            <small class="text-muted fst-italic d-none d-md-inline">Akses remote akan otomatis terhapus dalam 15 menit.</small>
-        </div>
-        @endcan
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <div class="small text-body-secondary" id="omLive" role="status"><i class="bi bi-broadcast me-1"></i>Menghubungi ACS…</div>
+    <div class="d-flex gap-2">
+        @can('configure-ont')<button type="button" class="btn btn-sm btn-outline-danger d-none" id="omCloseAll"><i class="bi bi-x-circle me-1"></i>Tutup semua remote (<span></span>)</button>@endcan
+        @can('manage-settings')<a href="{{ route('settings.genieacs.edit') }}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-gear me-1"></i>Config ACS</a>@endcan
     </div>
-
-    <div class="row g-3" id="ontGridContainer">
-    @forelse ($devices as $d)
-        @php
-            $snap = (array) ($d->parameters_snapshot ?? []);
-            $ssids = array_values(array_unique(array_filter([$snap['ssid_24'] ?? null, $snap['ssid_5g'] ?? null])));
-            $rx = $snap['rx'] ?? null;
-            $isOnline = $d->last_inform_at && $d->last_inform_at->gte($threshold);
-            $tags = array_values((array) ($snap['tags'] ?? []));
-            // Prioritas judul (sama dengan S.NET lama): tag/komentar ACS → nama pelanggan PPPoE → SSID → SN.
-            $displayName = $tags[0] ?? ($d->customer_name ?: ($ssids[0] ?? $d->serial_number));
-            $subTitle = match (true) {
-                isset($tags[0]) => $ssids ? 'SSID: '.$ssids[0] : ($d->customer_name ?: ($d->product_class ?: 'ONT Device')),
-                (bool) $d->customer_name => $ssids ? 'SSID: '.$ssids[0] : $d->customer_username,
-                default => $d->product_class ?: 'ONT Device',
-            };
-            $mins = $d->last_inform_at ? $d->last_inform_at->diffInMinutes(now()) : null;
-            $lastSeen = $mins === null ? '-' : ($mins < 1 ? 'Baru saja' : ($mins < 60 ? round($mins).'m lalu' : ($mins < 1440 ? round($mins / 60).'j lalu' : $d->last_inform_at->format('d/m/Y'))));
-            $rxClass = $rx !== null && (float) $rx < -27 ? 'text-danger fw-bold' : ($rx !== null && (float) $rx < -25 ? 'text-warning fw-bold' : 'text-success');
-            $remote = $remotes[$d->serial_number] ?? null;
-            $remSec = $remote ? max(0, (int) now()->diffInSeconds($remote->expires_at, false)) : 0;
-        @endphp
-        <div class="col-12 col-md-6 col-lg-4 ont-card-wrapper" data-gid="{{ $d->genieacs_id }}" data-search="{{ strtolower($d->serial_number.' '.$displayName.' '.$subTitle.' '.$d->ip_address.' '.implode(' ', $ssids).' '.implode(' ', $tags)) }}">
-            <div class="card border-0 shadow-sm h-100 rounded-3" style="transition: transform .15s ease, box-shadow .15s ease;">
-                <div class="card-body p-3 d-flex flex-column justify-content-between">
-                    <div>
-                        <div class="d-flex justify-content-between align-items-start mb-2">
-                            <div class="d-flex align-items-center gap-2">
-                                <div class="js-ring" style="width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: {{ $isOnline ? '#e8f5e9' : '#fff3e0' }}; border: 2px solid {{ $isOnline ? '#4caf50' : '#ff9800' }};">
-                                    <div class="js-dot" style="width: 14px; height: 14px; border-radius: 50%; background: {{ $isOnline ? '#4caf50' : '#ff9800' }};"></div>
-                                </div>
-                                <div>
-                                    <h6 class="fw-bold mb-0 text-dark text-truncate" style="max-width: 170px;" title="{{ $displayName }}">{{ $displayName }}</h6>
-                                    <small class="text-muted text-truncate d-block" style="font-size: .75rem; max-width: 170px;" title="{{ $subTitle }}">{{ $subTitle }}</small>
-                                </div>
-                            </div>
-                            <div class="js-state">
-                                @if ($isOnline)
-                                <span class="text-success small fw-bold d-flex align-items-center gap-1" style="font-size: .75rem;"><span style="width:7px; height:7px; border-radius:50%; background:#28a745; display:inline-block;"></span> Online</span>
-                                @else
-                                <span class="text-secondary small d-flex align-items-center gap-1" style="font-size: .75rem;"><span style="width:7px; height:7px; border-radius:50%; background:#adb5bd; display:inline-block;"></span> Offline</span>
-                                @endif
-                            </div>
-                        </div>
-                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-2 pt-1 border-top">
-                            <span class="small text-muted text-truncate" style="max-width: 140px; font-size: .75rem;" title="{{ $d->manufacturer }} {{ $d->product_class }}"><i class="bi bi-hdd-network me-1"></i>{{ $d->vendor?->label() }} {{ $d->product_class }}</span>
-                            <span class="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 font-monospace px-2 py-1" style="font-size: .72rem;">{{ $d->serial_number }}</span>
-                            <span class="small text-muted" style="font-size: .72rem;"><i class="bi bi-clock me-1"></i><span class="js-seen">{{ $lastSeen }}</span></span>
-                        </div>
-                        @if ($ssids || $tags)
-                        <div class="d-flex flex-wrap gap-1 mb-2">
-                            @foreach ($ssids as $sName)<span class="badge bg-light text-dark border px-2 py-1" style="font-size: .7rem; font-weight: 500;"><i class="bi bi-wifi me-1 text-primary"></i>{{ $sName }}</span>@endforeach
-                            @foreach ($tags as $t)<span class="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25 px-2 py-1" style="font-size: .7rem;">#{{ $t }}</span>@endforeach
-                        </div>
-                        @endif
-                        <div class="d-flex justify-content-between align-items-center small text-muted mb-3 bg-light p-2 rounded font-monospace" style="font-size: .75rem;">
-                            <div><i class="bi bi-globe me-1"></i>IP: <span class="fw-bold text-dark">{{ $d->ip_address ?: '-' }}</span></div>
-                            <div>RX: <span class="{{ $rxClass }}">{{ $rx ?? '-' }} dBm</span></div>
-                        </div>
-                    </div>
-                    <div class="d-flex gap-2 pt-2 border-top">
-                        <a href="{{ route('devices.show', $d) }}" class="btn btn-outline-primary btn-sm flex-fill fw-semibold text-decoration-none text-center" style="font-size: .78rem;"><i class="bi bi-search me-1"></i> Detail &amp; Config</a>
-                        @can('configure-ont')
-                            @if ($remote)
-                            <button type="button" class="btn btn-success btn-sm flex-fill fw-bold font-monospace remote-active-btn" style="font-size: .78rem;" data-rem="{{ $remSec }}" onclick="handleActiveRemoteClick(@js($remoteService->url($remote)), @js(route('ont-monitor.remote.close', $remote)))">
-                                <span class="spinner-grow spinner-grow-sm me-1" style="width: 8px; height: 8px;"></span> <span class="rem-btn-timer">{{ sprintf('%02d:%02d', intdiv($remSec, 60), $remSec % 60) }}</span>
-                            </button>
-                            @else
-                            <button type="button" class="btn btn-warning text-white btn-sm flex-fill fw-bold" style="background:#f05023; border-color:#f05023; font-size: .78rem;" onclick="startOntRemote(this, @js(route('ont-monitor.remote', $d)))"><i class="bi bi-plug-fill me-1"></i> Remote</button>
-                            @endif
-                        @endcan
-                    </div>
-                </div>
-            </div>
-        </div>
-    @empty
-        <div class="col-12 text-center text-muted py-5">
-            <i class="bi bi-modem text-secondary" style="font-size: 3rem;"></i>
-            <h6 class="mt-3">Tidak ada perangkat ONT yang terdeteksi pada server GenieACS ini.</h6>
-            @can('configure-ont')<p class="small">Klik <strong>Sinkron dari ACS</strong> untuk mengambil daftar ONT.</p>@endcan
-        </div>
-    @endforelse
-    </div>
+</div>
+<div id="omErrors"></div>
+<div class="om-stats" id="omStats" role="group" aria-label="Saring menurut status"></div>
+<div class="om-tools">
+    <input type="search" id="omSearch" class="form-control om-search" value="{{ $search }}" placeholder="Cari nama, serial, SSID, IP, atau akun PPPoE" aria-label="Cari ONT">
+    <div class="om-branches" id="omBranches" role="group" aria-label="Saring menurut cabang"></div>
+</div>
+<div class="om-list" id="omList"></div>
 @endif
+@endsection
 
+@if ($servers->isNotEmpty())
+@push('scripts')
 <script>
-const CSRF_TOKEN = document.querySelector('meta[name="csrf-token"]').content;
-const jsonReq = (url, method) => fetch(url, {method, headers: {'X-CSRF-TOKEN': CSRF_TOKEN, 'Accept': 'application/json'}}).then(r => r.json());
-const fmt = rem => String(Math.floor(rem / 60)).padStart(2, '0') + ':' + String(rem % 60).padStart(2, '0');
-
-const searchBox = document.getElementById('ontSearchInput');
-function applySearch() {
-    const q = (searchBox?.value || '').toLowerCase().trim();
-    try { sessionStorage.setItem('ontSearch', q); } catch (e) {}
-    document.querySelectorAll('.ont-card-wrapper').forEach(card => card.style.display = card.dataset.search.includes(q) ? '' : 'none');
-}
-searchBox?.addEventListener('input', applySearch);
-try { if (searchBox && sessionStorage.getItem('ontSearch')) { searchBox.value = sessionStorage.getItem('ontSearch'); applySearch(); } } catch (e) {}
-
-@if ($selServer)
-// Status online real-time: tiap 20 dtk ambil inform terakhir dari GenieACS dan perbarui kartu di tempat (tanpa muat ulang).
 (function () {
-    const STATUS_URL = @json(route('ont-monitor.status', ['server_id' => $selServer->id]));
-    const ON = '<span class="text-success small fw-bold d-flex align-items-center gap-1" style="font-size: .75rem;"><span style="width:7px; height:7px; border-radius:50%; background:#28a745; display:inline-block;"></span> Online</span>';
-    const OFF = '<span class="text-secondary small d-flex align-items-center gap-1" style="font-size: .75rem;"><span style="width:7px; height:7px; border-radius:50%; background:#adb5bd; display:inline-block;"></span> Offline</span>';
-    let busy = false;
-    async function refreshStatus() {
+    const STATUS_URL = @json(route('ont-monitor.status')), CLOSE_ALL_URL = @json(route('ont-monitor.remote.close-all'));
+    const CAN_CONFIGURE = @json(Gate::allows('configure-ont'));
+    const CSRF = document.querySelector('meta[name="csrf-token"]').content;
+    const $ = id => document.getElementById(id), e = escHtml;
+    const list = $('omList'), search = $('omSearch');
+    let data = @json($initial), skew = 0, filter = 'all', branch = {{ $branch }}, live = false, updatedAt = 0, busy = false;
+    const open = new Set(), items = new Map(), working = new Set();
+
+    const WEAK = -25, BAD = -27; // dBm, batas yang sama dengan sebelumnya
+    const signal = d => d.rx === null ? 'none' : d.rx < BAD ? 'bad' : d.rx < WEAK ? 'weak' : 'good';
+    const LABEL = { bad: 'Buruk', weak: 'Lemah', good: 'Bagus', none: 'Tidak ada data' };
+    const isWeak = d => d.online && ['bad', 'weak'].includes(signal(d));
+    const FILTERS = { all: ['Semua ONT', () => true, ''], on: ['Online', d => d.online, 'om-good'], off: ['Offline', d => !d.online, 'om-bad'], weak: ['Sinyal lemah', isWeak, 'om-weak'] };
+    const now = () => Date.now() + skew;
+    const dbm = v => v === null ? '-' : v.toFixed(1) + ' dBm';
+    const clock = iso => new Date(iso).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+    function ago(iso) {
+        if (!iso) return 'Belum pernah';
+        const m = Math.max(0, (now() - Date.parse(iso)) / 60000);
+        return m < 1 ? 'Baru saja' : m < 60 ? Math.floor(m) + ' menit lalu' : m < 1440 ? Math.floor(m / 60) + ' jam lalu' : Math.floor(m / 1440) + ' hari lalu';
+    }
+    function remaining(d) {
+        const s = d.remote ? Math.floor((Date.parse(d.remote.expires_at) - now()) / 1000) : 0;
+        return s > 0 ? String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0') : null;
+    }
+    // Yang bermasalah di atas: baru mati → lama mati → sinyal terburuk → normal menurut nama.
+    const rank = d => !d.online ? 0 : signal(d) === 'bad' ? 1 : signal(d) === 'weak' ? 2 : 3;
+    const compare = (a, b) => rank(a) - rank(b)
+        || (rank(a) === 0 ? (Date.parse(b.last_inform) || 0) - (Date.parse(a.last_inform) || 0) : rank(a) < 3 ? a.rx - b.rx : 0)
+        || a.name.localeCompare(b.name, 'id', { numeric: true }) || a.id - b.id;
+    const haystack = d => [d.name, d.sn, d.model, d.ip, d.ssid_24, d.ssid_5g, d.server, ...d.tags, d.customer?.name, d.customer?.username, d.customer?.router].filter(Boolean).join(' ').toLowerCase();
+
+    function remoteButton(d) {
+        if (!CAN_CONFIGURE) return '';
+        if (remaining(d)) return `<a href="${e(d.remote.url)}" target="_blank" rel="noopener" class="btn btn-sm btn-success font-monospace" title="Buka halaman ONT"><span data-rem="${d.id}">${remaining(d)}</span></a>`;
+        const why = !d.online ? 'ONT sedang offline' : !d.ip ? 'IP ONT belum diketahui' : '';
+        return `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="remote" title="${why || 'Buka halaman ONT selama 15 menit'}" ${why || working.has(d.id) ? 'disabled' : ''}>${working.has(d.id) ? '<span class="spinner-border spinner-border-sm"></span>' : '<i class="bi bi-plug"></i>'}<span class="om-wide ms-1">Remote</span></button>`;
+    }
+    function detail(d) {
+        const c = d.customer, facts = [
+            ['Cabang', e(d.server)], ['Pelanggan', c ? `<a href="${e(c.url)}">${e(c.name)}</a>${c.status !== 'active' ? ' <span class="badge text-bg-warning">' + (c.status === 'isolated' ? 'Isolir' : 'Nonaktif') + '</span>' : ''}` : 'Belum terhubung'],
+            ['Akun PPPoE', c && e(c.username)], ['Router', c && c.router && e(c.router)],
+            ['Sinyal terima (RX)', `<span class="${d.rx === null ? '' : 'om-' + signal(d)}">${dbm(d.rx)}</span>`], ['Sinyal kirim (TX)', dbm(d.tx)],
+            ['Alamat IP', `<span class="font-monospace">${e(d.ip || '-')}</span>`], ['Serial', `<span class="font-monospace">${e(d.sn)}</span>`],
+            ['WiFi 2.4 GHz', e(d.ssid_24 || '-')], ['WiFi 5 GHz', e(d.ssid_5g || '-')], ['Model', e(d.model || '-')],
+            ['Versi software', e(d.software || '-')], ['Versi hardware', e(d.hardware || '-')], ['Lapor terakhir', d.last_inform ? clock(d.last_inform) : 'Belum pernah'],
+            ['Tag ACS', d.tags.length > 0 && e(d.tags.join(', '))],
+        ].filter(f => f[1]);
+        return `<div class="om-detail" id="om-d${d.id}"><dl>${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+            <a href="${e(d.url)}" class="btn btn-sm btn-primary"><i class="bi bi-sliders me-1"></i>Detail dan config</a>
+            ${CAN_CONFIGURE && remaining(d) ? '<button type="button" class="btn btn-sm btn-outline-danger ms-1" data-act="close-remote">Tutup remote</button>' : ''}</div>`;
+    }
+    function html(d) {
+        const s = signal(d), shown = open.has(d.id);
+        return `<div class="om-row"><span class="om-dot ${d.online ? 'on' : ''}" role="img" aria-label="${d.online ? 'Online' : 'Offline'}"></span>
+            <div><button type="button" class="om-name" data-act="toggle" aria-expanded="${shown}" title="${e(d.name)}">${e(d.name)}</button><p class="om-sub">${d.online ? '' : `<span class="om-bad">Offline</span><span class="om-narrow"> ${ago(d.last_inform)}</span> · `}${data.servers.length > 1 ? e(d.server) + ' · ' : ''}${e(d.model || 'ONT')}</p></div>
+            <div class="om-wide"><p class="font-monospace small">${e(d.sn)}</p><p class="om-sub">${e(d.ip || 'Belum ada IP')}</p></div>
+            <div><p class="${d.online && s !== 'none' ? 'om-' + s : 'om-sub'}">${d.online ? LABEL[s] : 'Terakhir'}</p><p class="om-sub">${dbm(d.rx)}</p></div>
+            <p class="om-sub om-wide">${ago(d.last_inform)}</p>
+            <div class="text-end">${remoteButton(d)}</div></div>${shown ? detail(d) : ''}`;
+    }
+
+    function render() {
+        const inBranch = data.devices.filter(d => !branch || d.server_id === branch), q = search.value.toLowerCase().trim();
+        $('omStats').innerHTML = Object.entries(FILTERS).map(([k, [label, fn, cls]]) => {
+            const n = inBranch.filter(fn).length;
+            return `<button type="button" class="om-stat" data-filter="${k}" aria-pressed="${filter === k}"><b class="${n ? cls : ''}">${n}</b><span>${label}</span></button>`;
+        }).join('');
+        $('omBranches').innerHTML = data.servers.length < 2 ? '' : [{ id: 0, name: 'Semua cabang' }, ...data.servers].map(s => {
+            const all = data.devices.filter(d => !s.id || d.server_id === s.id);
+            return `<button type="button" class="om-branch" data-branch="${s.id}" aria-pressed="${branch === s.id}">${e(s.name)}<small>${all.filter(d => d.online).length}/${all.length}</small></button>`;
+        }).join('');
+        $('omErrors').innerHTML = data.servers.filter(s => s.error).map(s => `<div class="alert alert-warning py-2 small mb-3"><strong>${e(s.name)} tidak terjangkau.</strong> Data cabang ini adalah data terakhir yang diterima. ${e(s.error)}</div>`).join('');
+        const remotes = data.devices.filter(remaining).length, closeAll = $('omCloseAll');
+        if (closeAll) { closeAll.classList.toggle('d-none', !remotes); closeAll.querySelector('span').textContent = remotes; }
+
+        const rows = inBranch.filter(d => FILTERS[filter][1](d) && haystack(d).includes(q)).sort(compare);
+        const seen = new Set(rows.map(d => d.id));
+        items.forEach((it, id) => { if (!seen.has(id)) { it.el.remove(); items.delete(id); } });
+        list.querySelector('.om-empty')?.remove();
+        // Hanya baris yang berubah yang ditulis ulang, agar fokus & klik tidak terganggu tiap pembaruan.
+        rows.forEach((d, i) => {
+            let it = items.get(d.id);
+            if (!it) { it = { el: document.createElement('div'), html: '' }; it.el.dataset.id = d.id; items.set(d.id, it); }
+            const h = html(d), key = h.replace(/(data-rem="\d+">)[\d:]+/g, '$1');
+            if (it.html !== key) {
+                const focused = it.el.contains(document.activeElement) ? document.activeElement.dataset.act : null;
+                it.el.className = 'om-item' + (open.has(d.id) ? ' open' : ''); it.el.innerHTML = h; it.html = key;
+                if (focused) it.el.querySelector(`[data-act="${focused}"]`)?.focus();
+            }
+            if (list.children[i] !== it.el) list.insertBefore(it.el, list.children[i] || null);
+        });
+        if (!rows.length) list.insertAdjacentHTML('beforeend', `<p class="om-empty text-center text-body-secondary py-5 mb-0">${data.devices.length ? 'Tidak ada ONT yang cocok dengan saringan ini.' : 'Belum ada ONT. Daftar terisi sendiri setelah ONT melapor ke ACS.'}</p>`);
+        heartbeat();
+    }
+    function heartbeat() {
+        if (!updatedAt) return;
+        const s = Math.round((Date.now() - updatedAt) / 1000);
+        $('omLive').innerHTML = live ? `<i class="bi bi-broadcast text-success me-1"></i>Langsung, diperbarui ${s < 3 ? 'baru saja' : s + ' detik lalu'}`
+            : '<i class="bi bi-wifi-off text-danger me-1"></i>Koneksi ke server terputus, mencoba lagi…';
+    }
+
+    const request = (url, method = 'GET') => fetch(url, { method, headers: { 'X-CSRF-TOKEN': CSRF, Accept: 'application/json' } });
+    async function refresh() {
         if (busy || document.hidden) return;
         busy = true;
         try {
-            const res = await jsonReq(STATUS_URL, 'GET');
-            if (res.success) {
-                document.querySelectorAll('.ont-card-wrapper[data-gid]').forEach(card => {
-                    const d = res.devices[card.dataset.gid];
-                    if (!d) return;
-                    card.querySelector('.js-state').innerHTML = d.online ? ON : OFF;
-                    card.querySelector('.js-seen').textContent = d.last_seen;
-                    card.querySelector('.js-ring').style.background = d.online ? '#e8f5e9' : '#fff3e0';
-                    card.querySelector('.js-ring').style.borderColor = d.online ? '#4caf50' : '#ff9800';
-                    card.querySelector('.js-dot').style.background = d.online ? '#4caf50' : '#ff9800';
-                });
-                const info = document.getElementById('syncInfo');
-                if (info && !info.querySelector('.spinner-border')) info.innerHTML = `<i class="bi bi-broadcast me-1 text-success"></i>Live: ${res.online}/${res.total} online · diperbarui ${new Date().toLocaleTimeString('id-ID')}`;
-            }
-        } catch (e) { /* coba lagi di putaran berikutnya */ }
+            const res = await request(STATUS_URL);
+            if (res.status === 401 || res.status === 419) return location.reload();
+            if (!res.ok) throw new Error(res.status);
+            data = await res.json();
+            skew = Date.parse(data.now) - Date.now(); live = true; updatedAt = Date.now();
+        } catch (err) { live = false; updatedAt ||= Date.now(); }
         busy = false;
+        render();
     }
-    refreshStatus();
-    setInterval(refreshStatus, 20000);
-})();
-
-@can('configure-ont')
-// Data lengkap (ONT baru, IP, SSID, redaman): sinkron penuh saat halaman dibuka bila >10 menit sejak sinkron terakhir, lalu tiap 10 menit.
-(function () {
-    const SYNC_URL = @json(route('ont-monitor.sync', ['server_id' => $selServer->id]));
-    const lastSync = @json($lastSync);
-    const info = document.getElementById('syncInfo');
-    let busy = false;
-    async function syncNow() {
-        if (busy || document.hidden || document.querySelector('.modal.show')) return;
-        busy = true;
-        info.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Sinkron dari ACS…';
+    // Langsung tampil; pembaruan 20 detik berikutnya mengambil data yang sama dari server.
+    function setRemote(id, remote) { const row = data.devices.find(x => x.id === id); if (row) row.remote = remote; }
+    async function startRemote(d) {
+        const tab = window.open('', '_blank'); // dibuka saat diklik agar tidak diblokir browser
+        working.add(d.id); render();
         try {
-            const res = await jsonReq(SYNC_URL, 'POST');
-            if (res.success) { location.reload(); return; }
-            info.innerHTML = '<span class="text-danger"><i class="bi bi-exclamation-triangle me-1"></i>' + escHtml(res.message || 'Sinkron gagal') + '</span>';
-        } catch (e) {
-            info.innerHTML = '<span class="text-danger"><i class="bi bi-exclamation-triangle me-1"></i>Sinkron gagal: ' + escHtml(e.message) + '</span>';
-        }
-        busy = false;
+            const res = await (await request(d.remote_url, 'POST')).json();
+            if (!res.success) throw new Error(res.error || res.message);
+            if (tab) tab.location = res.remote_url;
+            setRemote(d.id, { url: res.remote_url, close_url: res.close_url, expires_at: new Date(now() + res.remaining_seconds * 1000).toISOString() });
+        } catch (err) { tab?.close(); alert('Gagal membuka remote: ' + err.message); }
+        working.delete(d.id); render();
     }
-    if (!lastSync || Date.now() / 1000 - lastSync > 600) syncNow();
-    setInterval(syncNow, 600000);
-})();
-@endcan
-@endif
 
-function runCountdown(btn, rem) {
-    const span = btn.querySelector('.rem-btn-timer');
-    const itv = setInterval(() => {
-        rem--;
-        if (rem <= 0) { clearInterval(itv); btn.className = 'btn btn-secondary btn-sm flex-fill'; btn.innerHTML = 'Kadaluarsa'; btn.disabled = true; }
-        else if (span) span.innerText = fmt(rem);
+    $('omStats').addEventListener('click', ev => { const b = ev.target.closest('[data-filter]'); if (b) { filter = b.dataset.filter; render(); $('omStats').querySelector('[aria-pressed="true"]').focus(); } });
+    $('omBranches').addEventListener('click', ev => { const b = ev.target.closest('[data-branch]'); if (b) { branch = +b.dataset.branch; render(); $('omBranches').querySelector('[aria-pressed="true"]').focus(); } });
+    search.addEventListener('input', render);
+    list.addEventListener('click', async ev => {
+        const item = ev.target.closest('.om-item'), act = ev.target.closest('[data-act]')?.dataset.act;
+        const d = item && data.devices.find(x => x.id === +item.dataset.id);
+        if (!d || ev.target.closest('a')) return;
+        if (act === 'remote') return startRemote(d);
+        if (act === 'close-remote') { await request(d.remote.close_url, 'DELETE'); setRemote(d.id, null); return render(); }
+        if (act === 'toggle' || (ev.target.closest('.om-row') && !ev.target.closest('button'))) { open.has(d.id) ? open.delete(d.id) : open.add(d.id); render(); }
+    });
+    $('omCloseAll')?.addEventListener('click', async () => { if (confirm('Tutup semua akses remote ONT yang sedang aktif?')) { await request(CLOSE_ALL_URL, 'DELETE'); data.devices.forEach(d => d.remote = null); render(); } });
+
+    if (!data.servers.some(s => s.id === branch)) branch = 0;
+    skew = Date.parse(data.now) - Date.now();
+    render(); refresh();
+    setInterval(refresh, 20000);
+    document.addEventListener('visibilitychange', refresh);
+    setInterval(() => {
+        heartbeat();
+        document.querySelectorAll('[data-rem]').forEach(el => { const d = data.devices.find(x => x.id === +el.dataset.rem), t = d && remaining(d); t ? el.textContent = t : render(); });
     }, 1000);
-}
-document.querySelectorAll('.remote-active-btn').forEach(btn => runCountdown(btn, parseInt(btn.dataset.rem || '0')));
-
-async function startOntRemote(btn, url) {
-    btn.disabled = true;
-    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
-    try {
-        const res = await jsonReq(url, 'POST');
-        if (!res.success) throw new Error(res.error);
-        window.open(res.remote_url, '_blank');
-        btn.disabled = false;
-        btn.className = 'btn btn-success btn-sm flex-fill fw-bold font-monospace remote-active-btn';
-        btn.style.background = btn.style.borderColor = '#28a745';
-        btn.innerHTML = '<span class="spinner-grow spinner-grow-sm me-1" style="width: 8px; height: 8px;"></span> <span class="rem-btn-timer">' + fmt(res.remaining_seconds) + '</span>';
-        btn.onclick = () => handleActiveRemoteClick(res.remote_url, res.close_url);
-        runCountdown(btn, res.remaining_seconds);
-        document.getElementById('activeRemotesBanner')?.classList.replace('d-none', 'd-flex');
-    } catch (e) {
-        alert('Gagal membuka akses remote: ' + e.message);
-        btn.disabled = false;
-        btn.innerHTML = '<i class="bi bi-plug-fill me-1"></i> Remote';
-    }
-}
-function handleActiveRemoteClick(url, closeUrl) {
-    if (confirm("Sesi Remote ONT sedang AKTIF!\n\n• Klik OK untuk MEMBUKA ULANG Web GUI ONT di Tab Baru.\n• Klik BATAL/CANCEL jika ingin MENUTUP akses remote sekarang.")) {
-        window.open(url, '_blank');
-    } else if (confirm('Tutup dan hapus akses remote port forward ONT ini sekarang?')) {
-        jsonReq(closeUrl, 'DELETE').then(() => location.reload()).catch(e => alert('Gagal menutup remote: ' + e.message));
-    }
-}
-function closeAllRemotes() {
-    if (!confirm('Tutup dan bersihkan SEMUA sesi akses remote ONT yang sedang aktif sekarang?')) return;
-    jsonReq(@json(route('ont-monitor.remote.close-all')), 'DELETE').then(res => { alert(res.message); location.reload(); }).catch(e => alert('Gagal menutup semua remote: ' + e.message));
-}
+})();
 </script>
-@endsection
+@endpush
+@endif
