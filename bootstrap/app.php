@@ -32,6 +32,9 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->append(SecurityHeaders::class);
+        // Di balik Cloudflare Tunnel server menerima http, padahal browser memakai https: tanpa ini semua alamat dibuat http://
+        // dan diblokir browser. Hanya skemanya yang dipercaya; IP pengunjung dari header tetap diabaikan.
+        $middleware->trustProxies(at: ['127.0.0.1', '::1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'], headers: Request::HEADER_X_FORWARDED_PROTO);
         // Webhook dari payment gateway & wa-service diverifikasi dengan signature/IP, bukan CSRF.
         $middleware->validateCsrfTokens(except: ['webhooks/*']);
         $middleware->redirectGuestsTo(fn () => route('login'));
