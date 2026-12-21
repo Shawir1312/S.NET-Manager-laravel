@@ -139,6 +139,7 @@ class PppProfileTemplateTest extends TestCase
     {
         // Seperti Lusuo: profil isolir 10k, aturan lama nonaktif, dan proxy access "deny" yang mendahului.
         $this->ros['LUSUO']['/ppp/profile'][2] = ['.id' => '*I', 'name' => 'isolir', 'rate-limit' => '10k/10k', 'address-list' => 'ISOLIR', 'remote-address' => 'pool-isolir'];
+        $this->ros['LUSUO']['/ip/pool'][] = ['name' => 'pool-isolir', 'ranges' => '10.10.99.2-10.10.99.254'];
         $this->ros['LUSUO'] += [
             '/ip/firewall/filter' => [['.id' => '*D', 'chain' => 'forward', 'dynamic' => 'true', 'action' => 'jump'], ['.id' => '*F1', 'chain' => 'forward', 'action' => 'accept', 'comment' => 'ISOLIR: Allow DNS UDP', 'disabled' => 'true']],
             '/ip/firewall/nat' => [['.id' => '*M', 'chain' => 'srcnat', 'action' => 'masquerade']],
@@ -164,6 +165,7 @@ class PppProfileTemplateTest extends TestCase
         $input = collect($ros['/ip/firewall/filter'])->firstWhere('chain', 'input');
         $this->assertSame(['8080', '!ISOLIR', 'drop'], [$input['dst-port'], $input['src-address-list'], $input['action']], 'proxy tidak terbuka ke luar');
         $this->assertSame([['redirect', route('isolir')], ['deny', null]], array_map(fn ($a) => [$a['action'], $a['action-data'] ?? null], $ros['/ip/proxy/access']), 'alamat gaya lama tidak dipakai');
+        $this->assertSame('10.10.99.0/24', $ros['/ip/proxy/access'][0]['src-address'], 'pelanggan hotspot tidak ikut dialihkan');
         $this->assertSame('true', $ros['/ip/proxy'][0]['enabled']);
         $this->assertSame(['redirect', '80', '!SNET-ISOLIR-IZIN'], [$ros['/ip/firewall/nat'][0]['action'], $ros['/ip/firewall/nat'][0]['dst-port'], $ros['/ip/firewall/nat'][0]['dst-address-list']]);
         $this->assertContains(parse_url(route('isolir'), PHP_URL_HOST), array_column($ros['/ip/firewall/address-list'], 'address'));

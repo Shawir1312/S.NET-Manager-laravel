@@ -61,11 +61,12 @@ class IsolirInstaller
                     throw new MikrotikException('Web proxy di router ini sudah dipakai untuk keperluan lain, jadi tidak diubah.');
                 }
 
+                [$note, $changed] = $this->ensureProfile($api);
                 // Urutan penting: proxy baru dinyalakan setelah tertutup dari luar, dan internet baru ditutup setelah pengalihan siap.
                 $this->ensureRule($api, $ours, '/ip/firewall/filter', 'tutup proxy dari luar', ['chain' => 'input', 'protocol' => 'tcp', 'dst-port' => self::PROXY_PORT,
-                    'src-address-list' => '!'.self::ISOLATED, 'action' => 'drop'], first: false);
+                    'src-address-list' => '!'.self::ISOLATED, 'action' => 'drop']);
                 $this->allowBillingHosts($api);
-                $this->ensureRule($api, $ours, '/ip/proxy/access', 'ke halaman tagihan', ['action' => 'redirect', 'action-data' => $this->pageUrl()]);
+                $this->ensureRule($api, $ours, '/ip/proxy/access', 'ke halaman tagihan', ['src-address' => $this->isolirSubnet($api), 'action' => 'redirect', 'action-data' => $this->pageUrl()]);
                 $api->comm('/ip/proxy/set', ['enabled' => 'yes', 'port' => self::PROXY_PORT, 'max-cache-size' => 'none']);
                 $this->ensureRule($api, $ours, '/ip/firewall/nat', 'alihkan HTTP', ['chain' => 'dstnat', 'protocol' => 'tcp', 'dst-port' => '80', 'src-address-list' => self::ISOLATED,
                     'dst-address-list' => '!'.self::ALLOWED, 'action' => 'redirect', 'to-ports' => self::PROXY_PORT]);
@@ -80,7 +81,6 @@ class IsolirInstaller
                     $this->ensureRule($api, $ours, '/ip/firewall/filter', $name, $forward + $rule);
                 }
                 $result['done'][] = 'pengalihan ke halaman tagihan aktif';
-                [$note, $changed] = $this->ensureProfile($api);
                 $result['done'][] = $note;
                 $result['moved'] = $this->moveIsolatedCustomers($api, $router, reconnectAll: $changed);
             });
@@ -129,7 +129,7 @@ class IsolirInstaller
     }
 
     /** Buat atau perbarui satu baris. Baris baru diletakkan paling atas agar tidak didahului aturan lain. */
-    private function ensureRule(MikrotikConnection $api, array $ours, string $menu, string $name, array $rule, bool $first = true): void
+    private function ensureRule(MikrotikConnection $api, array $ours, string $menu, string $name, array $rule): void
     {
         $comment = self::TAG.': '.$name;
         if ($existing = collect($ours[$menu])->firstWhere('comment', $comment)) {
@@ -138,13 +138,23 @@ class IsolirInstaller
             return;
         }
         $rule += ['comment' => $comment];
-        if ($first) {
-            // Baris bawaan hotspot (dynamic) tidak bisa dijadikan patokan. Baris sendiri dilewati agar urutannya tetap seperti dibuat.
-            $anchor = collect($api->comm($menu.'/print', ['.proplist' => '.id,comment,dynamic']))
-                ->first(fn ($r) => ($r['dynamic'] ?? 'false') !== 'true' && ! str_starts_with($r['comment'] ?? '', self::TAG));
-            $rule += $anchor ? ['place-before' => $anchor['.id']] : [];
-        }
+        // Baris bawaan hotspot (dynamic) tidak bisa dijadikan patokan. Baris sendiri dilewati agar urutannya tetap seperti dibuat.
+        $anchor = collect($api->comm($menu.'/print', ['.proplist' => '.id,comment,dynamic']))
+            ->first(fn ($r) => ($r['dynamic'] ?? 'false') !== 'true' && ! str_starts_with($r['comment'] ?? '', self::TAG));
+        $rule += $anchor ? ['place-before' => $anchor['.id']] : [];
         $api->comm($menu.'/add', $rule);
+    }
+
+    /** Hanya IP dari pool isolir yang dialihkan proxy; pelanggan hotspot bisa ikut melewati proxy yang sama. */
+    private function isolirSubnet(MikrotikConnection $api): string
+    {
+        $profile = collect($api->comm('/ppp/profile/print', ['.proplist' => 'name,remote-address']))->firstWhere('name', $this->template->isolirName());
+        $pool = collect($api->comm('/ip/pool/print', ['.proplist' => 'name,ranges']))->firstWhere('name', $profile['remote-address'] ?? '');
+        if (! preg_match('/^(\d+\.\d+\.\d+)\.\d+/', $pool['ranges'] ?? '', $m)) {
+            throw new MikrotikException('Profil isolir di router ini tidak memakai IP pool. Isi Remote Address-nya dengan pool dulu.');
+        }
+
+        return $m[1].'.0/24';
     }
 
     /** Halaman tagihan & pembayaran tetap bisa dibuka. Nama domain dicari IP-nya oleh MikroTik sendiri. */
