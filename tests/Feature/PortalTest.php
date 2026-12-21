@@ -130,4 +130,13 @@ class PortalTest extends TestCase
         $this->customer->update(['is_free' => true]);
         $visit()->assertDontSee('id="isolirPopup"', false)->assertDontSee('belum dibayar</div>', false);
     }
+
+    public function test_portal_pages_stay_light_for_isolated_customers(): void
+    {
+        // Pelanggan terisolir dibatasi 256k: logo asli (800 KB) membuat halaman terbuka sekitar 26 detik.
+        $this->assertLessThan(40_000, filesize(public_path('snet/logo-small.webp')));
+        foreach (['/isolir', '/portal/login', '/voucher'] as $page) {
+            $this->get($page)->assertOk()->assertSee('snet/logo-small.webp')->assertDontSee('snet/logo.png')->assertSee('media="print"', false);
+        }
+    }
 }

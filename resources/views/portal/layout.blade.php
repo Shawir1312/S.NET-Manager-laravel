@@ -4,8 +4,9 @@
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <title>@yield('title', 'Portal Pelanggan') — S.NET</title>
-<link rel="icon" type="image/png" href="{{ asset('snet/logo.png') }}">
-<link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@600&display=swap" rel="stylesheet">
+<link rel="icon" type="image/webp" href="{{ asset('snet/logo-small.webp') }}">
+{{-- Tidak menahan halaman: font ini diblokir untuk pelanggan terisolir. --}}
+<link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="{{ asset('snet/portal.css') }}?v={{ filemtime(public_path('snet/portal.css')) }}">
 <script>(function(){const t=localStorage.getItem('snet-portal-theme')||'light';if(t==='dark')document.documentElement.setAttribute('data-theme','dark');})();</script>
 @stack('head')

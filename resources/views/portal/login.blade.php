@@ -3,8 +3,9 @@
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Portal Pelanggan — S.NET</title>
-<link rel="icon" type="image/png" href="{{ asset('snet/logo.png') }}">
-<link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@600&display=swap" rel="stylesheet">
+<link rel="icon" type="image/webp" href="{{ asset('snet/logo-small.webp') }}">
+{{-- Tidak menahan halaman: font ini diblokir untuk pelanggan terisolir. --}}
+<link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{--red:#D42B2B;--blue:#1B3FA6;--blue-d:#122B7A;--g50:#F8FAFF;--g100:#F0F3FA;--g200:#E0E6F5;--g400:#8A95B8;--g700:#3A4468}
@@ -77,7 +78,7 @@ body{font-family:'Exo 2',sans-serif;min-height:100vh;background:var(--g50);displ
     @endif
     <div class="card">
         <div class="hero">
-            <div class="logo-box"><img src="{{ asset('snet/logo.png') }}" alt="S.NET"></div>
+            <div class="logo-box"><img src="{{ asset('snet/logo-small.webp') }}" alt="S.NET"></div>
             <div class="hero-t">Portal Pelanggan — Self-Service WiFi</div>
         </div>
         <div class="body">

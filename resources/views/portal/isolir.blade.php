@@ -2,7 +2,7 @@
 @section('title', 'Tagihan Internet Belum Dibayar')
 @section('header')
 <header class="hdr">
-    <img src="{{ asset('snet/logo.png') }}" alt="S.NET" class="h-logo">
+    <img src="{{ asset('snet/logo-small.webp') }}" alt="S.NET" class="h-logo">
     <div style="flex:1;min-width:0"><div class="h-n">Tagihan Internet Belum Dibayar</div><div class="h-id">{{ config('snet.company') }}</div></div>
 </header>
 @endsection
