@@ -13,6 +13,7 @@ use App\Services\Settings\SnetSettings;
 /**
  * Template paket PPPoE yang sama untuk semua router, plus profil isolir.
  * Hanya menambah yang belum ada: profil & pool yang sudah ada di MikroTik tidak pernah diubah.
+ * Selalu meminta kolom seperlunya (.proplist): jawaban panjang sering tersendat di tunnel ke cabang.
  */
 class PppProfileTemplate
 {
@@ -37,7 +38,7 @@ class PppProfileTemplate
      */
     public function packages(Router $router): array
     {
-        return $this->sellable($this->mikrotik->with($router, fn (MikrotikConnection $api) => $api->comm('/ppp/profile/print')));
+        return $this->sellable($this->mikrotik->with($router, fn (MikrotikConnection $api) => $api->comm('/ppp/profile/print', ['.proplist' => 'name,rate-limit'])));
     }
 
     /** @return list<array{name: string, rate: string}> */
@@ -59,7 +60,9 @@ class PppProfileTemplate
         $found = [];
         $states = Router::where('status', 'active')->orderBy('name')->get()->map(function (Router $router) use (&$found) {
             try {
-                [$profiles, $pools] = $this->mikrotik->with($router, fn (MikrotikConnection $api) => [$api->comm('/ppp/profile/print'), $api->comm('/ip/pool/print')]);
+                [$profiles, $pools] = $this->mikrotik->with($router, fn (MikrotikConnection $api) => [
+                    $api->comm('/ppp/profile/print', ['.proplist' => 'name,rate-limit,remote-address']), $api->comm('/ip/pool/print', ['.proplist' => 'name,ranges']),
+                ]);
             } catch (MikrotikException $e) {
                 return ['router' => $router, 'error' => $e->getMessage(), 'profiles' => [], 'pools' => []];
             }
@@ -108,13 +111,13 @@ class PppProfileTemplate
         $result = ['router' => $router->name, 'created' => [], 'notes' => [], 'error' => null];
         try {
             $this->mikrotik->with($router, function (MikrotikConnection $api) use ($packages, &$result) {
-                $names = array_column($api->comm('/ppp/profile/print'), 'name');
+                $names = array_column($api->comm('/ppp/profile/print', ['.proplist' => 'name']), 'name');
                 $missing = array_filter($packages, fn ($p) => ! in_array($p['name'], $names, true));
                 $isolir = $this->isolirName();
                 if ($missing === [] && in_array($isolir, $names, true)) {
                     return;
                 }
-                $pools = $api->comm('/ip/pool/print');
+                $pools = $api->comm('/ip/pool/print', ['.proplist' => 'name,ranges']);
                 $busy = $this->busyRanges($api, $pools);
 
                 if ($missing) {
@@ -167,7 +170,7 @@ class PppProfileTemplate
     /** @return list<array{0: int, 1: int}> semua rentang IP yang sudah dipakai router: alamat, pool, dan rute */
     private function busyRanges(MikrotikConnection $api, array $pools): array
     {
-        $texts = [...array_column($pools, 'ranges'), ...array_column($api->comm('/ip/address/print'), 'address'), ...array_column($api->comm('/ip/route/print'), 'dst-address')];
+        $texts = [...array_column($pools, 'ranges'), ...array_column($api->comm('/ip/address/print', ['.proplist' => 'address']), 'address'), ...array_column($api->comm('/ip/route/print', ['.proplist' => 'dst-address']), 'dst-address')];
 
         // Rute bawaan (0.0.0.0/0) mencakup semua IP, jadi bukan tanda terpakai.
         return array_values(array_filter(array_merge(...array_map([self::class, 'ranges'], $texts ?: [''])), fn (array $r) => $r !== [0, 0xFFFFFFFF]));
@@ -175,7 +178,7 @@ class PppProfileTemplate
 
     private function hasGeneralMasquerade(MikrotikConnection $api): bool
     {
-        return collect($api->comm('/ip/firewall/nat/print'))->contains(fn ($n) => ($n['chain'] ?? '') === 'srcnat' && ($n['action'] ?? '') === 'masquerade'
+        return collect($api->comm('/ip/firewall/nat/print', ['.proplist' => 'chain,action,disabled,src-address,src-address-list,dst-address']))->contains(fn ($n) => ($n['chain'] ?? '') === 'srcnat' && ($n['action'] ?? '') === 'masquerade'
             && ($n['disabled'] ?? 'false') !== 'true' && blank($n['src-address'] ?? null) && blank($n['src-address-list'] ?? null) && blank($n['dst-address'] ?? null));
     }
 

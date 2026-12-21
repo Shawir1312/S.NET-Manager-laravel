@@ -64,7 +64,10 @@ class PppProfileTemplateTest extends TestCase
                             return [];
                         }
 
-                        return $this->menus[$menu] ?? [];
+                        // Seperti router asli: hanya kolom yang diminta yang dikembalikan.
+                        $columns = isset($args['.proplist']) ? array_flip(explode(',', $args['.proplist'])) : null;
+
+                        return array_map(fn (array $row) => $columns ? array_intersect_key($row, $columns) : $row, $this->menus[$menu] ?? []);
                     }
 
                     public function close(): void {}

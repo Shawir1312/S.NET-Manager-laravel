@@ -27,7 +27,7 @@ class PppoeProfileController extends Controller
         $error = null;
         if ($router) {
             try {
-                $profiles = $this->mikrotik->with($router, fn (MikrotikConnection $api) => $api->comm('/ppp/profile/print'));
+                $profiles = $this->mikrotik->with($router, fn (MikrotikConnection $api) => $api->comm('/ppp/profile/print', ['.proplist' => '.id,name,local-address,remote-address,rate-limit,only-one,comment']));
             } catch (MikrotikException $e) {
                 $error = $e->getMessage();
             }
