@@ -44,4 +44,48 @@ class MacBindingTest extends TestCase
 
         $this->actingAs($user)->get("/monitoring/mac/api?action=delete&router_id={$router->id}&id=*1")->assertStatus(405);
     }
+
+    public function test_status_follows_the_router_not_stale_arp_or_leases(): void
+    {
+        $mac = fn (int $n) => sprintf('AA:BB:CC:DD:EE:%02d', $n);
+        $binding = fn (int $n, array $extra = []) => $extra + ['.id' => "*{$n}", 'mac-address' => $mac($n), 'type' => 'bypassed', 'disabled' => 'false', 'comment' => "P{$n}"];
+        $fake = new FakeMikrotik;
+        $fake->responses = [
+            '/ip/hotspot/ip-binding/print' => [
+                $binding(1), $binding(2), $binding(3), $binding(4), $binding(5, ['type' => 'blocked', 'disabled' => 'true']),
+                ['.id' => '*6', 'address' => '10.5.0.6', 'comment' => 'Tanpa MAC'],
+            ],
+            '/ip/hotspot/host/print' => [
+                ['mac-address' => $mac(1), 'address' => '10.5.0.1', 'uptime' => '2h', 'bytes-in' => '1048576', 'bytes-out' => '5242880'],
+                ['mac-address' => $mac(66), 'address' => '10.5.0.6', 'uptime' => '1m'],
+            ],
+            '/ip/arp/print' => [
+                ['mac-address' => $mac(1), 'address' => '10.5.0.1', 'status' => 'stale', 'complete' => 'true'],
+                ['mac-address' => $mac(2), 'address' => '10.5.0.2', 'status' => 'stale', 'complete' => 'true'],
+            ],
+            '/ip/dhcp-server/lease/print' => [
+                ['mac-address' => $mac(3), 'address' => '10.5.0.3', 'status' => 'bound', 'last-seen' => '8m27s', 'dynamic' => 'false'],
+                ['mac-address' => $mac(4), 'address' => '10.5.0.4', 'active-address' => '10.5.0.4', 'status' => 'bound', 'dynamic' => 'true'],
+                ['mac-address' => $mac(4), 'address' => '10.5.0.40', 'status' => 'waiting', 'dynamic' => 'false'],
+            ],
+            '/interface/bridge/host/print' => [['mac-address' => $mac(4), 'local' => 'false'], ['mac-address' => $mac(5), 'local' => 'true']],
+            '/queue/simple/print' => [
+                ['name' => 'P1', 'target' => '10.5.0.1/32', 'max-limit' => '5000000/512000'],
+                ['name' => 'P2', 'target' => '10.5.0.2/32', 'max-limit' => '2000000/2000000', 'disabled' => 'true'],
+                ['name' => 'P3', 'target' => '10.5.0.3/32', 'max-limit' => '0/0'],
+            ],
+        ];
+        $this->app->instance(MikrotikConnector::class, $fake);
+        $router = Router::factory()->create();
+
+        $rows = collect($this->actingAs(User::factory()->teknisi()->create())->getJson("/monitoring/mac/api?action=list&router_id={$router->id}")->assertOk()->json('data'))->keyBy('id');
+
+        $this->assertSame(['*1' => true, '*2' => false, '*3' => false, '*4' => true, '*5' => false, '*6' => true], $rows->map->is_online->all(),
+            'host hotspot / port bridge = online; ARP stale, lease bound, dan MAC milik router sendiri bukan');
+        $this->assertSame(['5M/512k', '', ''], [$rows['*1']['limit'], $rows['*2']['limit'], $rows['*3']['limit']], 'antrian mati atau 0/0 bukan limit');
+        $this->assertSame(['blocked', true, 'regular'], [$rows['*5']['type'], $rows['*5']['disabled'], $rows['*6']['type']]);
+        $this->assertSame(['10.5.0.4', false], [$rows['*4']['ip_address'], $rows['*4']['is_static']], 'lease yang sedang dipakai yang ditampilkan');
+        $this->assertSame('8m27s', $rows['*3']['last_seen']);
+        $this->assertStringStartsWith('↓ 5', $rows['*1']['traffic']);
+    }
 }

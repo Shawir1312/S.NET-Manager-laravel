@@ -44,38 +44,67 @@ class MacApiController extends Controller
         }
     }
 
-    /** @return list<array<string, mixed>> */
+    /**
+     * Online = perangkat ada di host hotspot, atau terlihat di port bridge. ARP dan lease tidak dipakai sebagai bukti:
+     * MikroTik menyimpannya berjam-jam setelah perangkat mati (ARP "stale", lease "bound").
+     *
+     * @return list<array<string, mixed>>
+     */
     private function list(MikrotikConnection $api): array
     {
-        $byMac = fn (array $rows) => collect($rows)->filter(fn ($r) => self::norm($r['mac-address'] ?? '') !== '')->keyBy(fn ($r) => self::norm($r['mac-address']));
-        $leases = $byMac($api->comm('/ip/dhcp-server/lease/print'));
-        $hosts = $byMac($api->comm('/ip/hotspot/host/print'));
-        $arps = $byMac(array_filter($api->comm('/ip/arp/print'), fn ($a) => ($a['complete'] ?? 'true') !== 'false' && ($a['disabled'] ?? 'false') === 'false'));
+        // Satu MAC bisa punya beberapa baris; yang sedang dipakai diletakkan terakhir agar terpilih oleh keyBy.
+        $byMac = fn (array $rows, ?callable $inUse = null) => collect($rows)->filter(fn ($r) => self::norm($r['mac-address'] ?? '') !== '')
+            ->sortBy(fn ($r) => $inUse && $inUse($r) ? 1 : 0)->keyBy(fn ($r) => self::norm($r['mac-address']));
+        $leases = $byMac($api->comm('/ip/dhcp-server/lease/print'), fn ($l) => ($l['status'] ?? '') === 'bound');
+        $hostRows = $api->comm('/ip/hotspot/host/print');
+        $hosts = $byMac($hostRows);
+        $hostsByIp = collect($hostRows)->keyBy(fn ($h) => $h['address'] ?? '');
+        $arps = $byMac(array_filter($api->comm('/ip/arp/print'), fn ($a) => ($a['complete'] ?? 'true') !== 'false' && ($a['disabled'] ?? 'false') === 'false'),
+            fn ($a) => in_array($a['status'] ?? '', ['reachable', 'delay', 'probe'], true));
+        $bridge = $byMac(array_filter(rescue(fn () => $api->comm('/interface/bridge/host/print'), [], report: false), fn ($r) => ($r['local'] ?? 'false') !== 'true'));
         $queues = [];
         foreach ($api->comm('/queue/simple/print') as $q) {
-            $queues[explode('/', $q['target'] ?? '')[0]] = $q['max-limit'] ?? '';
-            $queues['name:'.($q['name'] ?? '')] = $q['max-limit'] ?? '';
+            $limit = self::readableLimit($q['max-limit'] ?? '');
+            if ($limit !== '' && ($q['disabled'] ?? 'false') !== 'true') {
+                $queues[explode('/', $q['target'] ?? '')[0]] = $limit;
+                $queues['name:'.($q['name'] ?? '')] = $limit;
+            }
         }
+        unset($queues[''], $queues['name:']);
 
-        return array_map(function (array $b) use ($leases, $hosts, $arps, $queues) {
+        return array_map(function (array $b) use ($leases, $hosts, $hostsByIp, $arps, $bridge, $queues) {
             $norm = self::norm($b['mac-address'] ?? '');
+            $bindingIp = explode('/', $b['address'] ?? '')[0];
             $l = $leases[$norm] ?? null;
-            $h = $hosts[$norm] ?? null;
-            $arp = $arps[$norm] ?? null;
-            $ip = $h['address'] ?? $arp['address'] ?? $l['active-address'] ?? $l['address'] ?? $b['address'] ?? '';
-            $in = (int) ($h['bytes-in'] ?? 0);
-            $out = (int) ($h['bytes-out'] ?? 0);
-            $limit = $queues[$ip] ?? $queues['name:'.($b['comment'] ?? '')] ?? '';
+            // Binding boleh hanya berisi IP, tanpa MAC.
+            $h = $norm !== '' ? ($hosts[$norm] ?? null) : ($bindingIp !== '' ? ($hostsByIp[$bindingIp] ?? null) : null);
+            $ip = $h['address'] ?? $l['active-address'] ?? $arps[$norm]['address'] ?? $l['address'] ?? $bindingIp;
+            // Dari sisi router: bytes-in = unggahan perangkat, bytes-out = unduhan.
+            $upload = (int) ($h['bytes-in'] ?? 0);
+            $download = (int) ($h['bytes-out'] ?? 0);
 
             return [
-                'id' => $b['.id'] ?? '', 'mac' => strtoupper(trim($b['mac-address'] ?? '')), 'type' => $b['type'] ?? '',
+                'id' => $b['.id'] ?? '', 'mac' => strtoupper(trim($b['mac-address'] ?? '')), 'type' => $b['type'] ?? 'regular',
                 'comment' => $b['comment'] ?? '', 'disabled' => ($b['disabled'] ?? 'false') === 'true',
-                'is_static' => $l !== null && ($l['dynamic'] ?? 'false') === 'false', 'is_online' => $h !== null || $arp !== null,
-                'ip_address' => $ip, 'uptime' => $h['uptime'] ?? '', 'host_name' => $l['host-name'] ?? '',
-                'traffic' => $in || $out ? '↓ '.format_bytes($in).' · ↑ '.format_bytes($out) : '',
-                'limit' => $limit ?: '2M/2M', 'has_queue' => $limit !== '',
+                'is_static' => $l !== null && ($l['dynamic'] ?? 'false') === 'false', 'is_online' => $h !== null || isset($bridge[$norm]),
+                'ip_address' => $ip, 'uptime' => $h['uptime'] ?? '', 'last_seen' => $l['last-seen'] ?? '', 'host_name' => $l['host-name'] ?? '',
+                'traffic' => $upload || $download ? '↓ '.format_bytes($download).' · ↑ '.format_bytes($upload) : '',
+                'limit' => $queues[$ip] ?? $queues['name:'.($b['comment'] ?? '')] ?? '',
             ];
         }, $api->comm('/ip/hotspot/ip-binding/print'));
+    }
+
+    /** "2000000/2000000" (jawaban API) → "2M/2M"; "" bila tanpa batas. */
+    private static function readableLimit(string $limit): string
+    {
+        $parts = array_map(fn (string $n) => match (true) {
+            ! ctype_digit($n) || $n === '0' => $n,
+            (int) $n % 1_000_000 === 0 => ((int) $n / 1_000_000).'M',
+            (int) $n % 1_000 === 0 => ((int) $n / 1_000).'k',
+            default => $n,
+        }, explode('/', $limit));
+
+        return array_filter($parts, fn (string $n) => $n !== '' && $n !== '0') === [] ? '' : implode('/', $parts);
     }
 
     private function add(MikrotikConnection $api, Request $request, ?string $limit): JsonResponse

@@ -277,6 +277,8 @@
       </button>
     </div>
 
+    <div id="updatedInfo" class="small mb-2" role="status"></div>
+
     <!-- States -->
     <div id="stateLoading" class="mac-state-box state-loading">
       <div class="sico">📡</div>
@@ -376,6 +378,7 @@ let allData = [];
 let deleteId = '';
 
 let currentFilter = 'all';
+const TYPES = { bypassed: ['BYPASS', 'bypass'], blocked: ['DIBLOKIR', 'nonaktif'], regular: ['REGULER', 'offline'] };
 
 document.addEventListener('DOMContentLoaded', () => {
   loadData();
@@ -418,9 +421,11 @@ async function loadData(silent = false) {
     if (!silent) hideEl('stateLoading');
     if (!d.success) throw new Error(d.message);
     allData = d.data;
+    setUpdated(true);
     updateStats();
     filterList();
   } catch(e) {
+    setUpdated(false);
     if (!silent) {
       hideEl('stateLoading');
       showEl('stateError');
@@ -429,6 +434,14 @@ async function loadData(silent = false) {
   } finally {
     if (btnRef) btnRef.classList.remove('opacity-50');
   }
+}
+
+let updatedAt = null;
+function setUpdated(ok) {
+  if (ok) updatedAt = new Date().toLocaleTimeString('id-ID');
+  const el = document.getElementById('updatedInfo');
+  el.className = 'small mb-2 ' + (ok ? 'text-body-secondary' : 'text-danger');
+  el.textContent = ok ? `Sesuai MikroTik pukul ${updatedAt}` : `MikroTik tidak menjawab.${updatedAt ? ` Status di bawah adalah data pukul ${updatedAt}.` : ''}`;
 }
 
 function setFilter(filter) {
@@ -459,7 +472,7 @@ function renderCards(data) {
               : '<span class="bind-badge offline"><span class="bind-badge-dot"></span> OFFLINE</span>'
             }
           </div>
-          <div class="bind-mac">${esc(b.mac)}</div>
+          <div class="bind-mac">${esc(b.mac || 'Tanpa MAC (berdasarkan IP)')}</div>
 
           <!-- Network & Status Details -->
           <div class="bind-meta-wrap">
@@ -475,13 +488,13 @@ function renderCards(data) {
               </div>
             ` : `
               <div class="bind-details text-muted">
-                <span class="bind-detail-item"><i class="bi bi-moon-stars"></i> Tidak aktif di jaringan</span>
+                <span class="bind-detail-item"><i class="bi bi-moon-stars"></i> ${b.last_seen && b.last_seen !== 'never' ? 'Terakhir terlihat ' + esc(b.last_seen) + ' lalu' : 'Tidak aktif di jaringan'}</span>
               </div>
             `}
           </div>
 
           <div class="mt-2 d-flex flex-wrap gap-1 align-items-center">
-            <span class="bind-badge bypass"><span class="bind-badge-dot"></span> BYPASS</span>
+            <span class="bind-badge ${(TYPES[b.type] || TYPES.regular)[1]}"><span class="bind-badge-dot"></span> ${(TYPES[b.type] || TYPES.regular)[0]}</span>
             ${b.disabled
               ? '<span class="bind-badge nonaktif"><span class="bind-badge-dot"></span> RULE MATI</span>'
               : '<span class="bind-badge aktif"><span class="bind-badge-dot"></span> RULE AKTIF</span>'
@@ -490,7 +503,10 @@ function renderCards(data) {
               ? '<span class="bind-badge statik"><span class="bind-badge-dot"></span> STATIK</span>'
               : '<span class="bind-badge blum-statik"><span class="bind-badge-dot"></span> BLUM STATIK</span>'
             }
-            <span class="bind-badge limit" title="Limit Antrian Simple Queue MikroTik"><span class="bind-badge-dot"></span> LIMIT: ${esc(b.limit || '2M/2M')}</span>
+            ${b.limit
+              ? `<span class="bind-badge limit" title="Limit Antrian Simple Queue MikroTik"><span class="bind-badge-dot"></span> LIMIT: ${esc(b.limit)}</span>`
+              : '<span class="bind-badge offline" title="Tidak ada Simple Queue untuk perangkat ini di MikroTik"><span class="bind-badge-dot"></span> TANPA LIMIT</span>'
+            }
           </div>
         </div>
       </div>
@@ -498,7 +514,7 @@ function renderCards(data) {
         <button class="act-btn edit-btn" style="color:var(--mac-green);" onclick="syncOne('${ea(b.id)}')" title="Sinkronkan IP statik & Limit sekarang">
           <span>⚡</span> Limit
         </button>
-        <button class="act-btn edit-btn" onclick="openEdit('${ea(b.id)}','${ea(b.mac)}','${ea(b.comment)}','${ea(b.limit||'2M/2M')}')">
+        <button class="act-btn edit-btn" onclick="openEdit('${ea(b.id)}','${ea(b.mac)}','${ea(b.comment)}','${ea(b.limit)}')">
           <span>✏️</span> Ubah
         </button>
         <button class="act-btn ${b.disabled ? 'edit-btn' : 'del-btn'}" onclick="toggleStatus('${ea(b.id)}', ${b.disabled})">
@@ -596,7 +612,11 @@ function openEdit(id, mac, name, limit) {
   document.getElementById('editId').value = id;
   document.getElementById('macInput').value = mac;
   document.getElementById('nameInput').value = name;
-  if (document.getElementById('limitInput')) document.getElementById('limitInput').value = limit || '2M/2M';
+  // Limit yang sedang berlaku di MikroTik, termasuk yang tidak ada di pilihan (mis. 512k/1M).
+  const sel = document.getElementById('limitInput');
+  const current = limit || 'unlimited';
+  if (![...sel.options].some(o => o.value === current)) sel.add(new Option('⚡ ' + current.replace('/', ' / '), current), 0);
+  sel.value = current;
   document.getElementById('formTitle').textContent = '✏️ Ubah Data MAC';
   document.getElementById('formDesc').textContent = 'Perbarui MAC address atau nama';
   document.getElementById('btnSave').textContent = '💾 Simpan Perubahan';
