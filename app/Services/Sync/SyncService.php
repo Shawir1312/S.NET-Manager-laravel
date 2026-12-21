@@ -40,7 +40,7 @@ class SyncService
             'insert_only' => ['ip_address', 'nas_ip', 'api_user', 'api_password', 'api_port', 'radius_secret']],
         'profiles' => ['refs' => ['router_id' => 'routers'], 'natural' => ['name', 'router_id']],
         'splitters' => ['refs' => ['router_id' => 'routers']],
-        'odcs' => ['refs' => ['router_id' => 'routers', 'splitter_id' => 'splitters']],
+        'odcs' => ['refs' => ['router_id' => 'routers', 'splitter_id' => 'splitters', 'parent_odc_id' => 'odcs']],
         'odps' => ['refs' => ['router_id' => 'routers', 'odc_id' => 'odcs', 'splitter_id' => 'splitters']],
         'pppoe_customers' => ['refs' => ['router_id' => 'routers', 'odp_id' => 'odps', 'created_by' => 'users'], 'natural' => ['router_id', 'pppoe_username']],
         'vouchers' => ['refs' => ['profile_id' => 'profiles', 'router_id' => 'routers', 'generated_by' => 'users'], 'local' => ['synced_to_master'], 'natural' => ['username']],
@@ -209,16 +209,25 @@ class SyncService
         $paidCustomers = [];
 
         foreach (self::TABLES as $table => $cfg) {
+            $selfRef = array_search($table, $cfg['refs'] ?? [], true);
+            $waiting = [];
             foreach ($payload['tables'][$table] ?? [] as $row) {
                 try {
                     $applied = DB::transaction(fn () => $this->upsert($table, $cfg, $row));
                     $result[$applied ? 'applied' : 'skipped']++;
+                    if ($applied && $selfRef && ($row[$selfRef] ?? null)) {
+                        $waiting[$row['sync_uuid']] = $row[$selfRef];
+                    }
                     if ($applied && $table === 'pppoe_payments' && $row['customer_id']) {
                         $paidCustomers[] = $row['customer_id'];
                     }
                 } catch (Throwable $e) {
                     $result['errors'][] = "{$table} {$row['sync_uuid']}: ".Str::limit($e->getMessage(), 200);
                 }
+            }
+            // Induk di tabel yang sama (ODC → ODC) bisa datang setelah anaknya: sambungkan setelah semua baris masuk.
+            foreach ($waiting as $uuid => $parentUuid) {
+                DB::table($table)->where('sync_uuid', $uuid)->update([$selfRef => DB::table($table)->where('sync_uuid', $parentUuid)->value('id')]);
             }
         }
 

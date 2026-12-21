@@ -1,10 +1,11 @@
-// Peta jaringan S.NET: server/OLT (PON) → splitter → ODC/ODP → pelanggan.
+// Peta jaringan S.NET: server/OLT (PON) → splitter → ODC (bisa berantai ODC-1 → ODC-2 → …) → ODP → pelanggan.
 // Garis hijau beranimasi = terhubung, merah = putus. Jalur garis bisa dibelokkan mengikuti jalan (titik belok digeser).
 // Dipakai halaman admin (editable) dan halaman publik tanpa login (read-only).
 window.NetworkMap = (() => {
     const COLORS = { online: '#16a34a', offline: '#dc2626', isolated: '#6b7280', up: '#16a34a', down: '#dc2626', empty: '#9ca3af' };
     const LABEL = { online: 'Terhubung', offline: 'Putus / Offline', isolated: 'Isolir', up: 'Normal', down: 'Semua pelanggan putus', empty: 'Belum ada pelanggan' };
     const KIND = { splitter: 'Splitter', odc: 'ODC', odp: 'ODP', customer: 'Pelanggan' };
+    const ODC_KEY = { odc: 'parent_odc_id', odp: 'odc_id' }; // kolom induk ODC
     const PORTS = [2, 4, 8, 16], RATIOS = [2, 4, 8, 16], PON = [1, 2, 4, 8, 16];
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -93,14 +94,21 @@ window.NetworkMap = (() => {
         const url = (k, type, id) => opts.urls[k].replace('__TYPE__', type).replace('__ID__', id);
         const byId = list => Object.fromEntries(list.map(o => [o.id, o]));
 
-        /** Induk sebuah titik: [jenis, objek] — pelanggan → ODP → ODC/splitter → server. */
+        /** Induk sebuah titik: [jenis, objek] — pelanggan → ODP → ODC (→ ODC sebelumnya) / splitter → server. */
         function parentOf(type, o) {
             const s = data.server.lat != null ? ['server', data.server] : null;
             const odp = byId(data.odps), odc = byId(data.odcs), spl = byId(data.splitters);
             if (type === 'customer') return odp[o.odp_id] ? ['odp', odp[o.odp_id]] : s;
             if (type === 'odp') return odc[o.odc_id] ? ['odc', odc[o.odc_id]] : spl[o.splitter_id] ? ['splitter', spl[o.splitter_id]] : s;
-            if (type === 'odc') return spl[o.splitter_id] ? ['splitter', spl[o.splitter_id]] : s;
+            if (type === 'odc') return odc[o.parent_odc_id] ? ['odc', odc[o.parent_odc_id]] : spl[o.splitter_id] ? ['splitter', spl[o.splitter_id]] : s;
             return s; // splitter → server (port PON)
+        }
+
+        /** ID ODC ini dan semua ODC di bawahnya: tidak boleh jadi induknya sendiri (melingkar). */
+        function chainIds(id) {
+            const ids = [id];
+            for (const i of ids) data.odcs.forEach(c => { if (c.parent_odc_id === i && !ids.includes(c.id)) ids.push(c.id); });
+            return ids;
         }
 
         const ports = o => (o.ports ? `${o.used}/${o.ports} port` : `${o.used} terpakai`);
@@ -180,10 +188,16 @@ window.NetworkMap = (() => {
                         + field('Rasio splitter', select('ratio', RATIOS.map(n => [n, '1:' + n]), o.ratio));
                 } else {
                     const spl = data.splitters.map(s => [`splitter:${s.id}`, `Splitter ${s.name} (PON ${s.pon_port}, ${s.used}/${s.ratio})`, full(s) && s.id !== o.splitter_id]);
-                    const odc = type === 'odp' ? data.odcs.map(c => [`odc:${c.id}`, `${c.name} (${ports(c)})`, full(c) && c.id !== o.odc_id]) : [];
-                    const cur = o.odc_id ? `odc:${o.odc_id}` : o.splitter_id ? `splitter:${o.splitter_id}` : '';
+                    const odcId = type === 'odc' ? o.parent_odc_id : o.odc_id, own = type === 'odc' ? chainIds(o.id) : [];
+                    const odc = data.odcs.filter(c => !own.includes(c.id)).map(c => [`odc:${c.id}`, `${c.name} (${ports(c)})`, full(c) && c.id !== odcId]);
+                    const cur = odcId ? `odc:${odcId}` : o.splitter_id ? `splitter:${o.splitter_id}` : '';
                     html += field('Sambung ke', select('parent', [['', '— langsung ke server —'], ...odc, ...spl], cur))
                         + field('Jumlah port', select('capacity', PORTS.map(n => [n, n + ' port']), o.ports));
+                }
+                if (type === 'odc') {
+                    html += `<div class="mt-2 d-flex flex-wrap gap-1"><button class="btn btn-sm btn-primary" data-add="odc" ${full(o) ? 'disabled' : ''}><i class="bi bi-box-seam"></i> Tambah ODC dari sini</button>`
+                        + `<button class="btn btn-sm btn-primary" data-add="odp" ${full(o) ? 'disabled' : ''}><i class="bi bi-plus-circle"></i> Tambah ODP dari sini</button></div>`
+                        + (full(o) ? '<small class="text-danger">Port penuh. Tambah jumlah port dulu.</small>' : '');
                 }
                 html += `<div class="mt-2 d-flex flex-wrap gap-1"><button class="btn btn-sm btn-outline-primary" data-act="path"><i class="bi bi-bezier2"></i> Jalur</button>`
                     + `<button class="btn btn-sm btn-outline-secondary" data-act="rename">Ubah nama</button><button class="btn btn-sm btn-outline-danger" data-act="delete">Hapus</button></div>`;
@@ -195,8 +209,9 @@ window.NetworkMap = (() => {
             div.querySelector('[data-f=capacity]')?.addEventListener('change', e => upd({ capacity: Number(e.target.value) }));
             div.querySelector('[data-f=parent]')?.addEventListener('change', e => {
                 const [k, id] = e.target.value.split(':');
-                upd(type === 'odp' ? { odc_id: k === 'odc' ? Number(id) : null, splitter_id: k === 'splitter' ? Number(id) : null } : { splitter_id: k === 'splitter' ? Number(id) : null });
+                upd({ [ODC_KEY[type]]: k === 'odc' ? Number(id) : null, splitter_id: k === 'splitter' ? Number(id) : null });
             });
+            div.querySelectorAll('[data-add]').forEach(b => b.addEventListener('click', () => { map.closePopup(); pick({ type: b.dataset.add, odc: o.id }); }));
             div.querySelector('[data-act=path]')?.addEventListener('click', () => { map.closePopup(); startEdit(type, o); });
             div.querySelector('[data-act=rename]')?.addEventListener('click', () => { const name = prompt('Nama ' + KIND[type], o.name); if (name) upd({ name }); });
             div.querySelector('[data-act=delete]')?.addEventListener('click', () => {
@@ -313,7 +328,7 @@ window.NetworkMap = (() => {
             const ICON = { splitter: 'bi-share-fill', odc: 'bi-box-seam-fill', odp: 'bi-diagram-3-fill' };
             const item = (type, o, txt) => `<button type="button" class="list-group-item list-group-item-action list-group-item-danger" data-zoom="${type}:${o.id}"><i class="bi ${ICON[type]} me-1"></i><strong>${esc(o.name)}</strong> — ${txt}</button>`;
             const html = data.splitters.filter(o => o.status === 'down').map(o => item('splitter', o, `semua turunan putus (${o.total} pelanggan)`)).join('')
-                + data.odcs.filter(o => o.status === 'down').map(o => item('odc', o, `semua ODP putus (${o.total} pelanggan)`)).join('')
+                + data.odcs.filter(o => o.status === 'down').map(o => item('odc', o, `semua pelanggan di bawahnya putus (${o.total} pelanggan)`)).join('')
                 + data.odps.filter(o => o.status === 'down').map(o => item('odp', o, `semua pelanggan putus (${o.total})`)).join('')
                 + data.customers.filter(c => c.status === 'offline').map(c => `<button type="button" class="list-group-item list-group-item-action" data-zoom="customer:${c.id}"><span class="nm-dot d-inline-block me-2" style="--c:${COLORS.offline}"></span>${esc(c.name)}<small class="text-body-secondary ms-1">${esc(data.odps.find(o => o.id === c.odp_id)?.name || '')}</small></button>`).join('');
             opts.listEl.innerHTML = html || '<div class="list-group-item text-success"><i class="bi bi-check-circle me-1"></i>Semua pelanggan terhubung.</div>';
@@ -330,11 +345,30 @@ window.NetworkMap = (() => {
             load();
         }
 
+        // Titik baru langsung masuk peta tanpa menunggu muat ulang (bisa beberapa detik karena membaca MikroTik),
+        // supaya titik berikutnya bisa langsung disambung ke situ dan namanya tidak ganda.
+        async function addNode(type, body) {
+            try {
+                const { id } = await OntApp.api(url('nodeStore', type, ''), { method: 'POST', body });
+                const o = { ...body, id, path: [], total: 0, online: 0, status: 'empty', used: 0, ports: { splitter: 2, odc: 4, odp: 8 }[type] };
+                if (type === 'splitter') Object.assign(o, { pon_port: 1, ratio: 2 });
+                data[type + 's'].push(o);
+                const parent = parentOf(type, o);
+                if (parent && parent[0] !== 'server') parent[1].used++;
+                render();
+            } catch (e) { OntApp.toast(e.message, 'danger'); }
+            load();
+        }
+
+        let loadSeq = 0;
         async function load() {
             clearTimeout(timer);
             if (editing) return; // jangan ganggu saat mengatur jalur
+            const seq = ++loadSeq;
             try {
-                data = await OntApp.api(opts.dataUrl);
+                const fresh = await OntApp.api(opts.dataUrl);
+                if (seq !== loadSeq) return; // sudah ada pemuatan yang lebih baru
+                data = fresh;
                 render();
             } catch (e) { OntApp.toast('Gagal memuat peta: ' + e.message, 'danger'); }
             timer = setTimeout(load, 30000);
@@ -358,12 +392,13 @@ window.NetworkMap = (() => {
                 if (!name) return;
                 const body = { router_id: opts.routerId, name, lat: e.latlng.lat, lng: e.latlng.lng };
                 // Disambung otomatis ke induk terdekat yang masih punya port (bisa diganti lewat popup).
-                if (mode.type === 'odc') body.splitter_id = nearest(e.latlng, data.splitters)?.id ?? null;
-                if (mode.type === 'odp') {
-                    const odc = nearest(e.latlng, data.odcs);
-                    if (odc) body.odc_id = odc.id; else body.splitter_id = nearest(e.latlng, data.splitters)?.id ?? null;
+                if (mode.type !== 'splitter') {
+                    // ODC: induk terdekat bisa ODC sebelumnya atau splitter. ODP: ODC terdekat dulu, baru splitter.
+                    const odc = mode.odc ? { id: mode.odc } : nearest(e.latlng, data.odcs), spl = nearest(e.latlng, data.splitters);
+                    const useSpl = spl && !mode.odc && (!odc || (mode.type === 'odc' && nearest(e.latlng, [odc, spl]) === spl));
+                    if (useSpl) body.splitter_id = spl.id; else if (odc) body[ODC_KEY[mode.type]] = odc.id;
                 }
-                save(url('nodeStore', mode.type, ''), 'POST', body);
+                addNode(mode.type, body);
             } else if (mode.type === 'customer') {
                 save(url('customerUpdate', 'customer', mode.id), 'PUT', { lat: e.latlng.lat, lng: e.latlng.lng });
             } else if (mode.type === 'server') {

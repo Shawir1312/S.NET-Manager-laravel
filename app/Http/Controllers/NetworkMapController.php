@@ -23,7 +23,7 @@ use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 /**
- * Peta jaringan (admin/teknisi): server/OLT (PON) → splitter → ODC/ODP → pelanggan.
+ * Peta jaringan (admin/teknisi): server/OLT (PON) → splitter → ODC (bisa berantai) → ODP → pelanggan.
  * Kelola posisi titik, induk tiap titik, jumlah port, dan jalur garis (titik belok mengikuti jalan).
  */
 class NetworkMapController extends Controller
@@ -108,7 +108,7 @@ class NetworkMapController extends Controller
         $model = self::NODES[$type]::findOrFail($id);
         match ($type) {
             'splitter' => [Odc::where('splitter_id', $id)->update(['splitter_id' => null]), Odp::where('splitter_id', $id)->update(['splitter_id' => null])],
-            'odc' => Odp::where('odc_id', $id)->update(['odc_id' => null]),
+            'odc' => [Odp::where('odc_id', $id)->update(['odc_id' => null]), Odc::where('parent_odc_id', $id)->update(['parent_odc_id' => null])],
             'odp' => PppoeCustomer::where('odp_id', $id)->update(['odp_id' => null]),
         };
         $model->delete();
@@ -211,7 +211,11 @@ class NetworkMapController extends Controller
                 'ratio' => ['sometimes', 'integer', Rule::in(Splitter::RATIOS)],
                 'pon_port' => ['sometimes', 'integer', 'between:1,'.max(1, (int) $router->olt_pon_ports)],
             ],
-            'odc' => ['capacity' => ['sometimes', 'nullable', 'integer', Rule::in(self::PORTS)], 'splitter_id' => ['sometimes', 'nullable', $inRouter('splitters')]],
+            'odc' => [
+                'capacity' => ['sometimes', 'nullable', 'integer', Rule::in(self::PORTS)],
+                'splitter_id' => ['sometimes', 'nullable', $inRouter('splitters')],
+                'parent_odc_id' => ['sometimes', 'nullable', $inRouter('odcs')],
+            ],
             'odp' => [
                 'capacity' => ['sometimes', 'nullable', 'integer', Rule::in(self::PORTS)],
                 'splitter_id' => ['sometimes', 'nullable', $inRouter('splitters')],
@@ -231,18 +235,23 @@ class NetworkMapController extends Controller
                 'splitter' => ['ratio' => 2, 'pon_port' => 1], 'odc' => ['capacity' => 4], 'odp' => ['capacity' => 8]
             };
         }
-        // ODP hanya punya satu induk: ODC atau splitter.
-        if ($type === 'odp' && filled($d['odc_id'] ?? null)) {
+        // ODC/ODP hanya punya satu induk: ODC atau splitter.
+        $odcKey = ['odc' => 'parent_odc_id', 'odp' => 'odc_id'][$type] ?? null;
+        if ($odcKey && filled($d[$odcKey] ?? null)) {
             $d['splitter_id'] = null;
-        } elseif ($type === 'odp' && filled($d['splitter_id'] ?? null)) {
-            $d['odc_id'] = null;
+        } elseif ($odcKey && filled($d['splitter_id'] ?? null)) {
+            $d[$odcKey] = null;
+        }
+        $parentOdc = $odcKey && filled($d[$odcKey] ?? null) && (int) $d[$odcKey] !== $model->$odcKey ? Odc::find($d[$odcKey]) : null;
+        if ($parentOdc && $type === 'odc' && $model->exists && in_array($parentOdc->id, $model->chainIds(), true)) {
+            throw ValidationException::withMessages(['parent_odc_id' => "{$model->name} tidak bisa disambung ke {$parentOdc->name}: jalurnya jadi melingkar."]);
         }
 
         $capacity = app(NetworkCapacity::class);
         $errors = array_filter([
             'splitter_id' => filled($d['splitter_id'] ?? null) && (int) $d['splitter_id'] !== $model->splitter_id
                 ? $capacity->splitterFull(Splitter::find($d['splitter_id'])) : null,
-            'odc_id' => filled($d['odc_id'] ?? null) && (int) $d['odc_id'] !== $model->odc_id ? $capacity->odcFull(Odc::find($d['odc_id'])) : null,
+            $odcKey => $parentOdc ? $capacity->odcFull($parentOdc) : null,
             'capacity' => isset($d['capacity']) && $model->exists ? $capacity->shrinkBlocked($model, (int) $d['capacity']) : null,
             'ratio' => isset($d['ratio']) && $model->exists ? $capacity->shrinkBlocked($model, (int) $d['ratio']) : null,
         ]);

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\HotspotProfile;
+use App\Models\Odc;
 use App\Models\Penagihan;
 use App\Models\PppoeCustomer;
 use App\Models\PppoePayment;
@@ -105,6 +106,22 @@ class TwoWaySyncTest extends TestCase
         // Impor ulang data yang sama tidak membuat dobel.
         $this->assertSame(0, $this->sync()->import($payload)['applied'] - count($payload['radacct']));
         $this->assertSame(1, Voucher::count());
+    }
+
+    public function test_chained_odcs_keep_their_parent_even_when_child_arrives_first(): void
+    {
+        $router = Router::factory()->create();
+        $child = Odc::factory()->for($router)->create(['name' => 'ODC-2']);
+        $this->travel(1)->minutes();
+        $parent = Odc::factory()->for($router)->create(['name' => 'ODC-1']);
+        DB::table('odcs')->where('id', $child->id)->update(['parent_odc_id' => $parent->id]);
+        $payload = $this->sync()->export([]);
+        $this->assertSame(['ODC-2', 'ODC-1'], array_column($payload['tables']['odcs'], 'name'), 'anak dikirim lebih dulu');
+        $this->becomeEmptyServer();
+        Odc::factory()->create()->delete();
+
+        $this->assertSame([], $this->sync()->import($payload)['errors']);
+        $this->assertSame(Odc::where('name', 'ODC-1')->sole()->id, Odc::where('name', 'ODC-2')->sole()->parent_odc_id);
     }
 
     public function test_newest_change_wins_and_deletions_follow(): void

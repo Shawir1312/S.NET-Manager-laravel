@@ -7,7 +7,7 @@
 <div class="page-header d-flex flex-wrap justify-content-between align-items-center gap-2">
     <div>
         <h1 class="page-title"><i class="bi bi-map me-2 text-primary"></i>Peta Jaringan</h1>
-        <p class="page-subtitle mb-0">Server/OLT (PON) → splitter → ODC/ODP → pelanggan. Garis hijau berjalan = terhubung, merah = putus. Diperbarui otomatis tiap 30 detik.</p>
+        <p class="page-subtitle mb-0">Server/OLT (PON) → splitter → ODC (bisa berantai ODC-1 → ODC-2 → ODC-3) → ODP → pelanggan. Garis hijau berjalan = terhubung, merah = putus. Diperbarui otomatis tiap 30 detik.</p>
     </div>
     <div class="d-flex flex-wrap gap-2">
         <div class="input-group" style="max-width: 520px;">
@@ -44,7 +44,7 @@
                 <span class="ms-auto small text-body-secondary" id="mapSummary"></span>
             </div>
             <div id="map" class="nm-map"></div>
-            <div class="mt-2">@include('map._legend') <small class="text-body-secondary">Geser marker untuk memindahkan. Klik titik untuk atur induk & port, klik server untuk jumlah PON, klik garis untuk mengatur jalurnya (ikuti jalan).</small></div>
+            <div class="mt-2">@include('map._legend') <small class="text-body-secondary">Geser marker untuk memindahkan. Klik titik untuk atur induk & port, klik ODC untuk menambah ODC/ODP dari situ, klik server untuk jumlah PON, klik garis untuk mengatur jalurnya (ikuti jalan).</small></div>
         </div></div>
     </div>
     <div class="col-12 col-xl-3">

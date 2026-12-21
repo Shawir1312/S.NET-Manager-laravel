@@ -59,7 +59,7 @@ Aplikasi manajemen ISP / RT-RW Net berbasis web untuk jaringan **S.NET**: pelang
 - Laporan penjualan hotspot dan pemakaian data.
 
 ### Jaringan
-- **Peta jaringan**: server/OLT → splitter → ODC → ODP → pelanggan, dengan jalur kabel yang bisa digeser atau mengikuti jalan, dan peta satelit.
+- **Peta jaringan**: server/OLT → splitter → ODC (bisa berantai ODC-1 → ODC-2 → ODC-3) → ODP → pelanggan, dengan jalur kabel yang bisa digeser atau mengikuti jalan, dan peta satelit.
 - **Router / NAS** MikroTik dengan status online realtime.
 - **VPN WireGuard** untuk menghubungkan router dan server, termasuk port forwarding.
 

@@ -135,6 +135,39 @@ class NetworkMapTest extends TestCase
         $this->assertSame($odcUp->id, collect($d['odps'])->firstWhere('id', $a->id)['odc_id']);
     }
 
+    public function test_odc_can_be_chained_from_previous_odc(): void
+    {
+        $add = fn (string $type, string $name, array $extra = []) => $this->actingAs($this->tech)->postJson("/peta-jaringan/{$type}",
+            ['router_id' => $this->router->id, 'name' => $name, 'lat' => 0.8, 'lng' => 127.4] + $extra);
+        $spl = $add('splitter', 'SPL-1')->json('id');
+        $odc1 = $add('odc', 'ODC-1', ['splitter_id' => $spl, 'capacity' => 2])->json('id');
+        $odc2 = $add('odc', 'ODC-2', ['parent_odc_id' => $odc1])->assertCreated()->json('id');
+        $odc3 = $add('odc', 'ODC-3', ['parent_odc_id' => $odc2])->assertCreated()->json('id');
+        $add('odp', 'ODP-1', ['odc_id' => $odc1])->assertCreated();
+        $this->customer('on@snet', Odp::find($add('odp', 'ODP-3', ['odc_id' => $odc3])->json('id')));
+        $this->mikrotik->active = ['on@snet'];
+
+        // Port ODC-1 (2) habis: 1 ke ODC-2, 1 ke ODP-1.
+        $add('odc', 'ODC-X', ['parent_odc_id' => $odc1])->assertUnprocessable()->assertJsonPath('errors.parent_odc_id.0', 'ODC-1 sudah penuh: 2/2 port terpakai.');
+        // Status pelanggan di ujung rantai naik sampai ODC-1 dan splitter.
+        $d = $this->actingAs($this->tech)->getJson("/peta-jaringan/{$this->router->id}/data")->assertOk()->json();
+        $odcs = collect($d['odcs'])->keyBy('name');
+        $this->assertSame([null, $odc1, $odc2], [$odcs['ODC-1']['parent_odc_id'], $odcs['ODC-2']['parent_odc_id'], $odcs['ODC-3']['parent_odc_id']]);
+        $this->assertSame([1, 1, 1], $odcs->pluck('online')->all());
+        $this->assertSame([2, 1, 1], $odcs->pluck('used')->all());
+        $this->assertSame([1, 1], [$d['splitters'][0]['online'], $d['splitters'][0]['used']]);
+
+        // Tidak boleh melingkar, ke diri sendiri, atau ke cabang lain.
+        foreach ([$odc3, $odc1, Odc::factory()->create()->id] as $bad) {
+            $this->actingAs($this->tech)->putJson("/peta-jaringan/odc/{$odc1}", ['parent_odc_id' => $bad])->assertUnprocessable();
+        }
+        // Induk hanya satu: pindah ke splitter melepas ODC sebelumnya.
+        $this->actingAs($this->tech)->putJson("/peta-jaringan/odc/{$odc3}", ['splitter_id' => $spl])->assertOk();
+        $this->assertNull(Odc::find($odc3)->parent_odc_id);
+        $this->actingAs($this->tech)->deleteJson("/peta-jaringan/odc/{$odc1}")->assertOk();
+        $this->assertNull(Odc::find($odc2)->parent_odc_id, 'ODC berikutnya dilepas dari ODC yang dihapus');
+    }
+
     public function test_technician_manages_odc_and_links_odp_to_it(): void
     {
         $odc = $this->actingAs($this->tech)->postJson('/peta-jaringan/odc', ['router_id' => $this->router->id, 'name' => 'ODC-01', 'lat' => 0.8, 'lng' => 127.4])

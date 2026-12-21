@@ -9,7 +9,7 @@ use App\Models\Splitter;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * Kapasitas port jaringan: keluaran splitter (rasio), port ODC (ke ODP), port ODP (ke pelanggan).
+ * Kapasitas port jaringan: keluaran splitter (rasio), port ODC (ke ODP / ODC berikutnya), port ODP (ke pelanggan).
  * Setiap metode mengembalikan pesan bila penuh / tidak boleh, atau null bila aman.
  */
 class NetworkCapacity
@@ -18,7 +18,7 @@ class NetworkCapacity
     {
         return match (true) {
             $node instanceof Splitter => Odc::where('splitter_id', $node->id)->count() + Odp::where('splitter_id', $node->id)->count(),
-            $node instanceof Odc => Odp::where('odc_id', $node->id)->count(),
+            $node instanceof Odc => Odp::where('odc_id', $node->id)->count() + Odc::where('parent_odc_id', $node->id)->count(),
             $node instanceof Odp => PppoeCustomer::where('odp_id', $node->id)->count(),
             default => 0,
         };

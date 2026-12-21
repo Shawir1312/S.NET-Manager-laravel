@@ -11,7 +11,7 @@ use App\Services\Pppoe\CustomerLiveStatus;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Data peta satu cabang: server/OLT (PON) → splitter → ODC/ODP → pelanggan, dengan status koneksi langsung.
+ * Data peta satu cabang: server/OLT (PON) → splitter → ODC (bisa berantai) → ODP → pelanggan, dengan status koneksi langsung.
  * Pelanggan "online" = sesi PPPoE aktif (MikroTik /ppp/active atau radacct).
  * Titik (ODP/ODC/splitter) "up" bila ada turunannya yang terhubung; "down" bila punya pelanggan tetapi semuanya putus
  * (kemungkinan kabel ke titik itu putus); "empty" bila belum ada pelanggan di bawahnya.
@@ -51,10 +51,18 @@ class NetworkMapData
                 $mine->count(), $mine->where('status', 'online')->count());
         })->values();
 
-        $odcs = Odc::where('router_id', $router->id)->orderBy('name')->get()->map(function (Odc $c) use ($odps) {
-            $mine = $odps->where('odc_id', $c->id);
+        $odcRows = Odc::where('router_id', $router->id)->orderBy('name')->get();
+        $odcs = $odcRows->map(function (Odc $c) use ($odps, $odcRows) {
+            // Pelanggan dihitung sampai ujung rantai: ODC-1 ikut "terhubung" bila pelanggan di ODC-3 online.
+            $chain = $level = [$c->id];
+            while ($level !== []) {
+                $level = $odcRows->whereIn('parent_odc_id', $level)->whereNotIn('id', $chain)->pluck('id')->all();
+                $chain = [...$chain, ...$level];
+            }
+            $below = $odps->whereIn('odc_id', $chain);
+            $used = $odps->where('odc_id', $c->id)->count() + $odcRows->where('parent_odc_id', $c->id)->count();
 
-            return $this->node($c, ['splitter_id' => $c->splitter_id, 'ports' => $c->capacity, 'used' => $mine->count()], $mine->sum('total'), $mine->sum('online'));
+            return $this->node($c, ['splitter_id' => $c->splitter_id, 'parent_odc_id' => $c->parent_odc_id, 'ports' => $c->capacity, 'used' => $used], $below->sum('total'), $below->sum('online'));
         })->values();
 
         $splitters = Splitter::where('router_id', $router->id)->orderBy('pon_port')->orderBy('name')->get()->map(function (Splitter $s) use ($odps, $odcs) {
