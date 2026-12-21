@@ -118,4 +118,16 @@ class PortalTest extends TestCase
         config(['app.url' => 'http://192.168.9.9:2025']);
         $this->get('http://192.168.9.9:2025/isolir')->assertOk()->assertSee('href="http://192.168.9.9:2025/portal/login"', false);
     }
+
+    public function test_isolir_page_repeats_the_unpaid_bill_popup_every_minute(): void
+    {
+        $this->get('/isolir')->assertOk()->assertSee('Tagihan internet belum dibayar')->assertSee('id="isolirPopup"', false)->assertSee('setInterval(show, 60000)', false);
+
+        DB::table('radacct')->insert(['acctsessionid' => 'x', 'acctuniqueid' => 'y', 'username' => $this->customer->pppoe_username, 'nasipaddress' => '10.0.0.1', 'framedipaddress' => '10.9.9.9', 'acctstarttime' => now()]);
+        $visit = fn () => $this->withServerVariables(['REMOTE_ADDR' => '10.9.9.9'])->get('/isolir')->assertOk();
+        $visit()->assertSee('id="isolirPopup"', false)->assertSee('Lihat Tagihan');
+
+        $this->customer->update(['is_free' => true]);
+        $visit()->assertDontSee('id="isolirPopup"', false)->assertDontSee('belum dibayar</div>', false);
+    }
 }
