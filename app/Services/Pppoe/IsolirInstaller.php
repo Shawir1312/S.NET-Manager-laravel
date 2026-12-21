@@ -38,13 +38,13 @@ class IsolirInstaller
         private readonly AuditLogger $audit,
     ) {}
 
-    /** Halaman yang dibuka pelanggan terisolir. */
+    /** Halaman yang dibuka pelanggan terisolir. Selalu http: web proxy MikroTik bisa merusak alamat https menjadi "http://https//...". */
     public function pageUrl(): string
     {
         $custom = (string) $this->settings->get('pppoe', 'isolir_redirect_url', '');
 
         // Pengaturan dari aplikasi lama hanya berisi path (/portal/isolir.php) dan tidak bisa dipakai.
-        return filter_var($custom, FILTER_VALIDATE_URL) ? $custom : route('isolir');
+        return preg_replace('#^https://#i', 'http://', filter_var($custom, FILTER_VALIDATE_URL) ? $custom : route('isolir'));
     }
 
     /**

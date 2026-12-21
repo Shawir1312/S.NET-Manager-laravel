@@ -178,6 +178,10 @@ class PppProfileTemplateTest extends TestCase
         $install();
         $this->assertEquals($ros, $this->ros['LUSUO'], 'diulang tidak menambah aturan');
 
+        app(SnetSettings::class)->put('pppoe', ['isolir_redirect_url' => 'https://tagihan.test/isolir']);
+        $install();
+        $this->assertSame('http://tagihan.test/isolir', $this->ros['LUSUO']['/ip/proxy/access'][0]['action-data'], 'aturan lama diperbarui, tanpa https');
+
         $this->actingAs($admin)->get('/pppoe-profiles/template')->assertOk()->assertViewHas('isolirActive', fn ($a) => $a[$this->lusuo->id] === true && $a[$this->pangeo->id] === false);
         $this->post('/pppoe-profiles/isolir', ['router_id' => $this->lusuo->id, 'active' => 0])->assertSessionHasNoErrors();
         $ros = $this->ros['LUSUO'];
