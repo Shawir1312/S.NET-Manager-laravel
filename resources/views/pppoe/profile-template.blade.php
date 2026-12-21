@@ -27,7 +27,7 @@
                     @endforeach
                 </div>
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="addRow"><i class="bi bi-plus-lg me-1"></i>Tambah paket</button>
-                <div class="form-text mt-2">Kecepatan kosong berarti tanpa batas. Profil isolir <code>{{ $isolir }}</code> selalu ikut dipasang. Menghapus baris di sini tidak menghapus profil di MikroTik.</div>
+                <div class="form-text mt-2">Kecepatan kosong berarti tanpa batas. Menghapus baris di sini tidak menghapus profil di MikroTik.</div>
             </div>
             <div class="card-footer text-end"><button class="btn btn-primary"><i class="bi bi-cloud-upload me-1"></i>Pasang ke semua router</button></div>
         </form>
@@ -37,12 +37,21 @@
             <div class="card mb-3"><div class="card-header"><i class="bi bi-router"></i> {{ $r['router']->name }}</div><div class="card-body small">
                 @if ($r['error'])<div class="text-danger">{{ $r['error'] }}</div>
                 @else
-                    <div>{!! $r['missing'] ? '<strong>Akan dibuat:</strong> '.e(implode(', ', $r['missing'])) : '<span class="text-success"><i class="bi bi-check-circle me-1"></i>Semua paket dan profil isolir sudah ada.</span>' !!}</div>
+                    <div>{!! $r['missing'] ? '<strong>Akan dibuat:</strong> '.e(implode(', ', $r['missing'])) : '<span class="text-success"><i class="bi bi-check-circle me-1"></i>Semua paket sudah ada.</span>' !!}</div>
                     @if ($r['orphans'])<div class="text-danger mt-2"><strong>Dipakai pelanggan, tapi tidak ada di router ini:</strong> {{ implode(', ', $r['orphans']) }}. Tambahkan ke template dengan nama yang sama, atau ganti paket pelanggannya.</div>@endif
                     @if ($r['small_pools'])<div class="text-danger mt-2"><strong>Pool terlalu kecil:</strong> {{ implode(', ', $r['small_pools']) }}. Pelanggan berikutnya tidak akan mendapat IP. Perbesar di MikroTik (IP → Pool).</div>@endif
+                    <hr class="my-2">
+                    @php($on = $isolirActive[$r['router']->id])
+                    <form method="POST" action="{{ route('pppoe-profiles.isolir') }}" class="d-flex justify-content-between align-items-center gap-2" onsubmit="return confirm(this.dataset.ask)"
+                        data-ask="{{ $on ? 'Matikan pengalihan isolir di '.$r['router']->name.'?' : 'Pasang isolir di '.$r['router']->name.'? Pelanggan yang berstatus isolir langsung kehilangan internet dan diarahkan ke halaman tagihan.' }}">
+                        @csrf<input type="hidden" name="router_id" value="{{ $r['router']->id }}"><input type="hidden" name="active" value="{{ $on ? 0 : 1 }}">
+                        <div><strong>Isolir ke halaman tagihan:</strong> {!! $on === null ? '<span class="text-danger">tidak terbaca</span>' : ($on ? '<span class="text-success">aktif</span>' : '<span class="text-danger">belum aktif</span>') !!}</div>
+                        <button class="btn btn-sm {{ $on ? 'btn-outline-secondary' : 'btn-danger' }} flex-shrink-0">{{ $on ? 'Matikan' : 'Pasang' }}</button>
+                    </form>
                 @endif
             </div></div>
         @endforeach
+        <div class="small text-body-secondary">Pelanggan terisolir diarahkan ke <a href="{{ $isolirUrl }}" target="_blank" rel="noopener">{{ $isolirUrl }}</a>. Halaman muncul sendiri di HP saat tersambung ke WiFi, atau saat membuka situs HTTP. Situs HTTPS tidak bisa dialihkan, hanya ditolak.</div>
     </div>
 </div>
 @endsection

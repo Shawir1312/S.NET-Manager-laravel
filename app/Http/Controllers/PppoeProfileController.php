@@ -6,6 +6,7 @@ use App\Models\Router;
 use App\Services\Mikrotik\MikrotikConnection;
 use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Mikrotik\MikrotikException;
+use App\Services\Pppoe\IsolirInstaller;
 use App\Services\Pppoe\PppProfileTemplate;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -93,11 +94,37 @@ class PppoeProfileController extends Controller
     }
 
     /** Template paket yang sama untuk semua router + profil isolir. */
-    public function template(PppProfileTemplate $template): View
+    public function template(PppProfileTemplate $template, IsolirInstaller $isolir): View
     {
         Gate::authorize('manage-settings');
+        $overview = $template->overview();
 
-        return view('pppoe.profile-template', $template->overview() + ['isolir' => $template->isolirName()]);
+        return view('pppoe.profile-template', $overview + [
+            'isolirUrl' => $isolir->pageUrl(),
+            // null = router tidak terbaca.
+            'isolirActive' => collect($overview['routers'])->mapWithKeys(fn (array $r) => [$r['router']->id => $r['error'] ? null : rescue(fn () => $isolir->isActive($r['router']), null, report: false)]),
+        ]);
+    }
+
+    /** Pasang isolir + pengalihan ke halaman tagihan di satu router, atau matikan pengalihannya. */
+    public function isolir(Request $request, IsolirInstaller $isolir): RedirectResponse
+    {
+        Gate::authorize('manage-settings');
+        $d = $request->validate(['router_id' => ['required', 'exists:routers,id'], 'active' => ['required', 'boolean']]);
+        $router = Router::findOrFail($d['router_id']);
+        if (! $request->boolean('active')) {
+            try {
+                $isolir->disable($router);
+            } catch (MikrotikException $e) {
+                return back()->withErrors(['router_id' => $e->getMessage()]);
+            }
+
+            return back()->with('status', "Pengalihan isolir di {$router->name} dimatikan. Pelanggan terisolir sekarang hanya dibatasi kecepatannya.");
+        }
+        $r = $isolir->install($router);
+
+        return $r['error'] ? back()->withErrors(['router_id' => "{$router->name}: {$r['error']}"])
+            : back()->with('status', "{$router->name}: ".implode(', ', $r['done']).'.'.($r['moved'] ? " {$r['moved']} pelanggan terisolir dipindah ke profil isolir." : ''));
     }
 
     public function installTemplate(Request $request, PppProfileTemplate $template): RedirectResponse

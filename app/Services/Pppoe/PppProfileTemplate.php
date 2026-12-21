@@ -11,16 +11,13 @@ use App\Services\Mikrotik\MikrotikException;
 use App\Services\Settings\SnetSettings;
 
 /**
- * Template paket PPPoE yang sama untuk semua router, plus profil isolir.
+ * Template paket PPPoE yang sama untuk semua router. Profil isolir dipasang terpisah oleh IsolirInstaller.
  * Hanya menambah yang belum ada: profil & pool yang sudah ada di MikroTik tidak pernah diubah.
  * Selalu meminta kolom seperlunya (.proplist): print profil lengkap di Lusuo pernah terukur 12-29 detik, kolom terbatas < 0,5 detik.
  */
 class PppProfileTemplate
 {
     private const POOL = 'pool-pppoe-snet';
-
-    /** Dipakai bila di router lain belum ada profil isolir untuk dicontoh. */
-    private const ISOLIR_RATE = '10k/10k';
 
     public function __construct(private readonly MikrotikConnector $mikrotik, private readonly SnetSettings $settings, private readonly AuditLogger $audit) {}
 
@@ -81,7 +78,7 @@ class PppProfileTemplate
 
             return [
                 'router' => $s['router'], 'error' => $s['error'],
-                'missing' => $s['error'] ? [] : array_values(array_diff([...array_column($packages, 'name'), $this->isolirName()], $names)),
+                'missing' => $s['error'] ? [] : array_values(array_diff(array_column($packages, 'name'), $names)),
                 // Dipakai pelanggan di aplikasi, tapi profilnya tidak ada di MikroTik ini.
                 'orphans' => $s['error'] ? [] : PppoeCustomer::where('router_id', $s['router']->id)->where('profile', '!=', '')->distinct()->pluck('profile')->diff($names)->values()->all(),
                 'small_pools' => collect($s['pools'])->filter(fn ($p) => in_array($p['name'] ?? '', $used, true) && self::size($p['ranges'] ?? '') < 5)
@@ -113,28 +110,17 @@ class PppProfileTemplate
             $this->mikrotik->with($router, function (MikrotikConnection $api) use ($packages, &$result) {
                 $names = array_column($api->comm('/ppp/profile/print', ['.proplist' => 'name']), 'name');
                 $missing = array_filter($packages, fn ($p) => ! in_array($p['name'], $names, true));
-                $isolir = $this->isolirName();
-                if ($missing === [] && in_array($isolir, $names, true)) {
+                if ($missing === []) {
                     return;
                 }
-                $pools = $api->comm('/ip/pool/print', ['.proplist' => 'name,ranges']);
-                $busy = $this->busyRanges($api, $pools);
-
-                if ($missing) {
-                    $gateway = $this->ensurePool($api, $pools, self::POOL, [...array_map(fn (int $i) => "10.50.{$i}", range(1, 254)), ...array_map(fn (int $i) => "172.30.{$i}", range(1, 254))], $busy, $result);
-                    foreach ($missing as $p) {
-                        $api->comm('/ppp/profile/add', array_filter(['name' => $p['name'], 'local-address' => $gateway, 'remote-address' => self::POOL, 'rate-limit' => $p['rate'],
-                            'only-one' => 'yes', 'dns-server' => '8.8.8.8,1.1.1.1', 'comment' => 'S.NET Manager']));
-                        $result['created'][] = $p['name'];
-                    }
+                $candidates = [...array_map(fn (int $i) => "10.50.{$i}", range(1, 254)), ...array_map(fn (int $i) => "172.30.{$i}", range(1, 254))];
+                $gateway = $this->ensurePool($api, self::POOL, $candidates, $result['notes']);
+                foreach ($missing as $p) {
+                    $api->comm('/ppp/profile/add', array_filter(['name' => $p['name'], 'local-address' => $gateway, 'remote-address' => self::POOL, 'rate-limit' => $p['rate'],
+                        'only-one' => 'yes', 'dns-server' => '8.8.8.8,1.1.1.1', 'comment' => 'S.NET Manager']));
+                    $result['created'][] = $p['name'];
                 }
-                if (! in_array($isolir, $names, true)) {
-                    $gateway = $this->ensurePool($api, $pools, 'pool-isolir', ['10.10.99', ...array_map(fn (int $i) => "10.51.{$i}", range(1, 254))], $busy, $result);
-                    $api->comm('/ppp/profile/add', ['name' => $isolir, 'local-address' => $gateway, 'remote-address' => 'pool-isolir', 'rate-limit' => self::ISOLIR_RATE,
-                        'only-one' => 'yes', 'dns-server' => $gateway, 'address-list' => 'ISOLIR', 'comment' => 'S.NET Manager: profil isolir']);
-                    $result['created'][] = $isolir;
-                }
-                if ($missing && ! $this->hasGeneralMasquerade($api)) {
+                if (! $this->hasGeneralMasquerade($api)) {
                     $result['notes'][] = 'Tidak ada aturan NAT masquerade umum. Pastikan IP pool '.self::POOL.' ikut di-NAT, kalau tidak pelanggan dapat IP tapi tidak bisa internet.';
                 }
             });
@@ -145,22 +131,29 @@ class PppProfileTemplate
         return $result;
     }
 
-    /** Pakai pool yang sudah ada, atau buat di subnet /24 yang belum terpakai. Mengembalikan alamat gateway-nya. */
-    private function ensurePool(MikrotikConnection $api, array $pools, string $name, array $candidates, array &$busy, array &$result): string
+    /**
+     * Pakai pool yang sudah ada, atau buat di subnet /24 pertama yang belum terpakai di router ini.
+     *
+     * @param  list<string>  $candidates  mis. "10.50.1"
+     * @param  list<string>  $notes
+     * @return string alamat gateway pool
+     */
+    public function ensurePool(MikrotikConnection $api, string $name, array $candidates, array &$notes = []): string
     {
+        $pools = $api->comm('/ip/pool/print', ['.proplist' => 'name,ranges']);
         if ($existing = collect($pools)->firstWhere('name', $name)) {
             [$start] = self::ranges($existing['ranges'] ?? '')[0] ?? throw new MikrotikException("Pool {$name} kosong. Isi rentang IP-nya di MikroTik dulu.");
 
             return long2ip(($start & 0xFFFFFF00) + 1);
         }
+        $busy = $this->busyRanges($api, $pools);
         foreach ($candidates as $net) {
             [$from, $to] = [ip2long("{$net}.0"), ip2long("{$net}.255")];
             if (collect($busy)->contains(fn (array $r) => $r[0] <= $to && $r[1] >= $from)) {
                 continue;
             }
             $api->comm('/ip/pool/add', ['name' => $name, 'ranges' => "{$net}.2-{$net}.254"]);
-            $busy[] = [$from, $to];
-            $result['notes'][] = "Pool baru {$name}: {$net}.2-{$net}.254.";
+            $notes[] = "Pool baru {$name}: {$net}.2-{$net}.254.";
 
             return "{$net}.1";
         }

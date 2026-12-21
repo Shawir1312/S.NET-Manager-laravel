@@ -3,7 +3,6 @@
 @php
     $v = fn ($k, $d = '') => old($k, $s[$k] ?? $d);
     $secretSet = fn ($k) => filled($s[$k] ?? null);
-    $host = request()->getHost();
 @endphp
 @section('page-header')
 <div class="page-header">
@@ -76,10 +75,10 @@
                     <div class="p-3 bg-danger-subtle border border-danger-subtle rounded mt-3">
                         <div class="d-flex justify-content-between align-items-center">
                             <div>
-                                <div class="fw-bold text-danger"><i class="bi bi-terminal-fill me-1"></i> Script MikroTik Auto-Redirect</div>
-                                <div class="small text-muted">Generate otomatis IP Pool, Profile, Web Proxy &amp; Firewall NAT/Filter</div>
+                                <div class="fw-bold text-danger"><i class="bi bi-terminal-fill me-1"></i> Pengalihan otomatis ke halaman isolir</div>
+                                <div class="small text-muted">Profil, web proxy, dan firewall dipasang langsung ke MikroTik tiap router</div>
                             </div>
-                            <button type="button" class="btn btn-danger btn-sm fw-bold shadow-sm" data-bs-toggle="modal" data-bs-target="#modalScriptIsolir"><i class="bi bi-code-square me-1"></i> Buka Script MikroTik</button>
+                            <a href="{{ route('pppoe-profiles.template') }}" class="btn btn-danger btn-sm fw-bold shadow-sm"><i class="bi bi-magic me-1"></i> Pasang di router</a>
                         </div>
                     </div>
                 </div>
@@ -190,85 +189,4 @@
     </div>
 </form>
 
-<div class="modal fade" id="modalScriptIsolir" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
-        <div class="modal-content border-0 shadow-lg">
-            <div class="modal-header bg-danger text-white py-3">
-                <h5 class="modal-title fw-bold"><i class="bi bi-terminal-fill me-2"></i>Panduan &amp; Script MikroTik Auto-Redirect Isolir PPPoE</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-            </div>
-            <div class="modal-body p-4 bg-light">
-                <div class="alert alert-warning border-warning d-flex gap-3 align-items-start">
-                    <i class="bi bi-exclamation-triangle-fill fs-4 text-warning mt-1"></i>
-                    <div>
-                        <div class="fw-bold">Mengapa Pelanggan Isolir Sering Tidak Mau Redirect Otomatis?</div>
-                        <div style="font-size: .88rem;" class="mt-1">
-                            1. <b>Masalah HTTPS (Port 443):</b> MikroTik <u>tidak bisa</u> me-redirect port 443 tanpa memicu error sertifikat SSL di browser.<br>
-                            2. <b>Solusi:</b>
-                            <ul>
-                                <li>Redirect traffic <b>HTTP (Port 80)</b> ke Web Proxy MikroTik yang mengarahkan browser ke halaman portal isolir.</li>
-                                <li><b>REJECT</b> traffic <b>HTTPS (Port 443)</b> dengan <code>tcp-reset</code> agar HP/laptop memunculkan pop-up <i>"Masuk ke Jaringan Wi-Fi"</i>.</li>
-                                <li>Whitelist domain billing &amp; payment gateway agar halaman bayar dapat dibuka.</li>
-                            </ul>
-                        </div>
-                    </div>
-                </div>
-                <div class="card border-0 shadow-sm mb-4">
-                    <div class="card-header bg-white py-2 fw-bold"><i class="bi bi-sliders me-1 text-primary"></i> Parameter Konfigurasi MikroTik</div>
-                    <div class="card-body"><div class="row g-3">
-                        <div class="col-md-4"><label class="form-label small fw-bold">Domain / Host Server Billing</label><input type="text" id="gen_host" class="form-control form-control-sm font-mono" value="{{ $host }}" oninput="generateScript()"></div>
-                        <div class="col-md-3"><label class="form-label small fw-bold">Nama PPP Profile Isolir</label><input type="text" id="gen_profile" class="form-control form-control-sm font-mono" value="{{ $v('isolir_profile', 'isolir') }}" oninput="generateScript()"></div>
-                        <div class="col-md-3"><label class="form-label small fw-bold">Subnet Gateway Isolir</label><input type="text" id="gen_gw" class="form-control form-control-sm font-mono" value="10.10.99.1" oninput="generateScript()"></div>
-                        <div class="col-md-2"><label class="form-label small fw-bold">Pool IP Range</label><input type="text" id="gen_pool" class="form-control form-control-sm font-mono" value="10.10.99.2-10.10.99.254" oninput="generateScript()"></div>
-                    </div></div>
-                </div>
-                <div class="d-flex justify-content-between align-items-center mb-2">
-                    <div class="fw-bold text-dark"><i class="bi bi-file-code-fill text-danger me-1"></i> Salin Script berikut ke Terminal MikroTik (New Terminal Winbox):</div>
-                    <button type="button" class="btn btn-outline-primary btn-sm" onclick="copyScript()"><i class="bi bi-clipboard me-1"></i> Salin Semua Script</button>
-                </div>
-                <textarea id="mikrotikScriptArea" class="form-control font-mono bg-dark text-success p-3 rounded" rows="18" readonly style="font-size: .84rem; line-height: 1.5;"></textarea>
-                <div class="mt-3 small text-muted"><b>Catatan Penting:</b> Saat admin mengisolir pelanggan atau isolir otomatis berjalan, sistem mengubah profil dan memutus sesi pelanggan sehingga modem dial ulang dan mendapatkan IP isolir.</div>
-            </div>
-            <div class="modal-footer bg-white py-2">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Tutup</button>
-                <button type="button" class="btn btn-primary" onclick="copyScript()"><i class="bi bi-clipboard me-1"></i> Salin Script ke Clipboard</button>
-            </div>
-        </div>
-    </div>
-</div>
 @endsection
-@push('scripts')
-<script>
-const isolirPath = @json(parse_url(route('isolir'), PHP_URL_PATH));
-function generateScript() {
-    const host = document.getElementById('gen_host').value.trim() || location.host;
-    const profile = document.getElementById('gen_profile').value.trim() || 'isolir';
-    const gw = document.getElementById('gen_gw').value.trim() || '10.10.99.1';
-    const pool = document.getElementById('gen_pool').value.trim() || '10.10.99.2-10.10.99.254';
-    document.getElementById('mikrotikScriptArea').value = `# ====================================================================
-# S.NET MANAGER - SCRIPT OTOMATISASI REDIRECT ISOLIR PPPOE MIKROTIK
-# Buka New Terminal di Winbox, lalu Paste script ini secara keseluruhan.
-# ====================================================================
-/ip pool add name="pool-${profile}" ranges=${pool}
-/ppp profile add name="${profile}" local-address=${gw} remote-address="pool-${profile}" dns-server=${gw} rate-limit="256k/256k" address-list="ISOLIR" comment="Profile Isolir S.NET"
-/ip proxy set enabled=yes port=8080 max-cache-size=none
-/ip proxy access add action=deny redirect-to="http://${host}${isolirPath}" comment="Redirect Pelanggan ke Portal Isolir"
-/ip firewall address-list add list="WHITELIST-ISOLIR" address="${host}" comment="Domain Server Billing S.NET"
-/ip firewall address-list add list="WHITELIST-ISOLIR" address="app.midtrans.com" comment="Midtrans Snap Payment"
-/ip firewall address-list add list="WHITELIST-ISOLIR" address="api.midtrans.com" comment="Midtrans API"
-/ip firewall address-list add list="WHITELIST-ISOLIR" address="tripay.co.id" comment="Tripay Website & API"
-/ip firewall address-list add list="WHITELIST-ISOLIR" address="payment.tripay.co.id" comment="Tripay Payment Server"
-/ip firewall filter add chain=forward src-address-list="ISOLIR" protocol=udp dst-port=53 action=accept place-before=0 comment="ISOLIR: Allow DNS UDP"
-/ip firewall filter add chain=forward src-address-list="ISOLIR" protocol=tcp dst-port=53 action=accept place-before=1 comment="ISOLIR: Allow DNS TCP"
-/ip firewall filter add chain=forward src-address-list="ISOLIR" dst-address-list="WHITELIST-ISOLIR" action=accept place-before=2 comment="ISOLIR: Allow Billing, Midtrans & Tripay"
-/ip firewall filter add chain=forward src-address-list="ISOLIR" protocol=tcp dst-port=443 action=reject reject-with=tcp-reset place-before=3 comment="ISOLIR: Reject HTTPS for Captive Popup"
-/ip firewall filter add chain=forward src-address-list="ISOLIR" action=drop place-before=4 comment="ISOLIR: Drop Other Internet Traffic"
-/ip firewall nat add chain=dstnat src-address-list="ISOLIR" dst-address-list=!"WHITELIST-ISOLIR" protocol=tcp dst-port=80 action=redirect to-ports=8080 place-before=0 comment="ISOLIR: Redirect HTTP to Web Proxy"
-`;
-}
-function copyScript() {
-    navigator.clipboard.writeText(document.getElementById('mikrotikScriptArea').value).then(() => alert('Script MikroTik berhasil disalin ke clipboard! Silakan paste di New Terminal Winbox.'));
-}
-generateScript();
-</script>
-@endpush

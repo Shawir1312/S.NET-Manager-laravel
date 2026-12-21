@@ -28,6 +28,7 @@ Route::delete('/payments/{payment}', [PaymentController::class, 'destroy'])->nam
 Route::get('/pppoe-profiles', [PppoeProfileController::class, 'index'])->name('pppoe-profiles.index');
 Route::get('/pppoe-profiles/template', [PppoeProfileController::class, 'template'])->name('pppoe-profiles.template');
 Route::post('/pppoe-profiles/template', [PppoeProfileController::class, 'installTemplate'])->middleware('throttle:6,1')->name('pppoe-profiles.template.install');
+Route::post('/pppoe-profiles/isolir', [PppoeProfileController::class, 'isolir'])->middleware('throttle:10,1')->name('pppoe-profiles.isolir');
 Route::get('/pppoe-profiles/form', [PppoeProfileController::class, 'form'])->name('pppoe-profiles.form');
 Route::post('/pppoe-profiles', [PppoeProfileController::class, 'store'])->name('pppoe-profiles.store');
 Route::delete('/pppoe-profiles', [PppoeProfileController::class, 'destroy'])->name('pppoe-profiles.destroy');
