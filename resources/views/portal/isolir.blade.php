@@ -14,7 +14,9 @@
         @if ($customer)
             <div style="font-size:.85rem">Halo <strong>{{ \Illuminate\Support\Str::before($customer->full_name.' ', ' ') }}</strong>, silakan selesaikan tagihan berikut. Internet aktif kembali otomatis setelah pembayaran diterima.</div>
         @else
-            <div style="font-size:.85rem">Silakan masuk ke <a href="{{ route('portal.login') }}">Portal Pelanggan</a> untuk melihat dan membayar tagihan.</div>
+            {{-- Halaman ini dibuka lewat http (pengalihan MikroTik); login tetap harus terenkripsi bila servernya https. --}}
+            @php($login = str_starts_with(config('app.url'), 'https://') ? secure_url(route('portal.login', absolute: false)) : route('portal.login'))
+            <div style="font-size:.85rem">Silakan masuk ke <a href="{{ $login }}">Portal Pelanggan</a> untuk melihat dan membayar tagihan.</div>
         @endif
     </div>
 </div>

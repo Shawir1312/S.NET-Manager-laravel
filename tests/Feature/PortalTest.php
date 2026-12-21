@@ -109,4 +109,13 @@ class PortalTest extends TestCase
         $this->get('/voucher?code=TIDAKADA')->assertOk()->assertSee('Voucher tidak ditemukan');
         $this->post('/voucher/extend', ['old_code' => 'CEK1', 'new_code' => 'X'])->assertNotFound();
     }
+
+    public function test_isolir_page_opened_over_http_sends_customers_to_the_https_login(): void
+    {
+        config(['app.url' => 'https://portal.test']);
+        $this->get('http://portal.test/isolir')->assertOk()->assertSee('href="https://portal.test/portal/login"', false);
+
+        config(['app.url' => 'http://192.168.9.9:2025']);
+        $this->get('http://192.168.9.9:2025/isolir')->assertOk()->assertSee('href="http://192.168.9.9:2025/portal/login"', false);
+    }
 }
