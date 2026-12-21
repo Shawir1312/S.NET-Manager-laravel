@@ -15,6 +15,9 @@ use Illuminate\View\View;
 /** Profil PPP langsung di MikroTik (/ppp/profile), per router. */
 class PppoeProfileController extends Controller
 {
+    /** Hanya kolom yang ditampilkan: print lengkap di sebagian router butuh belasan detik. */
+    private const COLUMNS = '.id,name,local-address,remote-address,rate-limit,only-one,comment';
+
     public function __construct(private readonly MikrotikConnector $mikrotik) {}
 
     public function index(Request $request): View
@@ -27,7 +30,7 @@ class PppoeProfileController extends Controller
         $error = null;
         if ($router) {
             try {
-                $profiles = $this->mikrotik->with($router, fn (MikrotikConnection $api) => $api->comm('/ppp/profile/print', ['.proplist' => '.id,name,local-address,remote-address,rate-limit,only-one,comment']));
+                $profiles = $this->mikrotik->with($router, fn (MikrotikConnection $api) => $api->comm('/ppp/profile/print', ['.proplist' => self::COLUMNS]));
             } catch (MikrotikException $e) {
                 $error = $e->getMessage();
             }
@@ -47,7 +50,7 @@ class PppoeProfileController extends Controller
         try {
             [$pools, $found] = $this->mikrotik->with($router, fn (MikrotikConnection $api) => [
                 array_column($api->comm('/ip/pool/print', ['.proplist' => 'name']), 'name'),
-                $id !== '' ? ($api->comm('/ppp/profile/print', ['?.id' => $id])[0] ?? null) : null,
+                $id !== '' ? ($api->comm('/ppp/profile/print', ['.proplist' => self::COLUMNS, '?.id' => $id])[0] ?? null) : null,
             ]);
         } catch (MikrotikException $e) {
             return redirect()->route('pppoe-profiles.index', ['router_id' => $router->id])->withErrors(['router' => $e->getMessage()]);

@@ -13,7 +13,7 @@ use App\Services\Settings\SnetSettings;
 /**
  * Template paket PPPoE yang sama untuk semua router, plus profil isolir.
  * Hanya menambah yang belum ada: profil & pool yang sudah ada di MikroTik tidak pernah diubah.
- * Selalu meminta kolom seperlunya (.proplist): jawaban panjang sering tersendat di tunnel ke cabang.
+ * Selalu meminta kolom seperlunya (.proplist): print profil lengkap di Lusuo pernah terukur 12-29 detik, kolom terbatas < 0,5 detik.
  */
 class PppProfileTemplate
 {
