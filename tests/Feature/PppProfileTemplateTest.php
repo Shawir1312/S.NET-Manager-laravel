@@ -134,4 +134,34 @@ class PppProfileTemplateTest extends TestCase
         $this->expectException(MikrotikException::class);
         (new MikrotikConnection($api))->comm('/ppp/profile/print');
     }
+
+    public function test_slow_router_is_waited_for_longer_than_the_connect_timeout(): void
+    {
+        // Router tiruan: login langsung dijawab, perintah baru dijawab setelah 1,3 detik.
+        $server = <<<'PHP'
+            $s = stream_socket_server('tcp://127.0.0.1:0'); echo stream_socket_get_name($s, false), "\n";
+            $word = fn (string ...$w) => implode('', array_map(fn ($x) => chr(strlen($x)).$x, $w)).chr(0);
+            while ($c = stream_socket_accept($s, 10)) {
+                fread($c, 4096); fwrite($c, $word('!done'));
+                fread($c, 4096); usleep(1300000); @fwrite($c, $word('!re', '=name=PAKET-A').$word('!done')); usleep(200000); fclose($c);
+            }
+            PHP;
+        $process = proc_open([PHP_BINARY, '-r', $server], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+        [$host, $port] = explode(':', trim(fgets($pipes[1])));
+
+        try {
+            $names = function (?int $readTimeout) use ($host, $port): array {
+                $api = new RouterosAPI;
+                [$api->timeout, $api->read_timeout] = [1, $readTimeout];
+                $this->assertTrue($api->connect($host, 'a', 'b', (int) $port));
+
+                return array_column((new MikrotikConnection($api))->comm('/ppp/profile/print'), 'name');
+            };
+            $this->assertSame(['PAKET-A'], $names(4));
+            $this->expectException(MikrotikException::class);
+            $names(null);
+        } finally {
+            proc_terminate($process);
+        }
+    }
 }

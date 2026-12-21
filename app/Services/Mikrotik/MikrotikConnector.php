@@ -18,6 +18,8 @@ class MikrotikConnector
         $api = new RouterosAPI;
         $api->debug = false;
         $api->timeout = 3;
+        // Router mati ketahuan dalam 3 detik; yang hidup tapi jalurnya kehilangan paket (tunnel) boleh menjawab lebih lama.
+        $api->read_timeout = 8;
         $api->attempts = 1;
         $api->delay = 0;
 

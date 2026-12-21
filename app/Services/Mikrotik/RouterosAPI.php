@@ -20,6 +20,8 @@ class RouterosAPI
 
     public $timeout = 2;     //  Connection attempt timeout and data read timeout (cepat & tidak lag)
 
+    public $read_timeout = null; //  Batas tunggu jawaban setelah tersambung; null = sama dengan $timeout
+
     public $attempts = 1;     //  Connection attempt count (1 kali agar tidak menunggu 30 detik jika offline)
 
     public $delay = 0;     //  Delay between connection attempts in seconds
@@ -98,8 +100,9 @@ class RouterosAPI
             $this->debug('Connection attempt #'.$ATTEMPT.' to '.$PROTOCOL.$ip.':'.$this->port.'...');
             $this->socket = @stream_socket_client($PROTOCOL.$ip.':'.$this->port, $this->error_no, $this->error_str, $this->timeout, STREAM_CLIENT_CONNECT, $context);
             if ($this->socket) {
-                $sec = (int) floor($this->timeout);
-                $usec = (int) round(($this->timeout - $sec) * 1000000);
+                $readTimeout = $this->read_timeout ?? $this->timeout;
+                $sec = (int) floor($readTimeout);
+                $usec = (int) round(($readTimeout - $sec) * 1000000);
                 @stream_set_timeout($this->socket, $sec, $usec);
                 $this->write('/login', false);
                 $this->write('=name='.$login, false);
