@@ -15,6 +15,10 @@ class MikrotikConnection
     public function comm(string $command, array $args = []): array
     {
         $result = $this->api->comm($command, $args);
+        // Waktu habis di tengah jalan bukan "daftar kosong": tanpa ini profil/sesi/binding dikira tidak ada.
+        if (! $this->api->connected) {
+            throw new MikrotikException("MikroTik tidak menjawab perintah {$command} (waktu habis). Coba lagi.");
+        }
 
         if (is_array($result) && isset($result['!trap'])) {
             throw new MikrotikException($result['!trap'][0]['message'] ?? "Perintah {$command} ditolak router.");
@@ -60,11 +64,5 @@ class MikrotikConnection
         foreach ($this->comm('/ppp/active/print', ['?name' => $username]) as $session) {
             $this->comm('/ppp/active/remove', ['.id' => $session['.id']]);
         }
-    }
-
-    /** @return list<string> */
-    public function pppProfiles(): array
-    {
-        return array_values(array_filter(array_column($this->comm('/ppp/profile/print', ['.proplist' => 'name']), 'name')));
     }
 }

@@ -6,7 +6,10 @@
         <h1 class="page-title"><i class="bi bi-box me-2 text-primary"></i>Paket / Profil PPPoE</h1>
         <p class="page-subtitle">Daftar profil PPPoE yang ada langsung di dalam router MikroTik Anda.</p>
     </div>
+    <div class="d-flex flex-wrap gap-2">
+    <a href="{{ route('pppoe-profiles.template') }}" class="btn btn-outline-primary"><i class="bi bi-magic me-1"></i> Template semua router</a>
     <a href="{{ $router ? route('pppoe-profiles.form', ['router_id' => $router->id]) : '#' }}" class="btn btn-primary {{ $router ? '' : 'disabled' }}"><i class="bi bi-plus-circle me-1"></i> Tambah Profil ke MikroTik</a>
+    </div>
 </div>
 @endsection
 @section('content')

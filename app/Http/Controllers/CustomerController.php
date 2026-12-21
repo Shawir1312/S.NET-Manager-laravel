@@ -11,14 +11,13 @@ use App\Models\PppoeCustomer;
 use App\Models\PppoePayment;
 use App\Models\Router;
 use App\Models\WaTemplate;
-use App\Services\Mikrotik\MikrotikConnection;
-use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Mikrotik\MikrotikException;
 use App\Services\Network\NetworkCapacity;
 use App\Services\Pppoe\CustomerLiveStatus;
 use App\Services\Pppoe\CustomerOntProvisioner;
 use App\Services\Pppoe\CustomerService;
 use App\Services\Pppoe\OntWifiService;
+use App\Services\Pppoe\PppProfileTemplate;
 use App\Services\Provisioning\ProvisioningException;
 use App\Services\Provisioning\ProvisioningService;
 use App\Services\Radius\RadiusSync;
@@ -27,6 +26,7 @@ use App\Services\WhatsApp\DefaultTemplates;
 use App\Services\WhatsApp\WhatsAppGateway;
 use App\Support\SerialNumber;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -199,7 +199,25 @@ class CustomerController extends Controller
             'customer' => new PppoeCustomer(['router_id' => $router?->id, 'due_day' => 1, 'status' => 'active', 'ont_vlan' => null,
                 'ont_sn' => SerialNumber::normalize((string) $request->query('sn'))]),
             'suggestedPassword' => CustomerService::randomPassword(),
-        ] + $this->formOptions($router));
+        ] + $this->formOptions());
+    }
+
+    /** GET paket PPPoE satu router untuk form pelanggan (dipanggil ulang tiap router diganti). */
+    public function profiles(Request $request, PppProfileTemplate $template): JsonResponse
+    {
+        Gate::authorize('operate');
+        $router = Router::findOrFail($request->integer('router_id'));
+        $prices = PppoeCustomer::where('router_id', $router->id)->where('monthly_price', '>', 0)->oldest('updated_at')->pluck('monthly_price', 'profile');
+        $error = null;
+        try {
+            $packages = $template->packages($router);
+        } catch (MikrotikException $e) {
+            // Router tidak menjawab: paket yang sudah dipakai pelanggan router ini tetap bisa dipilih.
+            $error = $e->getMessage();
+            $packages = PppoeCustomer::where('router_id', $router->id)->where('profile', '!=', '')->distinct()->orderBy('profile')->pluck('profile')->map(fn ($p) => ['name' => $p, 'rate' => ''])->all();
+        }
+
+        return response()->json(['error' => $error, 'packages' => array_map(fn (array $p) => $p + ['price' => $prices[$p['name']] ?? null], $packages)]);
     }
 
     public function store(Request $request): RedirectResponse
@@ -237,7 +255,7 @@ class CustomerController extends Controller
     {
         Gate::authorize('operate');
 
-        return view('customers.form', ['customer' => $customer, 'suggestedPassword' => null] + $this->formOptions($customer->router));
+        return view('customers.form', ['customer' => $customer, 'suggestedPassword' => null] + $this->formOptions());
     }
 
     public function update(Request $request, PppoeCustomer $customer): RedirectResponse
@@ -327,17 +345,10 @@ class CustomerController extends Controller
     }
 
     /** @return array<string, mixed> */
-    private function formOptions(?Router $router): array
+    private function formOptions(): array
     {
-        $profiles = PppoeCustomer::where('profile', '!=', '')->distinct()->orderBy('profile')->pluck('profile')->all();
-        if ($router) {
-            $live = rescue(fn () => app(MikrotikConnector::class)->with($router, fn (MikrotikConnection $api) => $api->pppProfiles()), [], report: false);
-            $profiles = array_values(array_unique([...$live, ...$profiles]));
-        }
-
         return [
             'routers' => Router::orderBy('name')->get(['id', 'name']),
-            'profiles' => $profiles,
             'templates' => ConfigurationTemplate::orderBy('name')->get(['id', 'name', 'service_type', 'is_default', 'payload']),
             'odps' => Odp::orderBy('name')->get(['id', 'name', 'router_id']),
         ];

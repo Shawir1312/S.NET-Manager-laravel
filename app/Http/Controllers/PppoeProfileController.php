@@ -6,6 +6,7 @@ use App\Models\Router;
 use App\Services\Mikrotik\MikrotikConnection;
 use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Mikrotik\MikrotikException;
+use App\Services\Pppoe\PppProfileTemplate;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -86,6 +87,28 @@ class PppoeProfileController extends Controller
         }
 
         return redirect()->route('pppoe-profiles.index', ['router_id' => $router->id])->with('status', "Profil {$d['name']} disimpan ke {$router->name}.");
+    }
+
+    /** Template paket yang sama untuk semua router + profil isolir. */
+    public function template(PppProfileTemplate $template): View
+    {
+        Gate::authorize('manage-settings');
+
+        return view('pppoe.profile-template', $template->overview() + ['isolir' => $template->isolirName()]);
+    }
+
+    public function installTemplate(Request $request, PppProfileTemplate $template): RedirectResponse
+    {
+        Gate::authorize('manage-settings');
+        // Baris kosong di form diabaikan.
+        $request->merge(['packages' => array_values(array_filter((array) $request->input('packages'), fn ($p) => is_array($p) && filled($p['name'] ?? null)))]);
+        $d = $request->validate([
+            'packages' => ['array', 'max:30'],
+            'packages.*.name' => ['required', 'string', 'max:64', 'regex:/^[A-Za-z0-9_.\- ]+$/', 'distinct', 'not_in:default,default-encryption,'.$template->isolirName()],
+            'packages.*.rate' => ['nullable', 'string', 'max:64', 'regex:/^[0-9kKmMgG\/ ]*$/'],
+        ], [], ['packages.*.name' => 'nama paket', 'packages.*.rate' => 'kecepatan']);
+
+        return back()->with('template_results', $template->install(array_map(fn (array $p) => ['name' => trim($p['name']), 'rate' => trim((string) ($p['rate'] ?? ''))], $d['packages'] ?? [])));
     }
 
     public function destroy(Request $request): RedirectResponse

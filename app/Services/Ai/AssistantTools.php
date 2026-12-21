@@ -13,12 +13,12 @@ use App\Models\Router;
 use App\Models\Voucher;
 use App\Services\Audit\AuditLogger;
 use App\Services\GenieACS\GenieACSService;
-use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Network\NetworkMapData;
 use App\Services\ONT\HotspotOntSetup;
 use App\Services\ONT\OntLookupService;
 use App\Services\Pppoe\BillingService;
 use App\Services\Pppoe\CustomerLiveStatus;
+use App\Services\Pppoe\PppProfileTemplate;
 use App\Services\Settings\SnetSettings;
 use App\Services\WhatsApp\WaServiceClient;
 use App\Support\SerialNumber;
@@ -782,12 +782,7 @@ class AssistantTools
     /** @return list<string>|null profil PPP di MikroTik (tanpa default-encryption & profil isolir); null bila router tidak bisa dihubungi */
     private function profilesOf(Router $router): ?array
     {
-        $list = rescue(fn () => app(MikrotikConnector::class)->with($router, fn ($api) => $api->pppProfiles()), null, report: false);
-
-        // Profil isolir (Pengaturan PPPoE) bukan paket jualan.
-        $isolir = app(SnetSettings::class)->get('pppoe', 'isolir_profile', 'isolir');
-
-        return $list === null ? null : array_values(array_diff($list, ['default-encryption', $isolir]));
+        return rescue(fn () => array_column(app(PppProfileTemplate::class)->packages($router), 'name'), null, report: false);
     }
 
     /** Nama paket persis seperti di MikroTik (cocok tanpa beda huruf besar/kecil & spasi), atau null. */

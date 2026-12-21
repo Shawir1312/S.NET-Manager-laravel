@@ -296,7 +296,7 @@ class CustomerTest extends TestCase
         $this->actingAs(User::factory()->viewer()->create())->get('/customers')->assertForbidden();
 
         $this->actingAs($this->operator)->get('/customers')->assertOk()->assertSee($c->full_name);
-        $this->actingAs($this->operator)->get('/customers/create')->assertOk()->assertSee('10Mbps');
+        $this->actingAs($this->operator)->get('/customers/create')->assertOk();
         $this->actingAs($this->operator)->get("/customers/{$c->id}")->assertOk()->assertSee('Config ONT');
         $this->actingAs($this->operator)->get("/auto-config?customer={$c->id}&service=pppoe")->assertOk()->assertSee($c->pppoe_username);
     }

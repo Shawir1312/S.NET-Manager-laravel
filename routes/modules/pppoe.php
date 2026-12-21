@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Route;
 Route::post('/customers/sync-mikrotik', [CustomerController::class, 'syncFromMikrotik'])->middleware('throttle:6,1')->name('customers.sync');
 // Satu pintu tambah pelanggan: scan/isi SN lalu pilih Rumahan (PPPoE) atau Hotspot saja.
 Route::get('/tambah-pelanggan', [CustomerController::class, 'add'])->name('customers.add');
+Route::get('/customers/profiles', [CustomerController::class, 'profiles'])->middleware('throttle:60,1')->name('customers.profiles');
 Route::resource('customers', CustomerController::class);
 Route::post('/customers/{customer}/wifi', [CustomerController::class, 'quickWifi'])->middleware('throttle:10,1')->name('customers.wifi');
 Route::post('/customers/{customer}/portal', [CustomerController::class, 'quickPortal'])->name('customers.portal');
@@ -25,6 +26,8 @@ Route::post('/payments/{payment}/send-wa', [PaymentController::class, 'sendRecei
 Route::delete('/payments/{payment}', [PaymentController::class, 'destroy'])->name('payments.destroy');
 
 Route::get('/pppoe-profiles', [PppoeProfileController::class, 'index'])->name('pppoe-profiles.index');
+Route::get('/pppoe-profiles/template', [PppoeProfileController::class, 'template'])->name('pppoe-profiles.template');
+Route::post('/pppoe-profiles/template', [PppoeProfileController::class, 'installTemplate'])->middleware('throttle:6,1')->name('pppoe-profiles.template.install');
 Route::get('/pppoe-profiles/form', [PppoeProfileController::class, 'form'])->name('pppoe-profiles.form');
 Route::post('/pppoe-profiles', [PppoeProfileController::class, 'store'])->name('pppoe-profiles.store');
 Route::delete('/pppoe-profiles', [PppoeProfileController::class, 'destroy'])->name('pppoe-profiles.destroy');

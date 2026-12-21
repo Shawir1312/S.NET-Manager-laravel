@@ -27,8 +27,9 @@
 
         <div class="col-lg-6">
             <div class="card h-100"><div class="card-header"><i class="bi bi-speedometer"></i> Paket & tagihan</div><div class="card-body row g-3">
-                <div class="col-12"><label class="form-label">Profil PPPoE *</label><input class="form-control" name="profile" list="profileList" value="{{ old('profile', $customer->profile) }}" required>
-                    <datalist id="profileList">@foreach ($profiles as $p)<option value="{{ $p }}">@endforeach</datalist></div>
+                <div class="col-12"><label class="form-label" for="profile">Profil PPPoE *</label>
+                    <select class="form-select" name="profile" id="profile" data-current="{{ old('profile', $customer->profile) }}" required><option value="">Mengambil paket dari MikroTik…</option></select>
+                    <div class="small mt-1" id="profileInfo" aria-live="polite"></div></div>
                 <div class="col-md-6"><label class="form-label">Harga bulanan (Rp)</label><input class="form-control" type="number" min="0" name="monthly_price" id="price" value="{{ old('monthly_price', $customer->monthly_price) }}"></div>
                 <div class="col-md-6"><label class="form-label">Jatuh tempo (tgl) *</label><input class="form-control" type="number" min="1" max="28" name="due_day" value="{{ old('due_day', $customer->due_day) }}" required></div>
                 <div class="col-12"><div class="form-check form-switch"><input type="hidden" name="is_free" value="0"><input class="form-check-input" type="checkbox" role="switch" name="is_free" value="1" id="isFree" @checked(old('is_free', $customer->is_free))><label class="form-check-label" for="isFree">Pelanggan gratis (tanpa tagihan)</label></div></div>
@@ -111,6 +112,40 @@
     // ODP hanya dari router/cabang yang dipilih.
     const syncOdp = () => { const r = $('routerId').value; $('odpId').querySelectorAll('option[data-router]').forEach(o => { o.hidden = o.dataset.router !== r; if (o.hidden && o.selected) $('odpId').value = ''; }); };
     $('routerId').addEventListener('change', syncOdp); syncOdp();
+    // Paket diambil dari MikroTik router yang dipilih, diambil ulang tiap router diganti.
+    const profile = $('profile'), info = $('profileInfo');
+    let packages = [], profileSeq = 0;
+    async function loadProfiles() {
+        const seq = ++profileSeq, current = profile.value || profile.dataset.current;
+        profile.disabled = true; info.textContent = '';
+        profile.replaceChildren(new Option('Mengambil paket dari MikroTik…', ''));
+        try {
+            const r = await fetch(@json(route('customers.profiles')) + '?router_id=' + encodeURIComponent($('routerId').value), { headers: { Accept: 'application/json' } });
+            if (!r.ok) throw new Error('server menjawab ' + r.status);
+            const d = await r.json();
+            if (seq !== profileSeq) return;
+            packages = d.packages;
+            showInfo(d.error ? d.error + ' Yang tampil hanya paket yang sudah dipakai pelanggan router ini.' : packages.length ? '' : 'Belum ada paket di MikroTik ini.', !d.error && !packages.length);
+        } catch (e) { if (seq !== profileSeq) return; packages = []; showInfo('Gagal mengambil paket: ' + e.message + '.'); }
+        profile.replaceChildren(new Option(packages.length ? 'Pilih paket' : 'Tidak ada paket', ''), ...packages.map(p => new Option(p.name + (p.rate ? ' (' + p.rate.split(' ')[0] + ')' : ''), p.name)));
+        if (packages.some(p => p.name === current)) profile.value = current;
+        else if (isEdit && current) { profile.add(new Option(current + ' (tidak ada di MikroTik ini)', current)); profile.value = current; }
+        else { const real = packages.filter(p => p.name !== 'default'); if (real.length === 1) profile.value = real[0].name; }
+        profile.disabled = false; fillPrice();
+    }
+    function showInfo(text, suggestTemplate) {
+        info.className = 'small mt-1 text-danger'; info.textContent = text;
+        if (!text) return;
+        const retry = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn-link btn-sm p-0 ms-1 align-baseline', textContent: 'Coba lagi', onclick: loadProfiles });
+        info.append(retry);
+        @can('manage-settings')if (suggestTemplate) info.append(' atau ', Object.assign(document.createElement('a'), { href: @json(route('pppoe-profiles.template')), textContent: 'pasang template paket' }));@endcan
+    }
+    // Harga mengikuti pelanggan lain dengan paket yang sama, selama belum diisi sendiri.
+    if (price.value) price.dataset.touched = '1';
+    const fillPrice = () => { if (!isEdit && !price.readOnly && !price.dataset.touched) price.value = packages.find(x => x.name === profile.value)?.price ?? ''; };
+    price.addEventListener('input', () => { price.dataset.touched = '1'; });
+    profile.addEventListener('change', fillPrice);
+    $('routerId').addEventListener('change', loadProfiles); loadProfiles();
     $('btnRandom').addEventListener('click', () => { $('pppoePass').value = String(Math.floor(10000000 + Math.random() * 90000000)); });
     if (!isEdit) {
         // Username otomatis dari nama, sama seperti S.NET lama: "budisantoso@snet".

@@ -352,9 +352,9 @@ class WhatsAppAssistantTest extends TestCase
 
         // Paket diambil langsung dari MikroTik (bukan dari pelanggan yang sudah ada).
         $pk = app(AssistantTools::class)->call('daftar_router_dan_paket', [], ['group' => self::GROUP, 'sender' => '1']);
-        $this->assertSame(['default', '10Mbps'], $pk['router'][0]['paket_pppoe'], 'profil isolir tidak ditawarkan');
+        $this->assertSame(['10Mbps', 'default'], $pk['router'][0]['paket_pppoe'], 'profil isolir tidak ditawarkan');
         $bad = app(AssistantTools::class)->call('usul_tambah_pelanggan', ['nama' => 'Andi', 'paket' => '50Mbps', 'harga' => 1], ['group' => self::GROUP, 'sender' => '1']);
-        $this->assertSame('Paket "50Mbps" tidak ada di MikroTik MT-PUSAT. Paket tersedia: default, 10Mbps.', $bad['error']);
+        $this->assertSame('Paket "50Mbps" tidak ada di MikroTik MT-PUSAT. Paket tersedia: 10Mbps, default.', $bad['error']);
         // Router tidak terhubung: paket tidak bisa dicek → usulan ditolak, bukan menerima paket karangan.
         $fake->offline = true;
         $down = app(AssistantTools::class)->call('usul_tambah_pelanggan', ['nama' => 'Andi', 'paket' => '10Mbps', 'harga' => 1], ['group' => self::GROUP, 'sender' => '1']);
