@@ -16,6 +16,13 @@ return [
     // tunggu ONT inform berikutnya selama ini (sedikit di atas periodic inform FiberHome 100 dtk). 0 = langsung gagal.
     'online_wait_seconds' => (int) env('ONT_ONLINE_WAIT', 130),
 
+    // Setiap push settingan: ONT direset pabrik dulu, ditunggu kembali ke GenieACS, didiamkan, baru settingan dikirim.
+    // Syarat: alamat ACS tetap ada setelah reset (dari OLT/DHCP/bawaan firmware). false = push tanpa reset.
+    'reset_before_push' => (bool) env('ONT_RESET_BEFORE_PUSH', true),
+    // Jeda setelah ONT kembali online, dan batas menunggu ONT kembali (detik).
+    'reset_settle_seconds' => (int) env('ONT_RESET_SETTLE', 180),
+    'reset_return_seconds' => (int) env('ONT_RESET_RETURN', 900),
+
     // Ambang "inform terakhir baru-baru ini" untuk statistik dashboard (indikasi, bukan bukti online).
     'online_threshold_seconds' => (int) env('ONT_ONLINE_THRESHOLD', 300),
 

@@ -381,6 +381,12 @@ class GenieACSService
         return $this->createProvisioningTask($deviceId, ['name' => 'deleteObject', 'objectName' => $objectName], $timeoutSeconds);
     }
 
+    /** Kembalikan ONT ke setelan pabrik (ONT lalu restart sendiri). */
+    public function factoryReset(string $deviceId): array
+    {
+        return $this->createProvisioningTask($deviceId, ['name' => 'factoryReset']);
+    }
+
     public function deleteTask(string $taskId): void
     {
         try {

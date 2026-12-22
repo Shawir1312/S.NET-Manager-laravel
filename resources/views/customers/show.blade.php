@@ -63,7 +63,7 @@
                 @can('configure-ont')
                 <div class="col-lg-7">
                     <div class="card h-100"><div class="card-header">Konfigurasi</div><div class="card-body">
-                        <form method="POST" action="{{ route('customers.push-ont', $customer) }}" class="row g-2">
+                        <form method="POST" action="{{ route('customers.push-ont', $customer) }}" class="row g-2" @if (config('ontconfig.reset_before_push')) onsubmit="return confirm(event.submitter?.value === 'bridge' ? 'ONT direset pabrik dulu. PPPoE dan WiFi yang sekarang ada di ONT ikut TERHAPUS dan hanya Hotspot yang dipasang. Lanjutkan?' : 'ONT direset pabrik dulu, internet pelanggan mati beberapa menit, lalu settingan dipasang ulang. Lanjutkan?')" @endif>
                             @csrf
                             <div class="col-md-6"><label class="form-label small">Template PPPoE</label><select class="form-select form-select-sm" name="pppoe_template_id"><option value="">Template default</option>
                                 @foreach ($templates->where('service_type', \App\Enums\ServiceType::Pppoe) as $t)<option value="{{ $t->id }}">{{ $t->name }}{{ filled($t->payload['hotspot'] ?? null) ? ' + Hotspot' : '' }}</option>@endforeach</select></div>
@@ -73,6 +73,7 @@
                                 <button class="btn btn-primary btn-sm" name="service" value="pppoe"><i class="bi bi-lightning"></i> Push PPPoE (+ Hotspot dari template)</button>
                                 <button class="btn btn-outline-primary btn-sm" name="service" value="bridge"><i class="bi bi-wifi"></i> Push Hotspot saja</button>
                             </div>
+                            @if (config('ontconfig.reset_before_push'))<div class="col-12 small text-warning-emphasis"><i class="bi bi-exclamation-triangle me-1"></i>Setiap push mereset ONT ke setelan pabrik dulu, menunggu ONT kembali online (biasanya beberapa menit), baru settingan dipasang. "Hotspot saja" juga menghapus PPPoE di ONT.</div>@endif
                         </form>
                         <hr>
                         <div class="small text-body-secondary mb-2">Config manual (wizard lengkap: pilih WAN lama/baru, SSID, binding, preview):</div>

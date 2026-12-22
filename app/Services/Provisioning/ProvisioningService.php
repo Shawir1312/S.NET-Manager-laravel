@@ -24,7 +24,7 @@ use Illuminate\Contracts\Container\Container;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Mesin provisioning: validasi -> backup -> AddObject -> SetParameterValues ->
+ * Mesin provisioning: validasi -> reset pabrik & tunggu ONT kembali -> backup -> AddObject -> SetParameterValues ->
  * pantau task -> baca ulang -> verifikasi -> simpan log. Juga rollback.
  */
 class ProvisioningService
@@ -201,17 +201,31 @@ class ProvisioningService
         return $job;
     }
 
-    /** Dijalankan oleh queue worker. */
-    public function execute(ConfigurationJob $job): void
+    /**
+     * Dijalankan oleh queue worker. $reset = tahap reset pabrik dari pemanggilan sebelumnya (null = awal job).
+     *
+     * @param  array{sent_at: string, boots: list<?string>, back: bool}|null  $reset
+     */
+    public function execute(ConfigurationJob $job, ?array $reset = null): void
     {
-        if ($job->status->isFinal() || $job->status !== JobStatus::Pending) {
+        if ($job->status !== ($reset === null ? JobStatus::Pending : JobStatus::Processing)) {
             return;
         }
-        $job->update(['status' => JobStatus::Processing, 'started_at' => now()]);
+        if ($reset === null) {
+            $job->update(['status' => JobStatus::Processing, 'started_at' => now()]);
+        }
 
         try {
             $req = ConfigurationRequest::fromArray($job->request_payload);
-            $job->is_simulation ? $this->executeSimulation($job, $req) : $this->executeProduction($job, $req);
+            if ($job->is_simulation) {
+                $this->executeSimulation($job, $req);
+            } elseif (! $req->resetFirst) {
+                $this->executeProduction($job, $req);
+            } elseif ($reset === null) {
+                $this->factoryReset($job, $req);
+            } elseif ($this->backFromReset($job, $reset)) {
+                $this->executeProduction($job, $req->afterReset(), true);
+            }
         } catch (ProvisioningException $e) {
             $this->finish($job, JobStatus::Failed, $e->getMessage(), $e->errorCode);
         } catch (GenieACSException $e) {
@@ -220,8 +234,8 @@ class ProvisioningService
             report($e);
             $this->finish($job, JobStatus::Failed, 'Terjadi kesalahan internal saat provisioning. Detail tercatat di log server.', 'INTERNAL_ERROR');
         } finally {
-            // Hapus password dari payload setelah selesai (tidak diperlukan lagi).
-            if (isset($req)) {
+            // Hapus password dari payload setelah selesai; selama menunggu ONT kembali dari reset masih diperlukan.
+            if (isset($req) && $job->status->isFinal()) {
                 $job->forceFill(['request_payload' => $req->withoutSecrets()])->save();
             }
         }
@@ -235,6 +249,9 @@ class ProvisioningService
         }
 
         $this->recordBackups($job, $p['ctx'], $p['plan']->allValues());
+        if ($req->resetFirst) {
+            $this->history($job, 'simulated_reset', 'info', 'SIMULASI: Reset pabrik ONT, tunggu kembali online, lalu kirim settingan.');
+        }
         foreach ($p['plan']->toArray()['steps'] as $step) {
             $this->history($job, 'simulated_'.$step['type'], 'info', 'SIMULASI: '.$step['description'], $step);
         }
@@ -245,15 +262,76 @@ class ProvisioningService
         $this->finish($job, JobStatus::Success, 'Simulasi selesai. Tidak ada konfigurasi yang dikirim ke ONT.');
     }
 
-    private function executeProduction(ConfigurationJob $job, ConfigurationRequest $req): void
+    /** Tahap 1 push: pastikan settingan pasti bisa dipasang, baru reset pabrik ONT. */
+    private function factoryReset(ConfigurationJob $job, ConfigurationRequest $req): void
     {
-        $device = $job->device;
-        $acs = $this->acs($device);
-        $id = $device->genieacs_id;
+        $acs = $this->acs($job->device);
+        $id = $job->device->genieacs_id;
+        $this->requireOnline($job, $acs, $id);
 
-        // 1. ONT harus online SEKARANG
+        $p = $this->prepare($job->device, $req);
+        if ($p['plan']->hasErrors() || $p['blockers'] !== []) {
+            throw new ProvisioningException('ONT tidak direset, settingan ditolak: '.implode(' ', [...$p['plan']->errors, ...$p['blockers']]), 'VALIDATION_FAILED');
+        }
+
+        $reset = ['sent_at' => now()->toIso8601String(), 'boots' => $this->lastBoots($acs, $id), 'back' => false];
+        $r = $acs->factoryReset($id);
+        // ONT yang langsung mati tanpa menjawab tampak seperti gagal, padahal reset sudah jalan: cek waktu nyalanya.
+        if ($r['state'] !== 'done' && $this->lastBoots($acs, $id) === $reset['boots']) {
+            $this->assertTask($job, $r, 'RESET_FAILED', 'Reset pabrik ONT');
+        }
+        $this->history($job, 'reset', 'success', 'ONT direset pabrik (settingan lama terhapus dan tidak bisa dikembalikan lewat rollback). Menunggu ONT menyala dan online lagi…');
+        RunProvisioningJob::dispatch($job->id, $reset)->delay(now()->addSeconds(30));
+    }
+
+    /**
+     * Tahap 2 push: tunggu ONT kembali ke GenieACS lalu diamkan beberapa menit. Menunggu lewat antrean, bukan sleep,
+     * agar push ONT lain tetap jalan. True = siap dikirimi settingan.
+     *
+     * @param  array{sent_at: string, boots: list<?string>, back: bool}  $reset
+     */
+    private function backFromReset(ConfigurationJob $job, array $reset): bool
+    {
+        if ($reset['back']) {
+            return true;
+        }
+        $acs = $this->acs($job->device);
+        // GenieACS yang sesaat tidak bisa dihubungi tidak boleh menggagalkan job: ONT sudah kosong, jadi cek lagi nanti.
+        $id = $job->device->genieacs_id;
+        $boots = rescue(fn () => $this->lastBoots($acs, $id), $reset['boots'], report: false);
+        $limit = (int) config('ontconfig.reset_return_seconds');
+        $expired = now()->diffInSeconds($reset['sent_at'], true) >= $limit;
+        // Tidak semua ONT melaporkan event BOOT/BOOTSTRAP: di batas waktu, inform yang masih baru berarti ONT sudah kembali.
+        $informing = $expired && rescue(fn () => $acs->getDeviceLastInform($id)?->gte(now()->subMinutes(5)), false, report: false);
+        if ($boots !== $reset['boots'] || $informing) {
+            $settle = (int) config('ontconfig.reset_settle_seconds');
+            $this->history($job, 'reset_back', 'success', 'ONT sudah online lagi setelah reset. Menunggu '.round($settle / 60, 1).' menit sampai stabil sebelum settingan dikirim…');
+            RunProvisioningJob::dispatch($job->id, ['back' => true] + $reset)->delay(now()->addSeconds($settle));
+
+            return false;
+        }
+        if ($expired) {
+            throw new ProvisioningException('ONT sudah direset tetapi belum kembali ke GenieACS setelah '.round($limit / 60).' menit, jadi settingan BELUM terpasang. '
+                .'Cek listrik, kabel fiber, dan alamat ACS (TR-069) di ONT, lalu push ulang.', 'RESET_TIMEOUT');
+        }
+        RunProvisioningJob::dispatch($job->id, $reset)->delay(now()->addSeconds(15));
+
+        return false;
+    }
+
+    /** Waktu ONT terakhir menyala menurut GenieACS; berubah = ONT sudah restart. @return list<?string> */
+    private function lastBoots(GenieACSService $acs, string $id): array
+    {
+        $doc = $acs->getDeviceDetails($id)->raw();
+
+        return [$doc['_lastBootstrap'] ?? null, $doc['_lastBoot'] ?? null];
+    }
+
+    /** ONT harus online SEKARANG; $patience memperpanjang waktu tunggu inform berikutnya. */
+    private function requireOnline(ConfigurationJob $job, GenieACSService $acs, string $id, int $patience = 1): void
+    {
         $online = $acs->getDeviceConnectionStatus($id);
-        if (! $online['online'] && ($wait = (int) config('ontconfig.online_wait_seconds')) > 0) {
+        if (! $online['online'] && ($wait = $patience * (int) config('ontconfig.online_wait_seconds')) > 0) {
             // Connection Request sering tidak sampai lewat VPN/WireGuard/NAT: tunggu ONT inform berikutnya.
             $this->history($job, 'online_wait', 'warning', "ONT belum merespons Connection Request. Menunggu ONT inform berikutnya (maks {$wait} detik)…");
             $online = $acs->getDeviceConnectionStatus($id, waitSeconds: $wait);
@@ -262,6 +340,25 @@ class ProvisioningService
             throw new ProvisioningException('ONT offline: '.$online['message'].' Konfigurasi tidak dikirim.', 'DEVICE_OFFLINE');
         }
         $this->history($job, 'online', 'success', 'ONT online, merespons Connection Request.');
+    }
+
+    private function executeProduction(ConfigurationJob $job, ConfigurationRequest $req, bool $afterReset = false): void
+    {
+        $device = $job->device;
+        $acs = $this->acs($device);
+        $id = $device->genieacs_id;
+
+        // 1. ONT harus online SEKARANG (setelah reset jeda inform bawaan pabrik bisa lebih lama)
+        $this->requireOnline($job, $acs, $id, $afterReset ? 3 : 1);
+        if ($afterReset) {
+            // Data GenieACS masih berisi settingan sebelum reset: baca ulang semuanya dari ONT.
+            foreach (['DeviceInfo', 'WANDevice', 'LANDevice'] as $object) {
+                $r = $acs->createProvisioningTask($id, ['name' => 'refreshObject', 'objectName' => "InternetGatewayDevice.{$object}"]);
+                if ($r['state'] !== 'done') {
+                    $this->history($job, 'reset_refresh', 'warning', "{$object} belum berhasil dibaca ulang setelah reset.");
+                }
+            }
+        }
 
         // 2. Baca ulang objek yang akan diubah agar backup memakai nilai terbaru
         foreach ($this->objectsToRefresh($req, $job->device->genieacs_id) as $object) {

@@ -67,6 +67,11 @@ abstract class AbstractDriver implements ONTInterface
         }
 
         $wans = $this->getWANConnections($ctx);
+        if ($req->resetFirst) {
+            // WAN lama akan hilang oleh reset, jadi tidak dihitung bentrok; WAN manajemen TR-069 kembali sendiri.
+            $wans = array_values(array_filter($wans, WANValidator::isManagementWan(...)));
+            $plan->warn('ONT direset pabrik dulu: semua settingan lama (WAN, WiFi, binding) dihapus, lalu hanya settingan ini yang dipasang.');
+        }
         $slot = $req->wan['slot'];
         if ($req->serviceType === ServiceType::Pppoe && $slot !== $this->pppoeSlot($ctx)) {
             $plan->error('PPPoE pada model ini harus memakai slot WAN '.strtoupper($this->pppoeSlot($ctx)).' (parameter Username/Password PPPoE hanya tersedia di slot tersebut).');

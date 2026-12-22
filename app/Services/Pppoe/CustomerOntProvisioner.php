@@ -138,7 +138,8 @@ class CustomerOntProvisioner
             if ($errors !== []) {
                 $warnings[] = 'Hotspot tidak diantrekan: '.implode(' ', $errors);
             } else {
-                StartQueuedProvisioning::dispatch($device->id, $input, $user->id, $hotspotTemplate->id)->delay(now()->addSeconds(5));
+                // Reset cukup sekali di job PPPoE; reset lagi akan menghapus PPPoE yang baru dipasang.
+                StartQueuedProvisioning::dispatch($device->id, ['reset_first' => false] + $input, $user->id, $hotspotTemplate->id)->delay(now()->addSeconds(5));
             }
         }
 
