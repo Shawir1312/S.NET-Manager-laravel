@@ -312,17 +312,16 @@ abstract class AbstractDriver implements ONTInterface
                 if ($ssid['password'] === null && in_array($currentBeacon, ['None', 'Basic', ''], true)) {
                     $plan->error("SSID {$n}: saat ini tanpa password, isi password untuk mengaktifkan WPA.");
                 }
-                $values[] = $this->val($ctx, $plan, 'ssid.beacon_type', $vars, $ssid['security']);
-                foreach (['ssid.auth_mode' => 'PSKAuthentication', 'ssid.encryption' => 'AESEncryption'] as $key => $v) {
-                    if ($ctx->hasMapping($key)) {
-                        $values[] = $this->val($ctx, $plan, $key, $vars, $v);
-                    }
-                }
+                // Mode sudah sesuai: pakai ejaan modem itu sendiri dan jangan ubah enkripsi yang sudah terisi.
+                $sameMode = SSIDMapper::securityOf($currentBeacon) === $ssid['security'];
+                $values[] = $this->val($ctx, $plan, 'ssid.beacon_type', $vars, $sameMode ? $currentBeacon : $ssid['security']);
+                $modes = ['ssid.auth_mode' => 'PSKAuthentication', 'ssid.encryption' => 'AESEncryption'];
                 if ($ssid['security'] === 'WPAand11i') {
-                    foreach (['ssid.wpa_auth_mode' => 'PSKAuthentication', 'ssid.wpa_encryption' => 'AESEncryption'] as $key => $v) {
-                        if ($ctx->hasMapping($key)) {
-                            $values[] = $this->val($ctx, $plan, $key, $vars, $v);
-                        }
+                    $modes += ['ssid.wpa_auth_mode' => 'PSKAuthentication', 'ssid.wpa_encryption' => 'AESEncryption'];
+                }
+                foreach ($modes as $key => $v) {
+                    if ($ctx->hasMapping($key) && ! ($sameMode && filled($ctx->read($key, $vars)))) {
+                        $values[] = $this->val($ctx, $plan, $key, $vars, $v);
                     }
                 }
                 if ($ssid['password'] !== null) {
@@ -340,6 +339,33 @@ abstract class AbstractDriver implements ONTInterface
             }
 
             $plan->setValues($values, "Konfigurasi SSID {$n}");
+
+            if ($ssid['password'] !== null) {
+                $this->otherPassphraseFields($ctx, $plan, $n, $ssid['password']);
+            }
+        }
+    }
+
+    /**
+     * Sebagian modem menyimpan password WPA dan WPA2 di beberapa kolom (terbukti di FiberHome HG6145D2: kolom lain
+     * tetap berisi password lama). Tiap kolom dikirim terpisah dan opsional supaya modem yang menolaknya tetap
+     * menerima password di kolom utama.
+     */
+    private function otherPassphraseFields(DeviceContext $ctx, ProvisioningPlan $plan, int $n, string $password): void
+    {
+        $wlan = $ctx->root().".LANDevice.1.WLANConfiguration.{$n}";
+        $fields = ["{$wlan}.KeyPassphrase"];
+        // PreSharedKey standarnya kunci hex 64 karakter; hanya ditulis bila modem memang mengisinya dengan password biasa.
+        $psk = "{$wlan}.PreSharedKey.1.PreSharedKey";
+        $current = (string) $ctx->tree->value($psk);
+        if ($current !== '' && ! preg_match('/^[0-9a-f]{64}$/i', $current)) {
+            $fields[] = $psk;
+        }
+
+        foreach ($fields as $path) {
+            if ($ctx->tree->has($path) && ($ctx->tree->parameter($path)['writable'] ?? true)) {
+                $plan->setValues([$plan->value($path, $password, 'xsd:string', 'ssid.passphrase', true, true)], "Password WPA/WPA2 SSID {$n}", true);
+            }
         }
     }
 

@@ -7,6 +7,7 @@ use App\Models\PppoeCustomer;
 use App\Services\Audit\AuditLogger;
 use App\Services\GenieACS\GenieACSService;
 use App\Services\ONT\DeviceContext;
+use App\Services\ONT\Mappers\SSIDMapper;
 use App\Services\ONT\ONTDetector;
 use App\Services\ONT\ONTManager;
 use App\Services\Provisioning\ConfigurationRequest;
@@ -42,7 +43,7 @@ class OntWifiService
 
         $req = ConfigurationRequest::fromArray([
             'service_type' => 'pppoe', 'wan' => ['vlan_id' => 1, 'slot' => 'ppp'],
-            'ssids' => array_map(fn ($i) => ['index' => $i, 'ssid_name' => $ssid, 'password' => $password, 'security' => $password ? '11i' : null], $indexes),
+            'ssids' => array_map(fn ($i) => ['index' => $i, 'ssid_name' => $ssid, 'password' => $password, 'security' => $password ? $this->securityFor($ctx, $i) : null], $indexes),
         ]);
         $plan = new ProvisioningPlan;
         $this->manager->driverFor($ctx->detection)->configureSSID($ctx, $req, $plan);
@@ -50,23 +51,41 @@ class OntWifiService
             throw new ProvisioningException(implode(' ', $plan->errors));
         }
 
-        $customer->forceFill(array_filter(['ont_wifi_ssid' => $ssid, 'ont_wifi_pass' => $password]))->save();
-        $this->audit->log('portal.wifi_changed', $customer, ['ssid' => $ssid, 'password_changed' => $password !== null, 'indexes' => $indexes]);
-
-        if (! ProvisioningService::isProduction()) {
-            return 'Mode simulasi: pengaturan WiFi disimpan tapi belum dikirim ke modem.';
-        }
-        $queued = false;
-        foreach ($plan->toArray(redact: false)['steps'] as $step) {
-            $r = $acs->setParameterValues($device->genieacs_id, array_map(fn ($v) => [$v['path'], $v['value'], $v['type']], $step['values']));
-            if ($r['state'] === 'fault') {
-                throw new ProvisioningException('Modem menolak perubahan WiFi.');
+        $missed = [];
+        if (ProvisioningService::isProduction()) {
+            // Kolom utama semua SSID dulu (2.4G & 5G), baru kolom password tambahan.
+            foreach (collect($plan->steps)->sortBy(fn ($s) => $s['optional'] ?? false) as $step) {
+                $r = $acs->setParameterValues($device->genieacs_id, array_map(fn ($v) => [$v['path'], $v['value'], $v['type']], $step['values']));
+                if ($r['state'] === 'done') {
+                    continue;
+                }
+                if (! ($step['optional'] ?? false)) {
+                    throw new ProvisioningException($r['state'] === 'fault'
+                        ? 'Modem menolak perubahan WiFi.'
+                        : 'Modem tidak menjawab, WiFi belum bisa dipastikan berganti. Pastikan modem menyala lalu coba lagi.');
+                }
+                $missed[] = $step['description'];
+                if ($r['state'] === 'timeout') {
+                    break; // modem berhenti menjawab: kolom berikutnya hanya akan menunggu sia-sia
+                }
             }
-            $queued = $queued || $r['state'] === 'timeout';
         }
 
-        return $queued
-            ? 'Perubahan WiFi dikirim dan akan diterapkan saat modem terhubung ke server (beberapa menit).'
-            : 'WiFi berhasil diperbarui. Perangkat Anda akan terputus sebentar, sambungkan ulang dengan nama/password baru.';
+        $customer->forceFill(array_filter(['ont_wifi_ssid' => $ssid, 'ont_wifi_pass' => $password]))->save();
+        $this->audit->log('portal.wifi_changed', $customer, ['ssid' => $ssid, 'password_changed' => $password !== null, 'indexes' => $indexes, 'missed' => $missed]);
+
+        return match (true) {
+            ! ProvisioningService::isProduction() => 'Mode simulasi: pengaturan WiFi disimpan tapi belum dikirim ke modem.',
+            $missed !== [] => 'WiFi diperbarui, tetapi modem tidak menerima semua kolom password. Bila ada perangkat yang gagal tersambung, ulangi sekali lagi.',
+            default => 'WiFi berhasil diperbarui. Perangkat Anda akan terputus sebentar, sambungkan ulang dengan nama/password baru.',
+        };
+    }
+
+    /** Modem mode WPA atau WPA/WPA2 dipasang campuran supaya perangkat lama tetap bisa masuk; selain itu WPA2. */
+    private function securityFor(DeviceContext $ctx, int $index): string
+    {
+        $beacon = (string) $ctx->read('ssid.beacon_type', ['ssid' => $index]);
+
+        return $beacon === 'WPA' ? 'WPAand11i' : (SSIDMapper::securityOf($beacon) === 'WPAand11i' ? 'WPAand11i' : '11i');
     }
 }

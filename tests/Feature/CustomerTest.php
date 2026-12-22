@@ -15,6 +15,8 @@ use Database\Seeders\TemplateSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\FakeMikrotik;
 use Tests\Support\FakesGenieAcs;
 use Tests\Support\StatefulGenieAcs;
@@ -29,6 +31,8 @@ class CustomerTest extends TestCase
     private User $operator;
 
     private Router $router;
+
+    private PppoeCustomer $customer;
 
     protected function setUp(): void
     {
@@ -299,5 +303,82 @@ class CustomerTest extends TestCase
         $this->actingAs($this->operator)->get('/customers/create')->assertOk();
         $this->actingAs($this->operator)->get("/customers/{$c->id}")->assertOk()->assertSee('Config ONT');
         $this->actingAs($this->operator)->get("/auto-config?customer={$c->id}&service=pppoe")->assertOk()->assertSee($c->pppoe_username);
+    }
+
+    private function wifiModem(string $beaconType): StatefulGenieAcs
+    {
+        config(['ontconfig.provisioning_mode' => 'production']);
+
+        return (new StatefulGenieAcs($this->fiberhomeDoc(['InternetGatewayDevice' => ['LANDevice' => ['1' => ['WLANConfiguration' => ['1' => [
+            'BeaconType' => ['_value' => [$beaconType, 'xsd:string']],
+            'WPAEncryptionModes' => ['_value' => ['TKIPandAESEncryption', 'xsd:string']],
+        ]]]]]])))->fake();
+    }
+
+    private function changeWifi(): TestResponse
+    {
+        $this->customer = PppoeCustomer::factory()->for($this->router)->create(['ont_sn' => 'FHTT9D34CF80', 'ont_wifi_pass' => 'sandilama11']);
+
+        return $this->actingAs($this->operator)->post(route('customers.wifi', $this->customer), ['wifi_ssid' => 'Rumah Budi', 'wifi_pass' => 'sandibaru99', 'push_ont' => 1])->assertRedirect();
+    }
+
+    /** @return array<string, mixed> */
+    private function wlan(StatefulGenieAcs $acs): array
+    {
+        return $acs->doc['InternetGatewayDevice']['LANDevice']['1']['WLANConfiguration']['1'];
+    }
+
+    #[TestWith(['WPA/WPA2', 'WPA/WPA2'])]
+    #[TestWith(['WPAand11i', 'WPAand11i'])]
+    #[TestWith(['WPA', 'WPAand11i'])]
+    #[TestWith(['WPA2', 'WPA2'])]
+    #[TestWith(['11i', '11i'])]
+    public function test_changing_wifi_password_updates_every_password_field_and_keeps_modem_mode(string $before, string $after): void
+    {
+        $acs = $this->wifiModem($before);
+
+        $this->changeWifi()->assertSessionHasNoErrors();
+
+        $wlan = $this->wlan($acs);
+        $this->assertSame($after, $wlan['BeaconType']['_value'][0]);
+        $this->assertSame('sandibaru99', $wlan['PreSharedKey']['1']['KeyPassphrase']['_value'][0]);
+        $this->assertSame('sandibaru99', $wlan['PreSharedKey']['1']['PreSharedKey']['_value'][0]);
+        $this->assertSame('sandibaru99', $wlan['KeyPassphrase']['_value'][0]);
+        $this->assertSame($before === 'WPA' ? 'AESEncryption' : 'TKIPandAESEncryption', $wlan['WPAEncryptionModes']['_value'][0]);
+        $this->assertSame('sandibaru99', $this->customer->fresh()->ont_wifi_pass);
+    }
+
+    public function test_hex_preshared_key_is_not_overwritten_with_plain_password(): void
+    {
+        $acs = $this->wifiModem('WPAand11i');
+        $hex = str_repeat('a1', 32);
+        $acs->doc['InternetGatewayDevice']['LANDevice']['1']['WLANConfiguration']['1']['PreSharedKey']['1']['PreSharedKey']['_value'][0] = $hex;
+
+        $this->changeWifi()->assertSessionHasNoErrors();
+
+        $this->assertSame($hex, $this->wlan($acs)['PreSharedKey']['1']['PreSharedKey']['_value'][0]);
+        $this->assertSame('sandibaru99', $this->wlan($acs)['KeyPassphrase']['_value'][0]);
+    }
+
+    public function test_modem_rejecting_second_password_field_still_gets_the_main_password(): void
+    {
+        $acs = $this->wifiModem('WPA/WPA2');
+        $acs->faultOnPathSuffix = 'WLANConfiguration.1.KeyPassphrase';
+
+        $this->changeWifi()->assertSessionHasNoErrors()
+            ->assertSessionHas('status', fn (string $m) => str_contains($m, 'tidak menerima semua kolom'));
+
+        $this->assertSame('sandibaru99', $this->wlan($acs)['PreSharedKey']['1']['KeyPassphrase']['_value'][0]);
+        $this->assertSame('sandibaru99', $this->wlan($acs)['PreSharedKey']['1']['PreSharedKey']['_value'][0]);
+    }
+
+    public function test_unresponsive_modem_is_reported_as_failed_and_old_password_stays_recorded(): void
+    {
+        $this->wifiModem('WPA/WPA2')->online = false;
+        config(['ontconfig.task_timeout_seconds' => 0]);
+
+        $this->changeWifi()->assertSessionHasErrors('wifi_pass');
+
+        $this->assertSame('sandilama11', $this->customer->fresh()->ont_wifi_pass);
     }
 }

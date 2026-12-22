@@ -7,6 +7,17 @@ final class SSIDMapper
     /** Mode keamanan yang diizinkan (spesifikasi): 11i, WPAand11i, None (open system). */
     public const SECURITY_MODES = ['11i', 'WPAand11i', 'None'];
 
+    /** Mode keamanan dari BeaconType modem; ejaannya beda per merek (FiberHome "WPA/WPA2", CMDC "WPA2"). */
+    public static function securityOf(string $beaconType): ?string
+    {
+        return match ($beaconType) {
+            '11i', 'WPA2' => '11i',
+            'WPAand11i', 'WPA/WPA2' => 'WPAand11i',
+            'None' => 'None',
+            default => null,
+        };
+    }
+
     /** @return list<string> */
     public static function validate(array $ssid): array
     {
