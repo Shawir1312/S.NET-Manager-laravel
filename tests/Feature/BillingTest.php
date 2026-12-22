@@ -67,6 +67,41 @@ class BillingTest extends TestCase
         $this->actingAs($admin)->post('/payments', ['customer_id' => $c->id, 'period' => '2026-11', 'amount' => 150000, 'payment_method' => 'cash'])->assertSessionHasErrors('period');
     }
 
+    public function test_new_customer_is_not_isolated_for_bills_due_before_joining(): void
+    {
+        $this->travelTo('2026-12-22 13:00');
+        $paid = PppoeCustomer::factory()->create(['due_day' => 22, 'created_at' => '2026-12-20 21:30']);
+        $paid->payments()->create(['amount' => 150000, 'payment_method' => 'cash', 'midtrans_status' => 'paid', 'period_month' => 12, 'period_year' => 2026, 'paid_at' => now()]);
+        $dueBeforeJoining = PppoeCustomer::factory()->create(['due_day' => 1, 'created_at' => '2026-12-22 10:00']);
+
+        $this->artisan('snet:auto-isolir')->expectsOutputToContain('Diisolir: 0')->assertSuccessful();
+        $this->assertSame(['active', 'active'], [$paid->fresh()->status, $dueBeforeJoining->fresh()->status]);
+        $this->assertSame([], $this->billing()->unpaidBills($paid), 'tidak ditagih bulan sebelum berlangganan');
+        $this->assertSame([[12, false]], array_map(fn ($b) => [$b['month'], $b['is_arrear']], $this->billing()->unpaidBills($dueBeforeJoining)));
+
+        // Tagihan berikutnya tetap berlaku seperti biasa.
+        $this->assertStringContainsString('1/2027', $this->billing()->overdueReason($dueBeforeJoining, CarbonImmutable::parse('2027-01-10')));
+    }
+
+    public function test_bill_due_on_the_day_of_joining_still_counts(): void
+    {
+        $c = PppoeCustomer::factory()->create(['due_day' => 20, 'created_at' => '2026-12-20 21:30']);
+
+        $this->assertStringContainsString('12/2026', $this->billing()->overdueReason($c, CarbonImmutable::parse('2026-12-24')));
+    }
+
+    public function test_auto_isolir_reopens_its_own_isolation_but_keeps_manual_one(): void
+    {
+        $this->travelTo('2026-12-22');
+        $new = ['due_day' => 1, 'created_at' => '2026-12-21'];
+        $auto = PppoeCustomer::factory()->isolated()->create($new + ['isolated_reason' => 'Auto-isolir: Menunggak tagihan bulan 11/2026']);
+        $manual = PppoeCustomer::factory()->isolated()->create($new + ['isolated_reason' => 'Manual oleh Admin']);
+
+        $this->artisan('snet:auto-isolir')->expectsOutputToContain('Dibuka isolirnya: 1')->assertSuccessful();
+
+        $this->assertSame(['active', 'isolated'], [$auto->fresh()->status, $manual->fresh()->status]);
+    }
+
     public function test_reminders_sent_on_h3_h1_h0_only_when_unpaid(): void
     {
         PppoeCustomer::factory()->create(['due_day' => 23, 'full_name' => 'Tiga']);

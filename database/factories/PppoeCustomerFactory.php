@@ -25,6 +25,7 @@ class PppoeCustomerFactory extends Factory
             'due_day' => 10,
             'status' => 'active',
             'ont_vlan' => 100,
+            'created_at' => now()->subYear(), // pelanggan lama: tagihan bulan lalu berlaku
         ];
     }
 

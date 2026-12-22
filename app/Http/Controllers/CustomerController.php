@@ -13,6 +13,7 @@ use App\Models\Router;
 use App\Models\WaTemplate;
 use App\Services\Mikrotik\MikrotikException;
 use App\Services\Network\NetworkCapacity;
+use App\Services\Pppoe\BillingService;
 use App\Services\Pppoe\CustomerLiveStatus;
 use App\Services\Pppoe\CustomerOntProvisioner;
 use App\Services\Pppoe\CustomerService;
@@ -88,7 +89,8 @@ class CustomerController extends Controller
                 'ontOnline' => $c->ont_sn !== '' ? $ontOnline[$c->ont_sn] ?? null : null,
                 'paid' => $paid,
                 'pending' => $p->where('midtrans_status', 'pending')->count(),
-                'late' => $c->status === 'active' && ! $paid && $month->isSameMonth(now()) && $c->due_day <= $today,
+                'late' => $c->status === 'active' && ! $paid && $month->isSameMonth(now()) && $c->due_day <= $today
+                    && ! BillingService::dueBeforeJoining($c, BillingService::dueDate($c, $month->month, $month->year)),
                 'usage' => $u ? ['dl' => (int) $u->dl, 'ul' => (int) $u->ul, 'total' => (int) $u->dl + (int) $u->ul, 'secs' => (int) $u->secs, 'sessions' => (int) $u->sessions] : null,
             ];
         });

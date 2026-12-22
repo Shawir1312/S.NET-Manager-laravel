@@ -45,6 +45,12 @@ class BillingService
         return $first->setDay(min(max(1, $customer->due_day), $first->daysInMonth));
     }
 
+    /** Jatuh tempo sebelum pelanggan didaftarkan bukan tunggakan: waktu itu ia belum berlangganan. */
+    public static function dueBeforeJoining(PppoeCustomer $customer, CarbonImmutable $due): bool
+    {
+        return $customer->created_at !== null && $due->lt($customer->created_at->copy()->startOfDay());
+    }
+
     /**
      * Tagihan yang belum lunas: bulan lalu (tunggakan) dan bulan ini. Nominal SELALU dari data pelanggan.
      *
@@ -62,9 +68,13 @@ class BillingService
                 continue;
             }
             $due = self::dueDate($customer, $period->month, $period->year);
+            $beforeJoining = self::dueBeforeJoining($customer, $due);
+            if ($beforeJoining && ! $period->isSameMonth($today)) {
+                continue; // bulan ini tetap ditampilkan supaya pelanggan baru bisa membayar
+            }
             $bills[] = [
                 'month' => $period->month, 'year' => $period->year, 'label' => self::MONTHS[$period->month].' '.$period->year,
-                'amount' => (int) $customer->monthly_price, 'due' => $due, 'is_arrear' => $today->gte($due),
+                'amount' => (int) $customer->monthly_price, 'due' => $due, 'is_arrear' => ! $beforeJoining && $today->gte($due),
             ];
         }
 
@@ -82,7 +92,7 @@ class BillingService
 
         foreach ([$today->subMonthNoOverflow(), $today] as $period) {
             $due = self::dueDate($customer, $period->month, $period->year);
-            if ($today->gte($due->addDays($grace)) && ! $this->isPaid($customer, $period->month, $period->year)) {
+            if (! self::dueBeforeJoining($customer, $due) && $today->gte($due->addDays($grace)) && ! $this->isPaid($customer, $period->month, $period->year)) {
                 $late = (int) $due->diffInDays($today);
 
                 return "Auto-isolir: Menunggak tagihan bulan {$period->month}/{$period->year}".($late > 0 ? " (Terlambat {$late} hari)" : ' (Jatuh tempo hari ini)');
@@ -167,7 +177,8 @@ class BillingService
                 }
             });
 
-        PppoeCustomer::where('status', 'isolated')->when($routerIds !== null, fn ($q) => $q->whereIn('router_id', $routerIds))->with('router')->chunkById(200, function ($batch) use ($today, &$reactivated) {
+        // Isolir manual tidak dibuka otomatis: hanya oleh petugas atau saat pelanggan membayar.
+        PppoeCustomer::where('status', 'isolated')->where(fn ($q) => $q->whereNull('isolated_reason')->orWhere('isolated_reason', 'not like', 'Manual%'))->when($routerIds !== null, fn ($q) => $q->whereIn('router_id', $routerIds))->with('router')->chunkById(200, function ($batch) use ($today, &$reactivated) {
             foreach ($batch as $c) {
                 if ($this->overdueReason($c, $today) === null) {
                     $this->reactivate($c);
