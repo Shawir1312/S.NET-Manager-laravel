@@ -14,14 +14,6 @@ class StatefulGenieAcs
 {
     public array $doc;
 
-    /** Isi ONT setelah reset pabrik; null = sama seperti dokumen sekarang. */
-    public ?array $factoryDoc = null;
-
-    /** ONT tidak pernah kembali ke ACS setelah reset. */
-    public bool $lostAfterReset = false;
-
-    private int $resets = 0;
-
     /** @var list<array> */
     public array $tasks = [];
 
@@ -143,12 +135,6 @@ class StatefulGenieAcs
     private function apply(array $task): void
     {
         switch ($task['name']) {
-            case 'factoryReset':
-                $this->doc = array_diff_key($this->factoryDoc ?? $this->doc, ['_tags' => 1]) + $this->doc;
-                if (! $this->lostAfterReset) {
-                    $this->doc['_lastBootstrap'] = now()->addSeconds(++$this->resets)->toIso8601ZuluString();
-                }
-                break;
             case 'addObject':
                 $node = &$this->node($task['objectName']);
                 $ids = array_filter(array_keys($node), 'is_numeric');

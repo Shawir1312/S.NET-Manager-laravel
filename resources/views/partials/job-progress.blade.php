@@ -65,7 +65,7 @@ window.JobProgress = (() => {
             const allFinal = jobs.length > 0 && jobs.every(j => states[j.status_url]?.final);
             if (allFinal && lastFinal === null) lastFinal = Date.now();
             if (!allFinal) lastFinal = null;
-            const expectMore = jobs.length < (opts.expect || 1) && (lastFinal === null || Date.now() - lastFinal < 25000) && Date.now() - started < 3000000;
+            const expectMore = jobs.length < (opts.expect || 1) && (lastFinal === null || Date.now() - lastFinal < 25000) && Date.now() - started < 600000;
             render(jobs, states, allFinal && expectMore);
             if (allFinal && !expectMore) {
                 document.getElementById('jobProgressSpin').style.display = 'none';

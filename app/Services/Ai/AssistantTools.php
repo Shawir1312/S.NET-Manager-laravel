@@ -813,7 +813,7 @@ class AssistantTools
             return ['error' => 'Belum ada template Hotspot. Buat dulu di menu Template ONT.'];
         }
         $d = collect($found)->firstWhere('online', true) ?? $found[0];
-        $summary = "Setting ONT hotspot *{$sn}* ({$d['product']}, ".($d['online'] ? 'online' : 'OFFLINE').")\n• Nama/tag ONT: {$name}\n• Template: {$template->name}\n• ONT direset pabrik dulu: settingan lama di ONT terhapus";
+        $summary = "Setting ONT hotspot *{$sn}* ({$d['product']}, ".($d['online'] ? 'online' : 'OFFLINE').")\n• Nama/tag ONT: {$name}\n• Template: {$template->name}";
 
         $this->flowDone = true;
 
@@ -834,7 +834,7 @@ class AssistantTools
         };
 
         return $error ? ['error' => $error]
-            : $this->propose('push_ont', ['customer_id' => $c->id], "Push ulang konfigurasi ONT {$c->full_name} ({$c->ont_sn}) — PPPoE (+hotspot bila ada di template). ONT direset pabrik dulu, internet pelanggan mati beberapa menit", $ctx);
+            : $this->propose('push_ont', ['customer_id' => $c->id], "Push ulang konfigurasi ONT {$c->full_name} ({$c->ont_sn}) — PPPoE (+hotspot bila ada di template)", $ctx);
     }
 
     /**

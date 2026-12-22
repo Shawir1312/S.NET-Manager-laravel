@@ -42,7 +42,7 @@ Aplikasi manajemen ISP / RT-RW Net berbasis web untuk jaringan **S.NET**: pelang
 
 ### ONT & GenieACS
 - **Monitor ONT**: status online, inform terakhir, redaman RX/TX, dan SSID dari satu atau beberapa server GenieACS, diperbarui otomatis.
-- **Config ONT otomatis & manual** (WAN PPPoE/bridge, VLAN, binding port, SSID) untuk FiberHome, ZTE, dan Huawei, berbasis template. Setiap push mereset ONT ke setelan pabrik dulu dan menunggu ONT kembali online (`ONT_RESET_BEFORE_PUSH=false` untuk mematikan).
+- **Config ONT otomatis & manual** (WAN PPPoE/bridge, VLAN, binding port, SSID) untuk FiberHome, ZTE, dan Huawei, berbasis template.
 - **Setting ONT hotspot** dengan template, plus tag nama pemilik di GenieACS.
 - Setiap konfigurasi dicatat di riwayat (timeline, backup nilai lama, rollback).
 - Tetap jalan bila ACS diakses lewat VPN/WireGuard: ONT yang lambat merespons ditunggu sampai inform berikutnya.

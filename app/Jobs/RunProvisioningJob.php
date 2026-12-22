@@ -17,17 +17,8 @@ class RunProvisioningJob implements ShouldQueue
 
     public int $timeout = 900;
 
-    /**
-     * Tahap reset yang sedang ditunggu (null = belum direset).
-     *
-     * @var array{sent_at: string, boots: list<?string>, back: bool}|null
-     */
-    public ?array $reset = null;
-
-    /** @param  array{sent_at: string, boots: list<?string>, back: bool}|null  $reset */
-    public function __construct(public readonly int $configurationJobId, ?array $reset = null)
+    public function __construct(public readonly int $configurationJobId)
     {
-        $this->reset = $reset;
         $this->onQueue('provisioning');
     }
 
@@ -35,7 +26,7 @@ class RunProvisioningJob implements ShouldQueue
     {
         $job = ConfigurationJob::find($this->configurationJobId);
         if ($job) {
-            $service->execute($job, $this->reset);
+            $service->execute($job);
         }
     }
 

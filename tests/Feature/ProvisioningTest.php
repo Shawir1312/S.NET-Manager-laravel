@@ -2,20 +2,14 @@
 
 namespace Tests\Feature;
 
-use App\Enums\JobStatus;
 use App\Enums\ModelSupportStatus;
-use App\Jobs\RunProvisioningJob;
 use App\Models\ConfigurationJob;
-use App\Models\ConfigurationTemplate;
 use App\Models\OntDevice;
 use App\Models\OntModel;
-use App\Models\PppoeCustomer;
 use App\Models\User;
-use App\Services\Pppoe\CustomerOntProvisioner;
 use Database\Seeders\OntModelSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\Support\FakesGenieAcs;
 use Tests\Support\StatefulGenieAcs;
@@ -150,137 +144,6 @@ class ProvisioningTest extends TestCase
         $this->actingAs($this->tech)->postJson("/api/configuration/{$id}/rollback")->assertOk()->assertJsonPath('status', 'complete');
         $this->assertSame('fh_34cf80', $sim->doc['InternetGatewayDevice']['LANDevice']['1']['WLANConfiguration']['1']['SSID']['_value'][0]);
         $this->assertArrayNotHasKey('2', $sim->doc['InternetGatewayDevice']['WANDevice']['1']['WANConnectionDevice']);
-    }
-
-    public function test_production_push_factory_resets_first_and_replaces_old_settings(): void
-    {
-        $this->enableProduction();
-        $factory = $this->fiberhomeDoc();
-        $sim = (new StatefulGenieAcs($factory))->fake();
-        $sim->factoryDoc = $factory;
-
-        // Push kedua dengan VLAN yang sama: dulu ditolak "VLAN sudah dipakai", sekarang WAN lama hilang oleh reset.
-        $this->actingAs($this->tech)->postJson('/api/ont/configure', $this->input())->assertStatus(202);
-        $sim->tasks = [];
-        $id = $this->actingAs($this->tech)->postJson('/api/ont/configure', $this->input())->assertStatus(202)->json('id');
-
-        $status = $this->actingAs($this->tech)->getJson("/api/configuration/{$id}/status")->json();
-        $this->assertSame('success', $status['status'], json_encode($status['timeline']));
-        $events = array_column($status['timeline'], 'event');
-        $this->assertLessThan(array_search('add_object', $events, true), array_search('reset_back', $events, true), 'settingan dikirim setelah ONT kembali');
-        $writes = array_values(array_intersect(array_column($sim->tasks, 'name'), ['factoryReset', 'addObject', 'setParameterValues']));
-        $this->assertSame(['factoryReset' => 1], array_intersect_key(array_count_values($writes), ['factoryReset' => 1]));
-        $this->assertSame('factoryReset', $writes[0]);
-        $wcd = $sim->doc['InternetGatewayDevice']['WANDevice']['1']['WANConnectionDevice'];
-        $this->assertSame([1, 2], array_values(array_filter(array_keys($wcd), 'is_int')), 'tidak ada WAN dobel');
-    }
-
-    public function test_reset_waits_for_ont_to_return_and_settle_through_the_queue(): void
-    {
-        $this->enableProduction();
-        config(['ontconfig.reset_settle_seconds' => 180]);
-        Queue::fake();
-        $sim = (new StatefulGenieAcs($this->fiberhomeDoc()))->fake();
-        $sim->lostAfterReset = true;
-        $this->actingAs($this->tech)->postJson('/api/ont/configure', $this->input())->assertStatus(202);
-        $job = ConfigurationJob::sole();
-        $runLatest = function (): RunProvisioningJob {
-            app()->call([Queue::pushed(RunProvisioningJob::class)->last(), 'handle']);
-
-            return Queue::pushed(RunProvisioningJob::class)->last();
-        };
-
-        $runLatest(); // reset dikirim
-        $this->assertFalse($runLatest()->reset['back'], 'ONT belum kembali: cek lagi nanti');
-        $this->assertSame('wifiaman123', $job->fresh()->request_payload['ssids'][0]['password'], 'password masih diperlukan setelah reset');
-
-        $sim->doc['_lastBoot'] = '2030-01-01T00:00:00.000Z';
-        $settle = $runLatest();
-        $this->assertTrue($settle->reset['back']);
-        $this->assertEqualsWithDelta(180, now()->diffInSeconds($settle->delay), 2);
-        $this->assertNotContains('addObject', array_column($sim->tasks, 'name'), 'settingan belum dikirim selama menunggu');
-
-        $runLatest();
-        $this->assertSame(JobStatus::Success, $job->fresh()->status);
-        $this->assertNull($job->fresh()->request_payload['ssids'][0]['password']);
-    }
-
-    public function test_ont_that_never_returns_after_reset_fails_with_clear_reason(): void
-    {
-        $this->enableProduction();
-        Queue::fake();
-        $sim = (new StatefulGenieAcs($this->fiberhomeDoc()))->fake();
-        $sim->lostAfterReset = true;
-        $this->actingAs($this->tech)->postJson('/api/ont/configure', $this->input())->assertStatus(202);
-        app()->call([Queue::pushed(RunProvisioningJob::class)->last(), 'handle']);
-
-        $this->travel(16)->minutes();
-        app()->call([Queue::pushed(RunProvisioningJob::class)->last(), 'handle']);
-
-        $job = ConfigurationJob::sole();
-        $this->assertSame([JobStatus::Failed, 'RESET_TIMEOUT'], [$job->status, $job->error_code]);
-        $this->assertStringContainsString('settingan BELUM terpasang', $job->error_message);
-        $this->assertNull($job->request_payload['ssids'][0]['password']);
-    }
-
-    public function test_ont_without_boot_events_continues_when_it_is_informing_again(): void
-    {
-        $this->enableProduction();
-        Queue::fake();
-        $sim = (new StatefulGenieAcs($this->fiberhomeDoc()))->fake();
-        $sim->lostAfterReset = true;
-        $this->actingAs($this->tech)->postJson('/api/ont/configure', $this->input())->assertStatus(202);
-        app()->call([Queue::pushed(RunProvisioningJob::class)->last(), 'handle']);
-
-        $this->travel(16)->minutes();
-        $sim->doc['_lastInform'] = now()->subMinute()->toIso8601ZuluString();
-        app()->call([Queue::pushed(RunProvisioningJob::class)->last(), 'handle']);
-
-        $this->assertTrue(Queue::pushed(RunProvisioningJob::class)->last()->reset['back']);
-        $this->assertSame(JobStatus::Processing, ConfigurationJob::sole()->status);
-    }
-
-    public function test_rejected_reset_leaves_ont_untouched(): void
-    {
-        $this->enableProduction();
-        $sim = (new StatefulGenieAcs($this->fiberhomeDoc()))->fake();
-        $sim->faultOn = 'factoryReset';
-
-        $id = $this->actingAs($this->tech)->postJson('/api/ont/configure', $this->input())->json('id');
-
-        $this->actingAs($this->tech)->getJson("/api/configuration/{$id}/status")->assertJsonPath('status', 'failed')->assertJsonPath('error_code', 'RESET_FAILED');
-        $this->assertSame([], array_intersect(array_column($sim->tasks, 'name'), ['addObject', 'setParameterValues']));
-    }
-
-    public function test_reset_can_be_turned_off(): void
-    {
-        $this->enableProduction();
-        config(['ontconfig.reset_before_push' => false]);
-        $sim = (new StatefulGenieAcs($this->fiberhomeDoc()))->fake();
-
-        $id = $this->actingAs($this->tech)->postJson('/api/ont/configure', $this->input())->json('id');
-
-        $this->actingAs($this->tech)->getJson("/api/configuration/{$id}/status")->assertJsonPath('status', 'success');
-        $this->assertNotContains('factoryReset', array_column($sim->tasks, 'name'));
-    }
-
-    public function test_pppoe_with_hotspot_resets_only_once(): void
-    {
-        $this->enableProduction();
-        $sim = (new StatefulGenieAcs($this->fiberhomeDoc()))->fake();
-        ConfigurationTemplate::create(['name' => 'PPPoE + Hotspot', 'service_type' => 'pppoe', 'is_default' => true, 'payload' => [
-            'wan' => ['slot' => 'ppp', 'vlan_id' => 200, 'service_list' => 'INTERNET'], 'binding' => ['lan' => [1], 'wlan' => [1]],
-            'hotspot' => ['wan' => ['slot' => 'ip', 'vlan_id' => 300, 'service_list' => 'Other'], 'binding' => ['lan' => [2], 'wlan' => [2]],
-                'ssids' => [['index' => 2, 'ssid_name' => 'S.NET']], 'wifi' => ['security' => 'open']],
-        ]]);
-        $customer = PppoeCustomer::factory()->create(['ont_sn' => 'FHTT9D34CF80', 'pppoe_username' => 'budi@snet', 'ont_vlan' => 0, 'ont_wifi_ssid' => 'BUDI', 'ont_wifi_pass' => 'wifibudi123']);
-
-        $result = app(CustomerOntProvisioner::class)->push($customer, $this->tech, 'rahasia');
-
-        $this->assertSame([], $result['warnings']);
-        $this->assertSame([JobStatus::Success, JobStatus::Success], ConfigurationJob::orderBy('id')->get()->pluck('status')->all(), (string) ConfigurationJob::pluck('error_message'));
-        $this->assertSame(1, array_count_values(array_column($sim->tasks, 'name'))['factoryReset'], 'reset kedua akan menghapus PPPoE');
-        $this->assertStringContainsString('budi@snet', json_encode($sim->doc), 'PPPoE tetap ada setelah hotspot dipasang');
     }
 
     public function test_device_unreachable_by_connection_request_is_configured_at_next_inform(): void

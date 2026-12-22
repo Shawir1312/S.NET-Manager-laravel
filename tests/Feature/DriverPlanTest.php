@@ -112,7 +112,7 @@ class DriverPlanTest extends TestCase
         [$plan] = $this->plan($this->input(['vlan_id' => 100]));
         $this->assertNotEmpty(array_filter($plan->errors, fn ($e) => str_contains($e, 'VLAN 100 sudah dipakai')));
 
-        [$plan] = $this->plan($this->input(['mode' => 'existing', 'existing_path' => 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1', 'vlan_id' => 100], ['confirm_overwrite' => true, 'reset_first' => false]));
+        [$plan] = $this->plan($this->input(['mode' => 'existing', 'existing_path' => 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1', 'vlan_id' => 100], ['confirm_overwrite' => true]));
         $this->assertNotEmpty(array_filter($plan->errors, fn ($e) => str_contains($e, 'WAN manajemen')));
     }
 

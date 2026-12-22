@@ -18,8 +18,7 @@ class StartQueuedProvisioning implements ShouldBeEncrypted, ShouldQueue
 {
     use Queueable;
 
-    /** Job sebelumnya bisa lama (reset pabrik + menunggu ONT kembali): 200 x 15 detik = 50 menit. */
-    public int $tries = 200;
+    public int $tries = 40;
 
     /** @param  array<string, mixed>  $input */
     public function __construct(

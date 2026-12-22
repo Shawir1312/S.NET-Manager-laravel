@@ -70,7 +70,6 @@
                     </div>
                 </div>
                 <div class="mt-3 p-3 rounded border bg-light small" id="templatePreview"></div>
-                @if (config('ontconfig.reset_before_push'))<div class="alert alert-warning small mt-3 mb-0"><i class="bi bi-exclamation-triangle me-1"></i>Setiap push mereset ONT ke setelan pabrik dulu, menunggu ONT kembali online (biasanya beberapa menit), baru settingan dipasang. Settingan lama di ONT, termasuk PPPoE, terhapus.</div>@endif
                 <button class="btn btn-success btn-lg w-100 mt-3" type="button" id="btnApply"><i class="bi bi-send-check me-1"></i> Terapkan ke ONT</button>
             </div>
         </div>

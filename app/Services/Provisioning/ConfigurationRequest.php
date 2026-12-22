@@ -18,16 +18,11 @@ final class ConfigurationRequest
         public readonly array $ssids,
         public readonly array $binding,
         public readonly bool $confirmOverwrite = false,
-        public readonly bool $resetFirst = false,
     ) {}
 
     public static function fromArray(array $data): self
     {
         $w = $data['wan'] ?? [];
-        $resetFirst = (bool) ($data['reset_first'] ?? config('ontconfig.reset_before_push'));
-        if ($resetFirst) {
-            $w = ['mode' => 'new', 'existing_path' => null] + $w; // WAN lama hilang oleh reset, jadi selalu dibuat baru
-        }
 
         return new self(
             ServiceType::from($data['service_type']),
@@ -56,7 +51,6 @@ final class ConfigurationRequest
                 'wlan' => array_values(array_unique(array_map('intval', $data['binding']['wlan'] ?? []))),
             ],
             (bool) ($data['confirm_overwrite'] ?? false),
-            $resetFirst,
         );
     }
 
@@ -68,14 +62,7 @@ final class ConfigurationRequest
             'ssids' => $this->ssids,
             'binding' => $this->binding,
             'confirm_overwrite' => $this->confirmOverwrite,
-            'reset_first' => $this->resetFirst,
         ];
-    }
-
-    /** Permintaan yang sama setelah ONT selesai direset (validasi memakai isi ONT yang sebenarnya). */
-    public function afterReset(): self
-    {
-        return self::fromArray(['reset_first' => false] + $this->toArray());
     }
 
     /** Salinan tanpa password (untuk disimpan setelah job selesai). */

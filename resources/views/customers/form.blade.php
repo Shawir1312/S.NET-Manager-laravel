@@ -60,7 +60,7 @@
                     <div class="col-12"><hr class="my-1"></div>
                     <div class="col-md-4"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" name="push_ont" value="1" id="pushOnt" @checked(old('push_ont', ! $edit))>
                         <label class="form-check-label fw-semibold" for="pushOnt">Konfigurasi ONT otomatis</label></div>
-                        <div class="form-text">Pakai mesin provisioning (preview, backup, verifikasi, rollback).@if (config('ontconfig.reset_before_push')) ONT direset pabrik dulu, jadi internet mati beberapa menit.@endif</div></div>
+                        <div class="form-text">Pakai mesin provisioning (preview, backup, verifikasi, rollback).</div></div>
                     <div class="col-md-4"><label class="form-label">Template PPPoE</label><select class="form-select" name="pppoe_template_id"><option value="">Template default</option>
                         @foreach ($templates->where('service_type', \App\Enums\ServiceType::Pppoe) as $t)<option value="{{ $t->id }}" @selected((int) old('pppoe_template_id') === $t->id)>{{ $t->name }}{{ filled($t->payload['hotspot'] ?? null) ? ' + Hotspot' : '' }}{{ $t->is_default ? ' (default)' : '' }}</option>@endforeach</select></div>
                     <div class="col-md-4 d-flex align-items-end"><div class="form-text"><i class="bi bi-broadcast-pin me-1"></i>Hotspot ikut terpasang bila template PPPoE punya seksi Hotspot.</div></div>
