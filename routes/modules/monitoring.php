@@ -16,4 +16,6 @@ Route::get('/ont-monitor/status', [OntMonitorController::class, 'status'])->midd
 Route::post('/ont-monitor/{device}/remote', [OntMonitorController::class, 'remote'])->name('ont-monitor.remote');
 Route::delete('/ont-monitor/remote-all', [OntMonitorController::class, 'closeAllRemotes'])->name('ont-monitor.remote.close-all');
 Route::delete('/ont-monitor/remote/{remote}', [OntMonitorController::class, 'closeRemote'])->name('ont-monitor.remote.close');
+Route::get('/ont-monitor/{device}/clients', [OntMonitorController::class, 'clients'])->middleware('throttle:20,1')->name('ont-monitor.clients');
+Route::post('/ont-monitor/{device}/clients/block', [OntMonitorController::class, 'blockClient'])->middleware('throttle:10,1')->name('ont-monitor.clients.block');
 Route::post('/ont-monitor/{device}/reboot', [OntMonitorController::class, 'reboot'])->middleware('throttle:10,1')->name('ont-monitor.reboot');

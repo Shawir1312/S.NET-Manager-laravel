@@ -37,7 +37,7 @@
     const $ = id => document.getElementById(id), e = escHtml;
     const list = $('omList'), search = $('omSearch');
     let data = @json($initial), skew = 0, filter = 'all', branch = {{ $branch }}, live = false, updatedAt = 0, busy = false;
-    const open = new Set(), items = new Map(), working = new Set();
+    const open = new Set(), items = new Map(), working = new Set(), clients = new Map();
 
     const WEAK = -25, BAD = -27; // dBm, batas yang sama dengan sebelumnya
     const signal = d => d.rx === null ? 'none' : d.rx < BAD ? 'bad' : d.rx < WEAK ? 'weak' : 'good';
@@ -70,6 +70,31 @@
         const why = !d.online ? 'ONT sedang offline' : !d.ip ? 'IP ONT belum diketahui' : '';
         return `<button type="button" class="btn btn-sm btn-outline-secondary" data-act="remote" title="${why || 'Buka halaman ONT selama 15 menit'}" ${why || working.has(d.id) ? 'disabled' : ''}>${working.has(d.id) ? '<span class="spinner-border spinner-border-sm"></span>' : '<i class="bi bi-plug"></i>'}<span class="om-wide ms-1">Remote</span></button>`;
     }
+    // Perangkat menurut LAN Host modem; dibaca saat diminta, bukan tiap 20 detik, agar modem tidak dibebani.
+    function clientList(d) {
+        const c = clients.get(d.id);
+        if (!c) return '';
+        if (c.busy) return `<p class="om-clients small mb-0" role="status"><span class="spinner-border spinner-border-sm me-2"></span>${e(c.busy)}</p>`;
+        const error = c.error ? `<div class="alert alert-warning py-2 small mb-2" role="alert">${e(c.error)}</div>` : '';
+        if (!c.rows) return `<div class="om-clients">${error}</div>`;
+        const online = c.rows.filter(r => r.active !== false).length;
+        return `<div class="om-clients">${error}<p class="om-sub mb-1">${online} perangkat tersambung menurut LAN Host, dibaca pukul ${c.at}${c.canBlock ? '' : '. Modem ini belum mendukung blokir dari aplikasi'}</p>
+            ${c.rows.map(r => `<div class="om-client"><div><strong>${e(r.name || 'Tanpa nama')}</strong>${r.blocked ? ' <span class="badge text-bg-danger">Diblokir</span>' : r.active === false ? ' <span class="badge text-bg-secondary">Terputus</span>' : ''}
+                <p class="om-sub mb-0"><span class="font-monospace">${e(r.mac)}</span>${r.ip ? ' · ' + e(r.ip) : ''}${r.via ? ' · ' + e(r.via) : ''}</p></div>
+                ${CAN_CONFIGURE && c.canBlock ? `<button type="button" class="btn btn-sm ${r.blocked ? 'btn-outline-success' : 'btn-outline-danger'}" data-act="block" data-mac="${e(r.mac)}" data-block="${r.blocked ? 0 : 1}" aria-label="${r.blocked ? 'Buka blokir' : 'Blokir'} ${e(r.name || r.mac)}">${r.blocked ? 'Buka blokir' : 'Blokir'}</button>` : ''}</div>`).join('')
+                || '<p class="small mb-0">Tidak ada perangkat di LAN Host. Pada modem mode bridge atau hotspot, IP dibagikan MikroTik sehingga perangkatnya tidak tercatat di modem.</p>'}</div>`;
+    }
+    async function loadClients(d, busy, url, options) {
+        const old = clients.get(d.id);
+        if (old?.busy) return;
+        clients.set(d.id, { ...old, busy, error: null }); render();
+        try {
+            const res = await (await fetch(url, { ...options, headers: { 'X-CSRF-TOKEN': CSRF, Accept: 'application/json', 'Content-Type': 'application/json' } })).json();
+            if (!res.success) throw new Error(res.message);
+            clients.set(d.id, { rows: res.clients, canBlock: res.can_block, at: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) });
+        } catch (err) { clients.set(d.id, { ...old, busy: null, error: err instanceof SyntaxError ? 'Server terlalu lama menjawab. Baca ulang untuk melihat keadaan terakhir.' : err.message }); }
+        render();
+    }
     function detail(d) {
         const c = d.customer, facts = [
             ['Cabang', e(d.server)], ['Pelanggan', c ? `<a href="${e(c.url)}">${e(c.name)}</a>${c.status !== 'active' ? ' <span class="badge text-bg-warning">' + (c.status === 'isolated' ? 'Isolir' : 'Nonaktif') + '</span>' : ''}` : 'Belum terhubung'],
@@ -82,7 +107,8 @@
         ].filter(f => f[1]);
         return `<div class="om-detail" id="om-d${d.id}"><dl>${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
             <a href="${e(d.url)}" class="btn btn-sm btn-primary"><i class="bi bi-sliders me-1"></i>Detail dan config</a>
-            ${CAN_CONFIGURE && remaining(d) ? '<button type="button" class="btn btn-sm btn-outline-danger ms-1" data-act="close-remote">Tutup remote</button>' : ''}</div>`;
+            <button type="button" class="btn btn-sm btn-outline-secondary ms-1" data-act="clients" ${d.online && !clients.get(d.id)?.busy ? '' : 'disabled'}><i class="bi bi-phone me-1"></i>${clients.get(d.id)?.rows ? 'Baca ulang client' : 'Lihat client'}</button>
+            ${CAN_CONFIGURE && remaining(d) ? '<button type="button" class="btn btn-sm btn-outline-danger ms-1" data-act="close-remote">Tutup remote</button>' : ''}${clientList(d)}</div>`;
     }
     function html(d) {
         const s = signal(d), shown = open.has(d.id);
@@ -171,6 +197,12 @@
         if (!d || ev.target.closest('a')) return;
         if (act === 'remote') return startRemote(d);
         if (act === 'close-remote') { await request(d.remote.close_url, 'DELETE'); setRemote(d.id, null); return render(); }
+        if (act === 'clients') return loadClients(d, 'Membaca LAN Host dari modem…', d.clients_url);
+        if (act === 'block') {
+            const { mac, block } = ev.target.closest('[data-act]').dataset, on = block === '1';
+            if (on && !confirm(`Blokir ${mac} di modem ${d.name}? Perangkat ini tidak bisa internet lewat modem ini sampai blokirnya dibuka.`)) return;
+            return loadClients(d, on ? 'Memasang blokir di modem…' : 'Membuka blokir di modem…', d.clients_url + '/block', { method: 'POST', body: JSON.stringify({ mac, block: on }) });
+        }
         if (act === 'toggle' || (ev.target.closest('.om-row') && !ev.target.closest('button'))) { open.has(d.id) ? open.delete(d.id) : open.add(d.id); render(); }
     });
     $('omCloseAll')?.addEventListener('click', async () => { if (confirm('Tutup semua akses remote ONT yang sedang aktif?')) { await request(CLOSE_ALL_URL, 'DELETE'); data.devices.forEach(d => d.remote = null); render(); } });

@@ -69,6 +69,10 @@
 .om-detail dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .7rem 1.25rem; margin: 0 0 .9rem; }
 .om-detail dt { font-size: .75rem; font-weight: 400; color: var(--bs-secondary-color); }
 .om-detail dd { margin: 0; font-weight: 500; word-break: break-word; }
+.om-clients { margin-top: .9rem; }
+.om-client { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .45rem 0; border-top: 1px solid var(--bs-border-color); }
+.om-client > div { min-width: 0; overflow-wrap: anywhere; }
+.om-client .btn { flex-shrink: 0; }
 @media (min-width: 768px) { .om-narrow { display: none; } }
 @media (max-width: 767.98px) {
     .om-stats { gap: .4rem; }

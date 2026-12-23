@@ -6,8 +6,10 @@ use App\Models\GenieAcsSetting;
 use App\Models\OntDevice;
 use App\Models\OntRemote;
 use App\Models\PppoeCustomer;
+use App\Services\Audit\AuditLogger;
 use App\Services\GenieACS\GenieACSService;
 use App\Services\Network\OntRemoteService;
+use App\Services\ONT\OntClientService;
 use App\Services\ONT\OntLookupService;
 use App\Services\Provisioning\ProvisioningService;
 use App\Support\SerialNumber;
@@ -120,7 +122,7 @@ class OntMonitorController extends Controller
                 'ssid_24' => $snap['ssid_24'] ?? null, 'ssid_5g' => $snap['ssid_5g'] ?? null, 'tags' => $tags,
                 'hardware' => $d->hardware_version, 'software' => $d->software_version,
                 'customer' => $customer ? ['name' => $customer->full_name, 'username' => $customer->pppoe_username, 'status' => $customer->status, 'router' => $customer->router?->name, 'url' => route('customers.show', $customer)] : null,
-                'url' => route('devices.show', $d), 'remote_url' => route('ont-monitor.remote', $d),
+                'url' => route('devices.show', $d), 'remote_url' => route('ont-monitor.remote', $d), 'clients_url' => route('ont-monitor.clients', $d),
                 'remote' => $remote ? ['url' => $remoteService->url($remote), 'close_url' => route('ont-monitor.remote.close', $remote), 'expires_at' => $remote->expires_at->toIso8601String()] : null,
             ];
         })->all();
@@ -156,6 +158,36 @@ class OntMonitorController extends Controller
         $active->each(fn (OntRemote $r) => $remotes->close($r));
 
         return response()->json(['success' => true, 'message' => "{$active->count()} sesi remote ONT ditutup."]);
+    }
+
+    /** GET perangkat yang tersambung ke ONT, dibaca langsung dari modem saat diminta. */
+    public function clients(OntDevice $device, OntClientService $clients): JsonResponse
+    {
+        Gate::authorize('operate');
+        try {
+            return response()->json(['success' => true] + $clients->read($device));
+        } catch (RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()]);
+        }
+    }
+
+    /** Blokir / buka blokir satu MAC di modem (hanya mode produksi). */
+    public function blockClient(Request $request, OntDevice $device, OntClientService $clients, AuditLogger $audit): JsonResponse
+    {
+        Gate::authorize('configure-ont');
+        $d = $request->validate(['mac' => ['required', 'regex:/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/'], 'block' => ['required', 'boolean']]);
+        if (! ProvisioningService::isProduction()) {
+            return response()->json(['success' => false, 'message' => 'Mode SIMULASI: perintah blokir tidak dikirim ke ONT.']);
+        }
+        $block = $request->boolean('block');
+        try {
+            $result = $block ? $clients->block($device, $d['mac']) : $clients->unblock($device, $d['mac']);
+        } catch (RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()]);
+        }
+        $audit->log($block ? 'ont.client_blocked' : 'ont.client_unblocked', $device, ['mac' => $d['mac']]);
+
+        return response()->json(['success' => true] + $result);
     }
 
     /** Reboot ONT (hanya mode produksi; di mode simulasi tidak ada perintah yang dikirim). */
