@@ -48,7 +48,7 @@
 @endif
 
 <div class="tabnav">
-    @foreach (['wifi' => ['✏️', 'WiFi'], 'traffic' => ['📈', 'Live Traffic'], 'billing' => ['💳', 'Tagihan'], 'settings' => ['⚙️', 'Setting']] as $id => [$icon, $label])
+    @foreach (['wifi' => ['✏️', 'WiFi'], 'clients' => ['📱', 'Perangkat'], 'traffic' => ['📈', 'Live Traffic'], 'billing' => ['💳', 'Tagihan'], 'settings' => ['⚙️', 'Setting']] as $id => [$icon, $label])
         <button type="button" class="tab {{ $loop->first ? 'on' : '' }}" data-tab="{{ $id }}" onclick="sw('{{ $id }}')">
             <span class="t-icon">{{ $icon }}</span><span class="t-txt">{{ $label }}</span>
             @if ($id === 'billing' && $hasUnpaid)<span class="tab-badge-dot" title="Ada tagihan belum diselesaikan"></span>@endif
@@ -88,6 +88,13 @@
             </div>
         </div>
     @endif
+</div>
+
+<div class="tp" id="tp-clients">
+    <div class="card">
+        <div class="ch"><div class="ct">📱 Perangkat Tersambung</div><button type="button" class="btn btn-o btn-sm" id="clReload">🔄 Baca ulang</button></div>
+        <div class="cb"><div id="clList" aria-live="polite"></div></div>
+    </div>
 </div>
 
 <div class="tp" id="tp-traffic">
@@ -166,13 +173,50 @@
 
 @push('scripts')
 <script>
-let trafficTimer = null;
+let trafficTimer = null, clData = null, clBusy = false;
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function renderClients(notice) {
+    const rows = clData ? clData.clients : [];
+    document.getElementById('clList').innerHTML = (notice || '') + (clData ? (rows.map(r => `<div class="cl-row"><div>
+            <strong>${esc(r.name || 'Tanpa nama')}</strong> ${r.blocked ? '<span class="bdg boff">Diblokir</span>' : r.active === false ? '<span class="bdg">Terputus</span>' : '<span class="bdg bon">Tersambung</span>'}
+            <div class="fhint"><span class="ipm">${esc(r.mac)}</span>${r.ip ? ' • ' + esc(r.ip) : ''}${r.via ? ' • ' + esc(r.via) : ''}</div></div>
+            ${clData.can_block ? `<button type="button" class="btn ${r.blocked ? 'btn-o' : 'btn-d'} btn-sm" data-mac="${esc(r.mac)}" data-block="${r.blocked ? 0 : 1}" aria-label="${r.blocked ? 'Buka blokir' : 'Blokir'} ${esc(r.name || r.mac)}" ${clBusy ? 'disabled' : ''}>${r.blocked ? 'Buka blokir' : 'Blokir'}</button>` : ''}</div>`).join('')
+        || '<div class="fhint">Tidak ada perangkat yang tercatat di modem.</div>')
+        + (clData.can_block ? '' : '<div class="fhint" style="margin-top:10px">Modem Anda belum mendukung blokir perangkat dari portal.</div>') : '');
+}
+async function loadClients(body) {
+    if (clBusy) return;
+    clBusy = true; document.getElementById('clReload').disabled = true;
+    renderClients(`<div class="alert ainf">⏳ ${body ? 'Mengirim perintah ke modem' : 'Membaca perangkat dari modem'}, mohon tunggu…</div>`);
+    let notice = '';
+    try {
+        const res = await fetch(body ? @json(route('portal.clients.block')) : @json(route('portal.clients')), {
+            method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content },
+        });
+        if (res.redirected) return location.reload(); // sesi portal habis
+        const d = await res.json();
+        if (!d.success) throw new Error(res.status === 429 ? 'Terlalu sering. Tunggu satu menit, lalu coba lagi.' : d.message);
+        clData = d;
+    } catch (e) { notice = `<div class="alert aerr">⚠️ ${esc(e instanceof SyntaxError || e instanceof TypeError ? 'Modem terlalu lama menjawab. Tekan Baca ulang.' : e.message)}</div>`; }
+    clBusy = false; document.getElementById('clReload').disabled = false;
+    renderClients(notice);
+}
+document.getElementById('clReload').addEventListener('click', () => loadClients());
+document.getElementById('clList').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-mac]');
+    if (!b) return;
+    const block = b.dataset.block === '1';
+    if (block && !confirm(`Blokir ${b.dataset.mac}? Perangkat ini tidak bisa internet lewat modem Anda. Jangan blokir perangkat yang sedang Anda pakai sekarang.`)) return;
+    loadClients({ mac: b.dataset.mac, block });
+});
 function sw(id) {
     document.querySelectorAll('.tab').forEach(t => t.classList.remove('on'));
     document.querySelectorAll('.tp').forEach(p => p.classList.remove('on'));
     document.querySelector(`.tab[data-tab="${id}"]`)?.classList.add('on');
     document.getElementById('tp-' + id)?.classList.add('on');
     clearInterval(trafficTimer);
+    if (id === 'clients' && !clData) loadClients();
     if (id === 'traffic') { pollTraffic(); trafficTimer = setInterval(pollTraffic, 3000); }
 }
 function fmt(b) { return b >= 1e6 ? [(b / 1e6).toFixed(1), 'Mbps'] : [(b / 1e3).toFixed(0), 'kbps']; }

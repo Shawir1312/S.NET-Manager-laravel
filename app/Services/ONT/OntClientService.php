@@ -7,6 +7,7 @@ use App\Enums\Vendor;
 use App\Models\OntDevice;
 use App\Services\GenieACS\GenieACSService;
 use App\Services\GenieACS\ParameterTree;
+use App\Services\Provisioning\ProvisioningService;
 use Illuminate\Support\Facades\Cache;
 use RuntimeException;
 
@@ -206,6 +207,9 @@ class OntClientService
      */
     private function exclusively(OntDevice $device, callable $change): array
     {
+        if (! ProvisioningService::isProduction()) {
+            throw new RuntimeException('Mode SIMULASI: perintah blokir tidak dikirim ke ONT.');
+        }
         if ($device->vendor !== Vendor::FiberHome) {
             throw new RuntimeException('Blokir client baru tersedia untuk modem FiberHome.');
         }

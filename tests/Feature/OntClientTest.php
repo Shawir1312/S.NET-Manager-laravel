@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use App\Enums\Vendor;
+use App\Models\AuditLog;
 use App\Models\OntDevice;
+use App\Models\PppoeCustomer;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -118,6 +120,34 @@ class OntClientTest extends TestCase
         $this->device->update(['vendor' => Vendor::CData]);
         $this->block(self::HP)->assertJsonPath('success', false);
 
+        $this->assertSame([], $this->acs->tasks);
+    }
+
+    public function test_portal_customer_manages_only_their_own_modem(): void
+    {
+        auth()->logout();
+        $other = OntDevice::create(['genieacs_id' => 'LAIN', 'serial_number' => 'FHTT00000002', 'vendor' => Vendor::FiberHome]);
+        $customer = PppoeCustomer::factory()->create(['ont_sn' => 'FHTT00000001']);
+        $portal = $this->withSession(['portal_customer_id' => $customer->id]);
+
+        $portal->get('/portal')->assertOk()->assertSee('Perangkat Tersambung');
+        $portal->getJson('/portal/clients')->assertJsonPath('success', true)->assertJsonPath('clients.0.name', 'HP-Budi');
+        $portal->postJson('/portal/clients/block', ['mac' => self::HP, 'block' => true, 'device' => $other->id])
+            ->assertJsonPath('success', true)->assertJsonPath('clients.0.blocked', true);
+
+        $this->assertSame($customer->id, AuditLog::where(['action' => 'ont.client_blocked', 'subject_id' => $this->device->id])->sole()->changes['portal_customer_id']);
+        $portal->postJson('/portal/clients/block', ['mac' => self::HP, 'block' => false])->assertJsonPath('clients.0.blocked', false);
+
+        $customer->update(['ont_sn' => 'BELUMADA']);
+        $portal->getJson('/portal/clients')->assertJsonPath('success', false);
+    }
+
+    public function test_portal_clients_require_a_portal_login(): void
+    {
+        auth()->logout();
+
+        $this->get('/portal/clients')->assertRedirect('/portal/login');
+        $this->post('/portal/clients/block', ['mac' => self::HP, 'block' => true])->assertRedirect('/portal/login');
         $this->assertSame([], $this->acs->tasks);
     }
 

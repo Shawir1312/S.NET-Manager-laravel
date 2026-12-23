@@ -6,9 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Models\Announcement;
 use App\Models\PppoeCustomer;
 use App\Models\PppoePayment;
+use App\Services\Audit\AuditLogger;
 use App\Services\GenieACS\GenieACSService;
 use App\Services\Mikrotik\MikrotikConnection;
 use App\Services\Mikrotik\MikrotikConnector;
+use App\Services\ONT\OntClientService;
 use App\Services\Payment\PaymentGatewayService;
 use App\Services\Pppoe\BillingService;
 use App\Services\Pppoe\OntWifiService;
@@ -71,6 +73,34 @@ class PortalController extends Controller
         rescue(fn () => GenieACSService::forDevice($device)->createTask($device->genieacs_id, ['name' => 'reboot']), report: false);
 
         return back()->with('status', 'Perintah restart dikirim. Internet terputus 1-2 menit.');
+    }
+
+    /** Perangkat yang tersambung ke modem pelanggan ini, dibaca langsung dari modem. */
+    public function clients(Request $request, OntClientService $clients): JsonResponse
+    {
+        $device = $this->customer($request)->ontDevice();
+        try {
+            return response()->json(['success' => true] + $clients->read($device ?? throw new RuntimeException('Modem Anda belum terdaftar. Hubungi admin S.NET.')));
+        } catch (RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()]);
+        }
+    }
+
+    /** Blokir / buka blokir satu perangkat. Modemnya selalu milik pelanggan yang login, bukan dari browser. */
+    public function blockClient(Request $request, OntClientService $clients, AuditLogger $audit): JsonResponse
+    {
+        $d = $request->validate(['mac' => ['required', 'regex:/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/'], 'block' => ['required', 'boolean']]);
+        $c = $this->customer($request);
+        $block = $request->boolean('block');
+        try {
+            $device = $c->ontDevice() ?? throw new RuntimeException('Modem Anda belum terdaftar. Hubungi admin S.NET.');
+            $result = $block ? $clients->block($device, $d['mac']) : $clients->unblock($device, $d['mac']);
+        } catch (RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()]);
+        }
+        $audit->log($block ? 'ont.client_blocked' : 'ont.client_unblocked', $device, ['mac' => $d['mac'], 'portal_customer_id' => $c->id]);
+
+        return response()->json(['success' => true] + $result);
     }
 
     /** Ganti password portal (dulu selalu gagal karena variabel form tidak dibaca). */

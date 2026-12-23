@@ -171,14 +171,11 @@ class OntMonitorController extends Controller
         }
     }
 
-    /** Blokir / buka blokir satu MAC di modem (hanya mode produksi). */
+    /** Blokir / buka blokir satu MAC di modem . */
     public function blockClient(Request $request, OntDevice $device, OntClientService $clients, AuditLogger $audit): JsonResponse
     {
         Gate::authorize('configure-ont');
         $d = $request->validate(['mac' => ['required', 'regex:/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/'], 'block' => ['required', 'boolean']]);
-        if (! ProvisioningService::isProduction()) {
-            return response()->json(['success' => false, 'message' => 'Mode SIMULASI: perintah blokir tidak dikirim ke ONT.']);
-        }
         $block = $request->boolean('block');
         try {
             $result = $block ? $clients->block($device, $d['mac']) : $clients->unblock($device, $d['mac']);
