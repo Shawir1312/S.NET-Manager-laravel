@@ -18,6 +18,9 @@ class MacApiController extends Controller
 {
     private const POST_ACTIONS = ['add', 'update', 'delete', 'toggle_status', 'sync_all', 'sync_one'];
 
+    /** Lama satu putaran sync_all; di bawah batas 60 detik nginx walau satu perintah terakhir menunggu lama. */
+    private const SYNC_SECONDS = 20;
+
     public function __construct(private readonly MikrotikConnector $mikrotik) {}
 
     public function __invoke(Request $request): JsonResponse
@@ -116,7 +119,8 @@ class MacApiController extends Controller
             }
         }
         $api->comm('/ip/hotspot/ip-binding/add', ['mac-address' => $mac, 'type' => 'bypassed', 'comment' => $name]);
-        $synced = $limit === null || $this->syncQueue($api, $mac, $name, $limit);
+        $tables = $limit === null ? null : $this->tables($api);
+        $synced = $tables === null || $this->syncQueue($api, $tables, $mac, $name, $limit) !== 'no_ip';
 
         return $this->ok($synced ? "MAC {$mac} berhasil didaftarkan." : "MAC {$mac} didaftarkan. Limit akan diterapkan setelah perangkat mendapat IP (klik ⚡ Limit).");
     }
@@ -126,7 +130,8 @@ class MacApiController extends Controller
         [$mac, $name] = $this->macAndName($request);
         $api->comm('/ip/hotspot/ip-binding/set', ['.id' => $this->id($request), 'mac-address' => $mac, 'comment' => $name]);
         if ($limit !== null) {
-            $this->syncQueue($api, $mac, $name, $limit);
+            $tables = $this->tables($api);
+            $this->syncQueue($api, $tables, $mac, $name, $limit);
         } else {
             $this->removeQueues($api, $mac, $name);
         }
@@ -152,14 +157,34 @@ class MacApiController extends Controller
         return $this->ok($enable ? 'Rule MAC diaktifkan.' : 'Rule MAC dinonaktifkan.');
     }
 
+    /**
+     * Hanya mengerjakan yang belum beres: perangkat yang sudah statik dan sudah punya limit tidak disentuh.
+     * Berhenti sebelum batas waktu web server; halaman memanggil lagi selama "remaining" masih ada.
+     */
     private function syncAll(MikrotikConnection $api, ?string $limit): JsonResponse
     {
-        $ok = $skip = 0;
-        foreach ($api->comm('/ip/hotspot/ip-binding/print', ['?type' => 'bypassed']) as $b) {
-            $this->syncQueue($api, $b['mac-address'] ?? '', $b['comment'] ?? 'Bypass MAC', $limit ?? '2M/2M', $b['address'] ?? '') ? $ok++ : $skip++;
+        $deadline = now()->addSeconds(self::SYNC_SECONDS);
+        $tables = $this->tables($api);
+        $bindings = array_values(array_filter($tables['bindings'], fn ($b) => ($b['type'] ?? '') === 'bypassed'));
+        $count = ['done' => 0, 'already' => 0, 'no_ip' => 0, 'failed' => 0];
+        $remaining = 0;
+        foreach ($bindings as $i => $b) {
+            if (now()->gte($deadline)) {
+                $remaining = count($bindings) - $i;
+                break;
+            }
+            try {
+                $count[$this->syncQueue($api, $tables, $b['mac-address'] ?? '', $b['comment'] ?? '', $limit ?? '2M/2M', $b['address'] ?? '', onlyMissing: true)]++;
+            } catch (MikrotikException $e) {
+                // Satu perangkat ditolak router tidak menghentikan yang lain; koneksi putus menghentikan semuanya.
+                if (! $api->alive()) {
+                    throw $e;
+                }
+                $count['failed']++;
+            }
         }
 
-        return $this->ok("{$ok} MAC disinkronkan".($skip ? ", {$skip} dilewati (belum punya IP)." : '.'));
+        return response()->json(['success' => true, 'remaining' => $remaining] + $count);
     }
 
     private function syncOne(MikrotikConnection $api, string $id, ?string $limit): JsonResponse
@@ -169,33 +194,92 @@ class MacApiController extends Controller
             return $this->fail('Binding tidak ditemukan.');
         }
 
-        return $this->syncQueue($api, $b['mac-address'] ?? '', $b['comment'] ?? 'Bypass MAC', $limit ?? '2M/2M', $b['address'] ?? '')
-            ? $this->ok('Limit & IP statik berhasil disinkronkan.')
-            : $this->fail('Perangkat belum punya IP (belum aktif di jaringan).');
+        $tables = $this->tables($api);
+
+        return match ($this->syncQueue($api, $tables, $b['mac-address'] ?? '', $b['comment'] ?? '', $limit ?? '2M/2M', $b['address'] ?? '')) {
+            'no_ip' => $this->fail('Perangkat belum punya IP (belum aktif di jaringan).'),
+            'failed' => $this->fail('Limit terpasang, tetapi MikroTik menolak menjadikan IP-nya statik.'),
+            default => $this->ok('Limit & IP statik berhasil disinkronkan.'),
+        };
     }
 
-    /** Cari IP perangkat, jadikan lease statik, lalu buat/ubah Simple Queue. */
-    private function syncQueue(MikrotikConnection $api, string $mac, string $name, string $limit, string $bindingIp = ''): bool
+    /**
+     * Semua tabel yang dibutuhkan sinkron, diambil sekali saja dan dengan kolom seperlunya.
+     *
+     * @return array{bindings: list<array<string, string>>, leases: array<string, array<string, string>>, ips: array<string, string>, queues: list<array<string, string>>}
+     */
+    private function tables(MikrotikConnection $api): array
+    {
+        $ips = [];
+        foreach (['/ip/arp/print', '/ip/hotspot/host/print'] as $path) {
+            foreach ($api->comm($path, ['.proplist' => 'mac-address,address']) as $r) {
+                if (! empty($r['address'])) {
+                    $ips[self::norm($r['mac-address'] ?? '')] = $r['address'];
+                }
+            }
+        }
+        unset($ips['']);
+
+        return [
+            'bindings' => $api->comm('/ip/hotspot/ip-binding/print', ['.proplist' => '.id,mac-address,address,type,comment']),
+            'leases' => collect($api->comm('/ip/dhcp-server/lease/print', ['.proplist' => '.id,mac-address,address,active-address,status,dynamic']))
+                ->filter(fn ($l) => self::norm($l['mac-address'] ?? '') !== '')
+                ->sortBy(fn ($l) => ($l['status'] ?? '') === 'bound' ? 1 : 0)->keyBy(fn ($l) => self::norm($l['mac-address']))->all(),
+            'ips' => $ips,
+            'queues' => array_values(array_filter($api->comm('/queue/simple/print', ['.proplist' => '.id,name,target,max-limit,comment,dynamic']),
+                fn ($q) => ($q['dynamic'] ?? 'false') !== 'true')),
+        ];
+    }
+
+    /**
+     * Cari IP perangkat, jadikan lease statik bila belum, lalu buat/ubah Simple Queue.
+     * $onlyMissing: limit yang sudah terpasang dipertahankan.
+     *
+     * @param  array{bindings: list<array<string, string>>, leases: array<string, array<string, string>>, ips: array<string, string>, queues: list<array<string, string>>}  $tables
+     * @return 'done'|'already'|'no_ip'|'failed' failed = lease ditolak menjadi statik
+     */
+    private function syncQueue(MikrotikConnection $api, array &$tables, string $mac, string $name, string $limit, string $bindingIp = '', bool $onlyMissing = false): string
     {
         $norm = self::norm($mac);
-        $lease = collect($api->comm('/ip/dhcp-server/lease/print'))->filter(fn ($l) => self::norm($l['mac-address'] ?? '') === $norm)
-            ->sortByDesc(fn ($l) => ($l['status'] ?? '') === 'bound')->first();
-        $address = $lease['active-address'] ?? $lease['address'] ?? null;
-        foreach (['/ip/hotspot/host/print', '/ip/arp/print'] as $path) {
-            $address ??= collect($api->comm($path))->first(fn ($r) => self::norm($r['mac-address'] ?? '') === $norm && ! empty($r['address']))['address'] ?? null;
-        }
-        $address = explode('/', (string) ($address ?: $bindingIp))[0];
+        $lease = $tables['leases'][$norm] ?? null;
+        $address = explode('/', $lease['active-address'] ?? $lease['address'] ?? $tables['ips'][$norm] ?? $bindingIp)[0];
         if ($address === '') {
-            return false;
+            return 'no_ip';
         }
-        if ($lease && ($lease['dynamic'] ?? 'false') === 'true') {
-            rescue(fn () => $api->comm('/ip/dhcp-server/lease/make-static', ['.id' => $lease['.id']]), report: false);
-        }
-        $params = ['name' => $name, 'target' => $address.'/32', 'max-limit' => $limit, 'comment' => 'Bypass MAC - '.$mac];
-        $queue = collect($api->comm('/queue/simple/print'))->first(fn ($q) => explode('/', $q['target'] ?? '')[0] === $address || ($q['name'] ?? '') === $name);
-        $api->comm($queue ? '/queue/simple/set' : '/queue/simple/add', $queue ? ['.id' => $queue['.id']] + $params : $params);
 
-        return true;
+        $result = 'already';
+        if ($lease && ($lease['dynamic'] ?? 'false') === 'true') {
+            $result = rescue(function () use ($api, $lease) {
+                $api->comm('/ip/dhcp-server/lease/make-static', ['.id' => $lease['.id']]);
+
+                return 'done';
+            }, 'failed', report: false);
+        }
+
+        // Queue milik perangkat lain yang masih terdaftar tidak boleh diambil (nama binding bisa kembar).
+        $comment = 'Bypass MAC - '.$mac;
+        $name = $name !== '' ? $name : 'Bypass MAC';
+        $others = array_diff(array_map(fn ($b) => 'Bypass MAC - '.($b['mac-address'] ?? ''), $tables['bindings']), [$comment]);
+        $free = array_filter($tables['queues'], fn ($q) => ! in_array($q['comment'] ?? '', $others, true));
+        $target = fn (array $q): string => explode('/', $q['target'] ?? '')[0];
+        $key = array_find_key($free, fn ($q) => $target($q) === $address)
+            ?? ($mac !== '' ? array_find_key($free, fn ($q) => ($q['comment'] ?? '') === $comment) : null)
+            ?? array_find_key($free, fn ($q) => ($q['name'] ?? '') === $name);
+        $queue = $key === null ? null : $tables['queues'][$key];
+
+        $keepLimit = $onlyMissing && $queue && self::readableLimit($queue['max-limit'] ?? '') !== '';
+        if ($keepLimit && $target($queue) === $address) {
+            return $result;
+        }
+        // Nama Simple Queue harus unik di MikroTik.
+        if (array_any($tables['queues'], fn ($q, $k) => $k !== $key && ($q['name'] ?? '') === $name)) {
+            $name .= ' '.($mac !== '' ? $mac : $address);
+        }
+        $params = ['name' => $name, 'target' => $address.'/32', 'max-limit' => $keepLimit ? $queue['max-limit'] : $limit, 'comment' => $comment];
+        $api->comm($queue ? '/queue/simple/set' : '/queue/simple/add', $queue ? ['.id' => $queue['.id']] + $params : $params);
+        $tables['queues'][$key ?? count($tables['queues'])] = $params + ($queue ?? []);
+
+        return $result === 'failed' ? 'failed' : 'done';
     }
 
     private function removeQueues(MikrotikConnection $api, string $mac, string $name): void

@@ -27,6 +27,12 @@ class MikrotikConnection
         return is_array($result) ? array_values(array_filter($result, 'is_array')) : [];
     }
 
+    /** false setelah router berhenti menjawab; perintah berikutnya pasti gagal juga. */
+    public function alive(): bool
+    {
+        return $this->api === null || $this->api->connected;
+    }
+
     public function close(): void
     {
         $this->api?->disconnect();

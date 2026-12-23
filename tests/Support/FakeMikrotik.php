@@ -27,6 +27,9 @@ class FakeMikrotik extends MikrotikConnector
     /** @var array<string, list<array<string, string>>> jawaban tetap per perintah lain (mis. '/ip/hotspot/ip-binding/print') */
     public array $responses = [];
 
+    /** Dipanggil pada setiap perintah, mis. untuk memajukan waktu atau melempar MikrotikException. */
+    public ?\Closure $onCommand = null;
+
     public function connect(Router $router): MikrotikConnection
     {
         if ($this->offline) {
@@ -48,6 +51,7 @@ class FakeMikrotik extends MikrotikConnector
             {
                 $f = $this->fake;
                 $f->commands[] = [$command, $args];
+                $f->onCommand && ($f->onCommand)($command, $args);
                 $name = $args['?name'] ?? null;
 
                 return match ($command) {

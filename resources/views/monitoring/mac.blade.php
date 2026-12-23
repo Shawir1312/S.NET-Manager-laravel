@@ -714,15 +714,29 @@ async function syncAll() {
   fd.append('router_id', ROUTER_ID);
   fd.append('limit', '2M/2M');
 
+  let done = 0, d;
   try {
-    const r = await fetch(API, {method:'POST', body:fd, headers:{'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json'}});
-    const d = await r.json();
-    if (d.success) { 
-        btoast(d.message, 'success'); 
-        loadData(true); 
-    } else { 
-        btoast(d.message, 'danger'); 
+    // Server bekerja per putaran agar tidak kena batas waktu; diulang selama masih ada sisa yang bisa dikerjakan.
+    do {
+      const r = await fetch(API, {method:'POST', body:fd, headers:{'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json'}});
+      d = await r.json();
+      if (!d.success) break;
+      done += d.done;
+      if (btn && d.remaining) btn.innerHTML = `<span class="ico spinner-border spinner-border-sm"></span> ${done} selesai, sisa ${d.remaining}...`;
+    } while (d.remaining && d.done);
+
+    if (d.success) {
+        // "already" putaran terakhir ikut menghitung yang baru dikerjakan di putaran sebelumnya.
+        const already = Math.max(0, d.already - (done - d.done));
+        const parts = [`${done} MAC baru disinkronkan`, `${already} sudah beres (dilewati)`];
+        if (d.no_ip) parts.push(`${d.no_ip} belum punya IP`);
+        if (d.failed) parts.push(`${d.failed} ditolak MikroTik`);
+        if (d.remaining) parts.push(`${d.remaining} belum sempat, tekan lagi`);
+        btoast(parts.join(', ') + '.', d.failed || d.remaining ? 'warning' : 'success');
+    } else {
+        btoast((done ? `${done} MAC sudah disinkronkan, lalu berhenti. ` : '') + esc(d.message), 'danger');
     }
+    loadData(true);
   } catch(e) { 
       btoast('Gagal menyinkronkan: ' + e.message, 'danger'); 
   } finally { 
