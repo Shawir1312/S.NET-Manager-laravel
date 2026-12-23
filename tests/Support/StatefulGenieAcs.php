@@ -25,6 +25,9 @@ class StatefulGenieAcs
     /** Nama task yang dijalankan ONT tapi respons NBI-nya habis waktu (sesi lambat lewat VPN). */
     public array $timeoutOn = [];
 
+    /** GenieACS asli melewati AddObject pada objek _writable=false tanpa fault. Fixture FiberHome lama menyimpan tanda yang basi, jadi opsional. */
+    public bool $skipsReadOnlyObjects = false;
+
     /** Penomoran instance AddObject oleh ONT: 'max' = terbesar+1, 'lowest' = nomor kosong terkecil. */
     public string $addObjectNumbering = 'max';
 
@@ -137,6 +140,9 @@ class StatefulGenieAcs
         switch ($task['name']) {
             case 'addObject':
                 $node = &$this->node($task['objectName']);
+                if ($this->skipsReadOnlyObjects && ($node['_writable'] ?? null) === false) {
+                    break;
+                }
                 $ids = array_filter(array_keys($node), 'is_numeric');
                 $next = $ids ? max($ids) + 1 : 1;
                 if ($this->addObjectNumbering === 'lowest') {

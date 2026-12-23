@@ -99,6 +99,12 @@ final class ParameterTree
         ];
     }
 
+    /** Tanda "bisa ditulis" dari ONT untuk parameter atau objek; null bila belum pernah dibaca. */
+    public function writable(string $path): ?bool
+    {
+        return $this->node($path)['_writable'] ?? null;
+    }
+
     /**
      * Nomor instance objek (anak numerik), mis. instances("...WLANConfiguration") -> [1,2,...,8].
      *

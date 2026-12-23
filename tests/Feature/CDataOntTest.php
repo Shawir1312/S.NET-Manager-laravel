@@ -36,6 +36,7 @@ class CDataOntTest extends TestCase
         $this->tech = User::factory()->teknisi()->create();
         $this->device = OntDevice::create(['genieacs_id' => 'D05FAF-FD511GD-CDTC00000001', 'serial_number' => 'CDTC00000001']);
         $this->acs = (new StatefulGenieAcs($this->cdataDoc()))->fake();
+        $this->acs->skipsReadOnlyObjects = true;
     }
 
     private function registerModel(): OntModel
@@ -77,6 +78,7 @@ class CDataOntTest extends TestCase
         return [
             'PPPoE pelanggan' => ['pppoe', 'ppp', 'INTERNET', 'IP_Routed', 2, 'INTERNET'],
             'hotspot bridge' => ['bridge', 'ppp', 'Other', 'PPPoE_Bridged', 0, 'OTHER'],
+            'hotspot bridge dari template slot IP' => ['bridge', 'ip', 'Other', 'PPPoE_Bridged', 0, 'OTHER'],
         ];
     }
 
@@ -96,7 +98,7 @@ class CDataOntTest extends TestCase
         $status = $this->actingAs($this->tech)->getJson("/api/configuration/{$id}/status")->json();
         $this->assertSame('success', $status['status'], json_encode($status));
         $sent = collect($this->acs->tasks)->where('name', 'setParameterValues')->flatMap(fn (array $t) => $t['parameterValues'])->mapWithKeys(fn (array $v) => [$v[0] => $v[1]]);
-        $wan = self::WAN.'3.WANPPPConnection.1.';
+        $wan = self::WAN.'2.WANPPPConnection.2.';
         $this->assertSame($connectionType, $sent[$wan.'ConnectionType']);
         $this->assertSame($vlanMode, $sent[$wan.'X_GC_VLANMode']);
         $this->assertSame(200, $sent[$wan.'X_GC_VLANIDMark']);
@@ -105,6 +107,32 @@ class CDataOntTest extends TestCase
         $this->assertSame('wifiaman123', $sent['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase']);
         // WAN manajemen (TR-069) tidak boleh tersentuh: modem akan hilang dari ACS.
         $this->assertFalse($sent->keys()->contains(fn (string $path) => str_starts_with($path, self::WAN.'1.')));
+    }
+
+    /** @return array<string, mixed> */
+    private function previewBridge(): array
+    {
+        return $this->actingAs($this->tech)->postJson("/api/ont/{$this->device->id}/preview", [
+            'device_id' => $this->device->id, 'idempotency_key' => (string) Str::uuid(), 'service_type' => 'bridge',
+            'wan' => ['mode' => 'new', 'slot' => 'ppp', 'vlan_id' => 200, 'service_list' => 'Other'],
+            'ssids' => [], 'binding' => ['lan' => [1], 'wlan' => []],
+        ])->json();
+    }
+
+    public function test_new_wan_prefers_an_empty_connection_device(): void
+    {
+        $this->registerModel();
+        $this->acs->doc['InternetGatewayDevice']['WANDevice']['1']['WANConnectionDevice']['3'] = ['_object' => true, '_writable' => true, 'WANPPPConnection' => ['_object' => true, '_writable' => true]];
+
+        $this->assertStringContainsString('WANConnectionDevice.3.WANPPPConnection', json_encode($this->previewBridge()));
+    }
+
+    public function test_new_wan_is_refused_when_only_the_management_connection_exists(): void
+    {
+        $this->registerModel();
+        unset($this->acs->doc['InternetGatewayDevice']['WANDevice']['1']['WANConnectionDevice']['2']);
+
+        $this->assertStringContainsString('hanya punya WAN manajemen TR-069', json_encode($this->previewBridge()));
     }
 
     public function test_optical_power_with_unit_is_read_as_dbm(): void
