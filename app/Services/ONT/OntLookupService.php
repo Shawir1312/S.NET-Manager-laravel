@@ -221,13 +221,21 @@ class OntLookupService
         $start = now()->startOfSecond();
         $synced = 0;
         $complete = false;
+        $tried = [];
         for ($page = 0; $page < $maxPages; $page++) {
             $batch = $this->acs->listDevices($pageSize, $page * $pageSize, OntLiveInfo::PROJECTION);
             foreach ($batch as $tree) {
                 if (blank($tree->deviceId()['serial_number'])) {
                     continue;
                 }
-                $device = $this->devices->upsertFromGenieAcs($tree, $this->detector->detect($tree));
+                $detection = $this->detector->detect($tree);
+                $device = $this->devices->upsertFromGenieAcs($tree, $detection);
+                // Tipe modem baru dari vendor yang didukung: dokumen lengkapnya dibaca sekali untuk mendaftarkan model.
+                $type = "{$detection->vendor?->value} {$detection->productClass}";
+                if ($detection->vendor && ! $detection->model && ! isset($tried[$type])) {
+                    $tried[$type] = true;
+                    $device = rescue(fn () => $this->inspect($device)['device'], $device);
+                }
                 $live = OntLiveInfo::fromTree($tree);
                 $device->forceFill([
                     'ip_address' => $live['ip_address'] ?? $device->ip_address,

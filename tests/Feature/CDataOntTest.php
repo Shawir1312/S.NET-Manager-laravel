@@ -60,6 +60,17 @@ class CDataOntTest extends TestCase
         }
     }
 
+    public function test_scheduled_sync_registers_the_new_model_once(): void
+    {
+        $this->artisan('ont:sync')->assertSuccessful();
+        $this->artisan('ont:sync')->assertSuccessful();
+
+        $model = OntModel::where(['vendor' => Vendor::CData, 'product_class' => 'FD511GD'])->sole();
+        $this->assertSame($model->id, $this->device->fresh()->ont_model_id);
+        $this->assertTrue($model->parameterMappings()->where('key', 'wan.ppp.vlan_id')->value('verified'));
+        $this->assertSame('-18.86', $this->device->fresh()->parameters_snapshot['rx']);
+    }
+
     /** @return array<string, array{0: string, 1: string, 2: string, 3: string, 4: int, 5: string}> */
     public static function services(): array
     {
