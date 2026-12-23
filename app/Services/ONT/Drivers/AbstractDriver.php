@@ -146,7 +146,7 @@ abstract class AbstractDriver implements ONTInterface
         $values = [];
 
         if ($ctx->hasMapping("wan.{$s}.vlan_enable")) {
-            $values[] = $this->val($ctx, $plan, "wan.{$s}.vlan_enable", $vars, true);
+            $values[] = $this->val($ctx, $plan, "wan.{$s}.vlan_enable", $vars, $this->vlanEnableValue($req->serviceType));
         }
         if ($ctx->hasMapping("wan.{$s}.vlan_id")) {
             $values[] = $this->val($ctx, $plan, "wan.{$s}.vlan_id", $vars, $req->wan['vlan_id']);
@@ -407,6 +407,12 @@ abstract class AbstractDriver implements ONTInterface
         }
 
         return $this->val($ctx, $plan, "wan.{$slot}.name", $vars, $req->wan['name'] ?? WANMapper::defaultName($req->serviceType, $req->wan['vlan_id'], $serviceList));
+    }
+
+    /** Nilai parameter pengaktif VLAN; sebagian merek memakai angka mode, bukan boolean. */
+    protected function vlanEnableValue(ServiceType $service): bool|int
+    {
+        return true;
     }
 
     /** Slot WAN untuk PPPoE. Default WANPPPConnection; bisa diubah lewat capability.extra.pppoe_slot. */

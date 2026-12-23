@@ -7,6 +7,7 @@ use App\Enums\ModelSupportStatus;
 use App\Enums\Vendor;
 use App\Models\OntModel;
 use App\Services\GenieACS\ParameterTree;
+use App\Services\ONT\Drivers\CData\CDataParameters;
 use App\Services\ONT\Drivers\FiberHome\FiberHomeParameters;
 use App\Services\ONT\Drivers\Huawei\HuaweiParameters;
 use App\Services\ONT\Drivers\StandardParameters;
@@ -50,7 +51,7 @@ class ModelRegistrar
             'vlan_max' => 4094,
             'extra' => [
                 'pppoe_slot' => 'ppp',
-                'wan_name_auto' => $vendor === Vendor::FiberHome,
+                'wan_name_auto' => in_array($vendor, [Vendor::FiberHome, Vendor::CData], true),
                 // ZTE F609 asli menolak AddObject WANConnectionDevice (cwmp.9002): tambah WAN di WCD yang ada.
                 'new_wan_strategy' => $vendor === Vendor::ZTE ? 'existing_wcd' : 'new_wcd',
             ],
@@ -69,7 +70,7 @@ class ModelRegistrar
     private function bindingMethod(Vendor $vendor, string $pc): BindingMethod
     {
         return match ($vendor) {
-            Vendor::FiberHome => BindingMethod::StringList,
+            Vendor::FiberHome, Vendor::CData => BindingMethod::StringList,
             Vendor::Huawei => BindingMethod::Flags,
             Vendor::ZTE => in_array(strtoupper($pc), ZTEDriver::WAN_PLUS_LAN_MODELS, true) ? BindingMethod::WanPlusLan : BindingMethod::Unknown,
         };
@@ -87,6 +88,7 @@ class ModelRegistrar
             Vendor::FiberHome => [[FiberHomeParameters::verified(), FiberHomeParameters::unverified()], FiberHomeParameters::serviceListValues()],
             Vendor::ZTE => [[ZTEParameters::unverified()], ZTEParameters::serviceListValues()],
             Vendor::Huawei => [[HuaweiParameters::unverified()], HuaweiParameters::serviceListValues()],
+            Vendor::CData => [[CDataParameters::unverified()], CDataParameters::serviceListValues()],
         };
         foreach ($sets as $set) {
             foreach ($set as $k => $def) {

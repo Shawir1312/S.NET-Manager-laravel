@@ -7,6 +7,7 @@ enum Vendor: string
     case FiberHome = 'fiberhome';
     case ZTE = 'zte';
     case Huawei = 'huawei';
+    case CData = 'cdata';
 
     public function label(): string
     {
@@ -14,6 +15,7 @@ enum Vendor: string
             self::FiberHome => 'FiberHome',
             self::ZTE => 'ZTE',
             self::Huawei => 'Huawei',
+            self::CData => 'C-Data',
         };
     }
 
@@ -29,6 +31,7 @@ enum Vendor: string
             self::FiberHome => ['FiberHome', 'FIBERHOME', 'Fiberhome'],
             self::ZTE => ['ZTE', 'zte'],
             self::Huawei => ['Huawei Technologies Co., Ltd', 'HUAWEI', 'Huawei'],
+            self::CData => ['CDTC'],
         };
     }
 

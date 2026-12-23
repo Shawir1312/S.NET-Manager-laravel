@@ -34,7 +34,7 @@ final class DetectionResult
     public function message(): string
     {
         if ($this->vendor === null) {
-            return "Vendor \"{$this->manufacturer}\" belum didukung. Aplikasi mendukung FiberHome, ZTE, dan Huawei.";
+            return "Vendor \"{$this->manufacturer}\" belum didukung. Aplikasi mendukung ".implode(', ', array_map(fn (Vendor $v) => $v->label(), Vendor::cases())).'.';
         }
         if ($this->model === null) {
             return "Model {$this->vendor->label()} {$this->productClass} (firmware {$this->softwareVersion}) belum terdaftar di Device Models.";

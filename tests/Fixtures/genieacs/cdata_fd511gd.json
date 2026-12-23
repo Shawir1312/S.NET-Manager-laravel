@@ -1,0 +1,3294 @@
+[
+ {
+  "_id": "D05FAF-FD511GD-CDTC00000001",
+  "_deviceId": {
+   "_Manufacturer": "CDTC",
+   "_OUI": "D05FAF",
+   "_ProductClass": "FD511GD",
+   "_SerialNumber": "CDTC00000001"
+  },
+  "_lastInform": "2026-12-23T02:16:47.768Z",
+  "_registered": "2026-11-01T11:46:38.630Z",
+  "InternetGatewayDevice": {
+   "_object": true,
+   "_writable": false,
+   "DeviceInfo": {
+    "_object": true,
+    "_writable": true,
+    "AdditionalHardwareVersion": {
+     "_object": false,
+     "_writable": false
+    },
+    "AdditionalSoftwareVersion": {
+     "_object": false,
+     "_writable": false
+    },
+    "Description": {
+     "_object": false,
+     "_writable": false
+    },
+    "DeviceLog": {
+     "_object": false,
+     "_writable": false
+    },
+    "EnabledOptions": {
+     "_object": false,
+     "_writable": false
+    },
+    "FirstUseDate": {
+     "_object": false,
+     "_writable": false
+    },
+    "HardwareVersion": {
+     "_object": false,
+     "_writable": false,
+     "_value": [
+      "F550.1B",
+      "xsd:string"
+     ],
+     "_type": "xsd:string"
+    },
+    "Manufacturer": {
+     "_object": false,
+     "_writable": false
+    },
+    "ManufacturerOUI": {
+     "_object": false,
+     "_writable": false,
+     "_value": [
+      "D05FAF",
+      "xsd:string"
+     ],
+     "_type": "xsd:string"
+    },
+    "MemoryStatus": {
+     "_object": true,
+     "_writable": false
+    },
+    "ModelName": {
+     "_object": false,
+     "_writable": false,
+     "_value": [
+      "FD511GD",
+      "xsd:string"
+     ],
+     "_type": "xsd:string"
+    },
+    "ModemFirmwareVersion": {
+     "_object": false,
+     "_writable": false
+    },
+    "ProcessStatus": {
+     "_object": true,
+     "_writable": false
+    },
+    "ProductClass": {
+     "_object": false,
+     "_writable": false
+    },
+    "ProvisioningCode": {
+     "_object": false,
+     "_writable": true,
+     "_value": [
+      "TLCO.GRP2",
+      "xsd:string"
+     ],
+     "_type": "xsd:string"
+    },
+    "SerialNumber": {
+     "_object": false,
+     "_writable": false
+    },
+    "SoftwareVersion": {
+     "_object": false,
+     "_writable": false,
+     "_value": [
+      "V3.3.26",
+      "xsd:string"
+     ],
+     "_type": "xsd:string"
+    },
+    "SpecVersion": {
+     "_object": false,
+     "_writable": false,
+     "_value": [
+      "1.0",
+      "xsd:string"
+     ],
+     "_type": "xsd:string"
+    },
+    "TemperatureStatus": {
+     "_object": true,
+     "_writable": false
+    },
+    "UpTime": {
+     "_object": false,
+     "_writable": false,
+     "_value": [
+      16309,
+      "xsd:unsignedInt"
+     ],
+     "_type": "xsd:unsignedInt"
+    },
+    "VendorConfigFile": {
+     "_object": true,
+     "_writable": false
+    },
+    "VendorConfigFileNumberOfEntries": {
+     "_object": false,
+     "_writable": false
+    },
+    "VendorLogFile": {
+     "_object": true,
+     "_writable": false
+    },
+    "VendorLogFileNumberOfEntries": {
+     "_object": false,
+     "_writable": false
+    },
+    "X_CMS_BuildInfo": {
+     "_object": false,
+     "_writable": false
+    },
+    "X_CMS_CPUUsage": {
+     "_object": false,
+     "_writable": false
+    },
+    "X_CMS_MemUsage": {
+     "_object": false,
+     "_writable": false
+    },
+    "X_CT-COM_Alarm": {
+     "_object": true,
+     "_writable": false
+    },
+    "X_CT-COM_Monitor": {
+     "_object": true,
+     "_writable": false
+    },
+    "X_CT-COM_TeleComAccount": {
+     "_object": true,
+     "_writable": false
+    },
+    "XponInterface": {
+     "_object": true,
+     "_writable": false,
+     "RXPower": {
+      "_object": false,
+      "_writable": false,
+      "_value": [
+       "-18.86 dBm",
+       "xsd:string"
+      ],
+      "_type": "xsd:string"
+     },
+     "TXPower": {
+      "_object": false,
+      "_writable": false,
+      "_value": [
+       "2.12 dBm",
+       "xsd:string"
+      ],
+      "_type": "xsd:string"
+     }
+    }
+   },
+   "LANDevice": {
+    "_object": true,
+    "_writable": true,
+    "1": {
+     "_object": true,
+     "_writable": false,
+     "LANEthernetInterfaceConfig": {
+      "_object": true,
+      "_writable": true,
+      "1": {
+       "Enable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         true,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "_object": true
+      },
+      "2": {
+       "Enable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         true,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "_object": true
+      }
+     },
+     "WLANConfiguration": {
+      "_object": true,
+      "_writable": false,
+      "1": {
+       "_object": true,
+       "_writable": true,
+       "AuthenticationServiceMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "AutoChannelEnable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         true,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "AutoRateFallBackEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "BSSID": {
+        "_object": false,
+        "_writable": false
+       },
+       "BandSteeringEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicDataTransmitRates": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "BeaconAdvertisementEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "BeaconType": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "None",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "Channel": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         5,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "ChannelsInUse": {
+        "_object": false,
+        "_writable": false
+       },
+       "DeviceOperationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "DistanceFromRoot": {
+        "_object": false,
+        "_writable": false
+       },
+       "Enable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         true,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "IEEE11iAuthenticationMode": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "PSKAuthentication",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "IEEE11iEncryptionModes": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "TKIPandAESEncryption",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "InsecureOOBAccessEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "KeyPassphrase": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "LocationDescription": {
+        "_object": false,
+        "_writable": true
+       },
+       "MACAddressControlEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "MaxBitRate": {
+        "_object": false,
+        "_writable": true
+       },
+       "Name": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperatingChannelBandwidth": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperatingStandard": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperationalDataTransmitRates": {
+        "_object": false,
+        "_writable": true
+       },
+       "PeerBSSID": {
+        "_object": false,
+        "_writable": true
+       },
+       "PossibleChannels": {
+        "_object": false,
+        "_writable": false
+       },
+       "PossibleDataTransmitRates": {
+        "_object": false,
+        "_writable": false
+       },
+       "PreSharedKey": {
+        "_object": true,
+        "_writable": true,
+        "1": {
+         "_object": true,
+         "_writable": false,
+         "AssociatedDeviceMACAddress": {
+          "_object": false,
+          "_writable": true
+         },
+         "KeyPassphrase": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "PreSharedKey": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         }
+        }
+       },
+       "RadioEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "RegulatoryDomain": {
+        "_object": false,
+        "_writable": true
+       },
+       "SSID": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "S.NET",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "SSIDAdvertisementEnabled": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         true,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "Standard": {
+        "_object": false,
+        "_writable": false,
+        "_value": [
+         "b,g,n",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "Status": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalAssociations": {
+        "_object": false,
+        "_writable": false,
+        "_value": [
+         2,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "TotalBytesReceived": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalBytesSent": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalIntegrityFailures": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPSKFailures": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPacketsReceived": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPacketsSent": {
+        "_object": false,
+        "_writable": false
+       },
+       "TransmitPower": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         100,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "TransmitPowerSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "UAPSDEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "UAPSDSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "WEPEncryptionLevel": {
+        "_object": false,
+        "_writable": false
+       },
+       "WMMEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "WMMSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "WPAAuthenticationMode": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "PSKAuthentication",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "WPAEncryptionModes": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "TKIPandAESEncryption",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "X_GC_APModuleEnable": {
+        "_object": false,
+        "_writable": true
+       }
+      },
+      "2": {
+       "_object": true,
+       "_writable": true,
+       "AuthenticationServiceMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "AutoChannelEnable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         true,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "AutoRateFallBackEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "BSSID": {
+        "_object": false,
+        "_writable": false
+       },
+       "BandSteeringEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicDataTransmitRates": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "BeaconAdvertisementEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "BeaconType": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "WPAand11i",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "Channel": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         5,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "ChannelsInUse": {
+        "_object": false,
+        "_writable": false
+       },
+       "DeviceOperationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "DistanceFromRoot": {
+        "_object": false,
+        "_writable": false
+       },
+       "Enable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         false,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "IEEE11iAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "IEEE11iEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "InsecureOOBAccessEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "KeyPassphrase": {
+        "_object": false,
+        "_writable": true
+       },
+       "LocationDescription": {
+        "_object": false,
+        "_writable": true
+       },
+       "MACAddressControlEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "MaxBitRate": {
+        "_object": false,
+        "_writable": true
+       },
+       "Name": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperatingChannelBandwidth": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperatingStandard": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperationalDataTransmitRates": {
+        "_object": false,
+        "_writable": true
+       },
+       "PeerBSSID": {
+        "_object": false,
+        "_writable": true
+       },
+       "PossibleChannels": {
+        "_object": false,
+        "_writable": false
+       },
+       "PossibleDataTransmitRates": {
+        "_object": false,
+        "_writable": false
+       },
+       "PreSharedKey": {
+        "_object": true,
+        "_writable": true,
+        "1": {
+         "_object": true,
+         "_writable": false,
+         "AssociatedDeviceMACAddress": {
+          "_object": false,
+          "_writable": true
+         },
+         "KeyPassphrase": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "PreSharedKey": {
+          "_object": false,
+          "_writable": true
+         }
+        }
+       },
+       "RadioEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "RegulatoryDomain": {
+        "_object": false,
+        "_writable": true
+       },
+       "SSID": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "HGW-000001-1",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "SSIDAdvertisementEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "Standard": {
+        "_object": false,
+        "_writable": false
+       },
+       "Status": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalAssociations": {
+        "_object": false,
+        "_writable": false,
+        "_value": [
+         0,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "TotalBytesReceived": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalBytesSent": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalIntegrityFailures": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPSKFailures": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPacketsReceived": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPacketsSent": {
+        "_object": false,
+        "_writable": false
+       },
+       "TransmitPower": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         100,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "TransmitPowerSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "UAPSDEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "UAPSDSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "WEPEncryptionLevel": {
+        "_object": false,
+        "_writable": false
+       },
+       "WMMEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "WMMSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "WPAAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "WPAEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "X_GC_APModuleEnable": {
+        "_object": false,
+        "_writable": true
+       }
+      },
+      "3": {
+       "_object": true,
+       "_writable": true,
+       "AuthenticationServiceMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "AutoChannelEnable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         true,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "AutoRateFallBackEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "BSSID": {
+        "_object": false,
+        "_writable": false
+       },
+       "BandSteeringEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicDataTransmitRates": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "BeaconAdvertisementEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "BeaconType": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "WPAand11i",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "Channel": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         5,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "ChannelsInUse": {
+        "_object": false,
+        "_writable": false
+       },
+       "DeviceOperationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "DistanceFromRoot": {
+        "_object": false,
+        "_writable": false
+       },
+       "Enable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         false,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "IEEE11iAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "IEEE11iEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "InsecureOOBAccessEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "KeyPassphrase": {
+        "_object": false,
+        "_writable": true
+       },
+       "LocationDescription": {
+        "_object": false,
+        "_writable": true
+       },
+       "MACAddressControlEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "MaxBitRate": {
+        "_object": false,
+        "_writable": true
+       },
+       "Name": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperatingChannelBandwidth": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperatingStandard": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperationalDataTransmitRates": {
+        "_object": false,
+        "_writable": true
+       },
+       "PeerBSSID": {
+        "_object": false,
+        "_writable": true
+       },
+       "PossibleChannels": {
+        "_object": false,
+        "_writable": false
+       },
+       "PossibleDataTransmitRates": {
+        "_object": false,
+        "_writable": false
+       },
+       "PreSharedKey": {
+        "_object": true,
+        "_writable": true,
+        "1": {
+         "_object": true,
+         "_writable": false,
+         "AssociatedDeviceMACAddress": {
+          "_object": false,
+          "_writable": true
+         },
+         "KeyPassphrase": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "PreSharedKey": {
+          "_object": false,
+          "_writable": true
+         }
+        }
+       },
+       "RadioEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "RegulatoryDomain": {
+        "_object": false,
+        "_writable": true
+       },
+       "SSID": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "HGW-000001-2",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "SSIDAdvertisementEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "Standard": {
+        "_object": false,
+        "_writable": false
+       },
+       "Status": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalAssociations": {
+        "_object": false,
+        "_writable": false,
+        "_value": [
+         0,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "TotalBytesReceived": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalBytesSent": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalIntegrityFailures": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPSKFailures": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPacketsReceived": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPacketsSent": {
+        "_object": false,
+        "_writable": false
+       },
+       "TransmitPower": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         100,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "TransmitPowerSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "UAPSDEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "UAPSDSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "WEPEncryptionLevel": {
+        "_object": false,
+        "_writable": false
+       },
+       "WMMEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "WMMSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "WPAAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "WPAEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "X_GC_APModuleEnable": {
+        "_object": false,
+        "_writable": true
+       }
+      },
+      "4": {
+       "_object": true,
+       "_writable": true,
+       "AuthenticationServiceMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "AutoChannelEnable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         true,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "AutoRateFallBackEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "BSSID": {
+        "_object": false,
+        "_writable": false
+       },
+       "BandSteeringEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicDataTransmitRates": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "BeaconAdvertisementEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "BeaconType": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "WPAand11i",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "Channel": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         5,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "ChannelsInUse": {
+        "_object": false,
+        "_writable": false
+       },
+       "DeviceOperationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "DistanceFromRoot": {
+        "_object": false,
+        "_writable": false
+       },
+       "Enable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         false,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "IEEE11iAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "IEEE11iEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "InsecureOOBAccessEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "KeyPassphrase": {
+        "_object": false,
+        "_writable": true
+       },
+       "LocationDescription": {
+        "_object": false,
+        "_writable": true
+       },
+       "MACAddressControlEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "MaxBitRate": {
+        "_object": false,
+        "_writable": true
+       },
+       "Name": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperatingChannelBandwidth": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperatingStandard": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperationalDataTransmitRates": {
+        "_object": false,
+        "_writable": true
+       },
+       "PeerBSSID": {
+        "_object": false,
+        "_writable": true
+       },
+       "PossibleChannels": {
+        "_object": false,
+        "_writable": false
+       },
+       "PossibleDataTransmitRates": {
+        "_object": false,
+        "_writable": false
+       },
+       "PreSharedKey": {
+        "_object": true,
+        "_writable": true,
+        "1": {
+         "_object": true,
+         "_writable": false,
+         "AssociatedDeviceMACAddress": {
+          "_object": false,
+          "_writable": true
+         },
+         "KeyPassphrase": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "PreSharedKey": {
+          "_object": false,
+          "_writable": true
+         }
+        }
+       },
+       "RadioEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "RegulatoryDomain": {
+        "_object": false,
+        "_writable": true
+       },
+       "SSID": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "HGW-000001-3",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "SSIDAdvertisementEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "Standard": {
+        "_object": false,
+        "_writable": false
+       },
+       "Status": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalAssociations": {
+        "_object": false,
+        "_writable": false,
+        "_value": [
+         0,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "TotalBytesReceived": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalBytesSent": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalIntegrityFailures": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPSKFailures": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPacketsReceived": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPacketsSent": {
+        "_object": false,
+        "_writable": false
+       },
+       "TransmitPower": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         100,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "TransmitPowerSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "UAPSDEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "UAPSDSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "WEPEncryptionLevel": {
+        "_object": false,
+        "_writable": false
+       },
+       "WMMEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "WMMSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "WPAAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "WPAEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "X_GC_APModuleEnable": {
+        "_object": false,
+        "_writable": true
+       }
+      },
+      "5": {
+       "_object": true,
+       "_writable": true,
+       "AuthenticationServiceMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "AutoChannelEnable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         false,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "AutoRateFallBackEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "BSSID": {
+        "_object": false,
+        "_writable": false
+       },
+       "BandSteeringEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicDataTransmitRates": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "BeaconAdvertisementEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "BeaconType": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "None",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "Channel": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         161,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "ChannelsInUse": {
+        "_object": false,
+        "_writable": false
+       },
+       "DeviceOperationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "DistanceFromRoot": {
+        "_object": false,
+        "_writable": false
+       },
+       "Enable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         true,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "IEEE11iAuthenticationMode": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "PSKAuthentication",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "IEEE11iEncryptionModes": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "TKIPandAESEncryption",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "InsecureOOBAccessEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "KeyPassphrase": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "LocationDescription": {
+        "_object": false,
+        "_writable": true
+       },
+       "MACAddressControlEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "MaxBitRate": {
+        "_object": false,
+        "_writable": true
+       },
+       "Name": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperatingChannelBandwidth": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperatingStandard": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperationalDataTransmitRates": {
+        "_object": false,
+        "_writable": true
+       },
+       "PeerBSSID": {
+        "_object": false,
+        "_writable": true
+       },
+       "PossibleChannels": {
+        "_object": false,
+        "_writable": false
+       },
+       "PossibleDataTransmitRates": {
+        "_object": false,
+        "_writable": false
+       },
+       "PreSharedKey": {
+        "_object": true,
+        "_writable": true,
+        "1": {
+         "_object": true,
+         "_writable": false,
+         "AssociatedDeviceMACAddress": {
+          "_object": false,
+          "_writable": true
+         },
+         "KeyPassphrase": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "PreSharedKey": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         }
+        }
+       },
+       "RadioEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "RegulatoryDomain": {
+        "_object": false,
+        "_writable": true
+       },
+       "SSID": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "S.NET",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "SSIDAdvertisementEnabled": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         true,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "Standard": {
+        "_object": false,
+        "_writable": false,
+        "_value": [
+         "a,n,ac",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "Status": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalAssociations": {
+        "_object": false,
+        "_writable": false,
+        "_value": [
+         4,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "TotalBytesReceived": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalBytesSent": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalIntegrityFailures": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPSKFailures": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPacketsReceived": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPacketsSent": {
+        "_object": false,
+        "_writable": false
+       },
+       "TransmitPower": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         100,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "TransmitPowerSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "UAPSDEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "UAPSDSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "WEPEncryptionLevel": {
+        "_object": false,
+        "_writable": false
+       },
+       "WMMEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "WMMSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "WPAAuthenticationMode": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "PSKAuthentication",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "WPAEncryptionModes": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "TKIPandAESEncryption",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "X_GC_APModuleEnable": {
+        "_object": false,
+        "_writable": true
+       }
+      },
+      "6": {
+       "_object": true,
+       "_writable": true,
+       "AuthenticationServiceMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "AutoChannelEnable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         false,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "AutoRateFallBackEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "BSSID": {
+        "_object": false,
+        "_writable": false
+       },
+       "BandSteeringEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicDataTransmitRates": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "BeaconAdvertisementEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "BeaconType": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "WPAand11i",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "Channel": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         161,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "ChannelsInUse": {
+        "_object": false,
+        "_writable": false
+       },
+       "DeviceOperationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "DistanceFromRoot": {
+        "_object": false,
+        "_writable": false
+       },
+       "Enable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         false,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "IEEE11iAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "IEEE11iEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "InsecureOOBAccessEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "KeyPassphrase": {
+        "_object": false,
+        "_writable": true
+       },
+       "LocationDescription": {
+        "_object": false,
+        "_writable": true
+       },
+       "MACAddressControlEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "MaxBitRate": {
+        "_object": false,
+        "_writable": true
+       },
+       "Name": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperatingChannelBandwidth": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperatingStandard": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperationalDataTransmitRates": {
+        "_object": false,
+        "_writable": true
+       },
+       "PeerBSSID": {
+        "_object": false,
+        "_writable": true
+       },
+       "PossibleChannels": {
+        "_object": false,
+        "_writable": false
+       },
+       "PossibleDataTransmitRates": {
+        "_object": false,
+        "_writable": false
+       },
+       "PreSharedKey": {
+        "_object": true,
+        "_writable": true,
+        "1": {
+         "_object": true,
+         "_writable": false,
+         "AssociatedDeviceMACAddress": {
+          "_object": false,
+          "_writable": true
+         },
+         "KeyPassphrase": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "PreSharedKey": {
+          "_object": false,
+          "_writable": true
+         }
+        }
+       },
+       "RadioEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "RegulatoryDomain": {
+        "_object": false,
+        "_writable": true
+       },
+       "SSID": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "HGW-000001-5G-1",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "SSIDAdvertisementEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "Standard": {
+        "_object": false,
+        "_writable": false
+       },
+       "Status": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalAssociations": {
+        "_object": false,
+        "_writable": false,
+        "_value": [
+         0,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "TotalBytesReceived": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalBytesSent": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalIntegrityFailures": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPSKFailures": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPacketsReceived": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPacketsSent": {
+        "_object": false,
+        "_writable": false
+       },
+       "TransmitPower": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         100,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "TransmitPowerSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "UAPSDEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "UAPSDSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "WEPEncryptionLevel": {
+        "_object": false,
+        "_writable": false
+       },
+       "WMMEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "WMMSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "WPAAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "WPAEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "X_GC_APModuleEnable": {
+        "_object": false,
+        "_writable": true
+       }
+      },
+      "7": {
+       "_object": true,
+       "_writable": true,
+       "AuthenticationServiceMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "AutoChannelEnable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         false,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "AutoRateFallBackEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "BSSID": {
+        "_object": false,
+        "_writable": false
+       },
+       "BandSteeringEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicDataTransmitRates": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "BeaconAdvertisementEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "BeaconType": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "WPAand11i",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "Channel": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         161,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "ChannelsInUse": {
+        "_object": false,
+        "_writable": false
+       },
+       "DeviceOperationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "DistanceFromRoot": {
+        "_object": false,
+        "_writable": false
+       },
+       "Enable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         false,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "IEEE11iAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "IEEE11iEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "InsecureOOBAccessEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "KeyPassphrase": {
+        "_object": false,
+        "_writable": true
+       },
+       "LocationDescription": {
+        "_object": false,
+        "_writable": true
+       },
+       "MACAddressControlEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "MaxBitRate": {
+        "_object": false,
+        "_writable": true
+       },
+       "Name": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperatingChannelBandwidth": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperatingStandard": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperationalDataTransmitRates": {
+        "_object": false,
+        "_writable": true
+       },
+       "PeerBSSID": {
+        "_object": false,
+        "_writable": true
+       },
+       "PossibleChannels": {
+        "_object": false,
+        "_writable": false
+       },
+       "PossibleDataTransmitRates": {
+        "_object": false,
+        "_writable": false
+       },
+       "PreSharedKey": {
+        "_object": true,
+        "_writable": true,
+        "1": {
+         "_object": true,
+         "_writable": false,
+         "AssociatedDeviceMACAddress": {
+          "_object": false,
+          "_writable": true
+         },
+         "KeyPassphrase": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "PreSharedKey": {
+          "_object": false,
+          "_writable": true
+         }
+        }
+       },
+       "RadioEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "RegulatoryDomain": {
+        "_object": false,
+        "_writable": true
+       },
+       "SSID": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "HGW-000001-5G-2",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "SSIDAdvertisementEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "Standard": {
+        "_object": false,
+        "_writable": false
+       },
+       "Status": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalAssociations": {
+        "_object": false,
+        "_writable": false,
+        "_value": [
+         0,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "TotalBytesReceived": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalBytesSent": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalIntegrityFailures": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPSKFailures": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPacketsReceived": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPacketsSent": {
+        "_object": false,
+        "_writable": false
+       },
+       "TransmitPower": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         100,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "TransmitPowerSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "UAPSDEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "UAPSDSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "WEPEncryptionLevel": {
+        "_object": false,
+        "_writable": false
+       },
+       "WMMEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "WMMSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "WPAAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "WPAEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "X_GC_APModuleEnable": {
+        "_object": false,
+        "_writable": true
+       }
+      },
+      "8": {
+       "_object": true,
+       "_writable": true,
+       "AuthenticationServiceMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "AutoChannelEnable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         false,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "AutoRateFallBackEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "BSSID": {
+        "_object": false,
+        "_writable": false
+       },
+       "BandSteeringEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicDataTransmitRates": {
+        "_object": false,
+        "_writable": true
+       },
+       "BasicEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "BeaconAdvertisementEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "BeaconType": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "WPAand11i",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "Channel": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         161,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "ChannelsInUse": {
+        "_object": false,
+        "_writable": false
+       },
+       "DeviceOperationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "DistanceFromRoot": {
+        "_object": false,
+        "_writable": false
+       },
+       "Enable": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         false,
+         "xsd:boolean"
+        ],
+        "_type": "xsd:boolean"
+       },
+       "IEEE11iAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "IEEE11iEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "InsecureOOBAccessEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "KeyPassphrase": {
+        "_object": false,
+        "_writable": true
+       },
+       "LocationDescription": {
+        "_object": false,
+        "_writable": true
+       },
+       "MACAddressControlEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "MaxBitRate": {
+        "_object": false,
+        "_writable": true
+       },
+       "Name": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperatingChannelBandwidth": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperatingStandard": {
+        "_object": false,
+        "_writable": false
+       },
+       "OperationalDataTransmitRates": {
+        "_object": false,
+        "_writable": true
+       },
+       "PeerBSSID": {
+        "_object": false,
+        "_writable": true
+       },
+       "PossibleChannels": {
+        "_object": false,
+        "_writable": false
+       },
+       "PossibleDataTransmitRates": {
+        "_object": false,
+        "_writable": false
+       },
+       "PreSharedKey": {
+        "_object": true,
+        "_writable": true,
+        "1": {
+         "_object": true,
+         "_writable": false,
+         "AssociatedDeviceMACAddress": {
+          "_object": false,
+          "_writable": true
+         },
+         "KeyPassphrase": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "PreSharedKey": {
+          "_object": false,
+          "_writable": true
+         }
+        }
+       },
+       "RadioEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "RegulatoryDomain": {
+        "_object": false,
+        "_writable": true
+       },
+       "SSID": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         "HGW-000001-5G-3",
+         "xsd:string"
+        ],
+        "_type": "xsd:string"
+       },
+       "SSIDAdvertisementEnabled": {
+        "_object": false,
+        "_writable": true
+       },
+       "Standard": {
+        "_object": false,
+        "_writable": false
+       },
+       "Status": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalAssociations": {
+        "_object": false,
+        "_writable": false,
+        "_value": [
+         0,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "TotalBytesReceived": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalBytesSent": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalIntegrityFailures": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPSKFailures": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPacketsReceived": {
+        "_object": false,
+        "_writable": false
+       },
+       "TotalPacketsSent": {
+        "_object": false,
+        "_writable": false
+       },
+       "TransmitPower": {
+        "_object": false,
+        "_writable": true,
+        "_value": [
+         100,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "TransmitPowerSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "UAPSDEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "UAPSDSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "WEPEncryptionLevel": {
+        "_object": false,
+        "_writable": false
+       },
+       "WMMEnable": {
+        "_object": false,
+        "_writable": true
+       },
+       "WMMSupported": {
+        "_object": false,
+        "_writable": false
+       },
+       "WPAAuthenticationMode": {
+        "_object": false,
+        "_writable": true
+       },
+       "WPAEncryptionModes": {
+        "_object": false,
+        "_writable": true
+       },
+       "X_GC_APModuleEnable": {
+        "_object": false,
+        "_writable": true
+       }
+      }
+     }
+    }
+   },
+   "ManagementServer": {
+    "_object": true,
+    "_writable": true,
+    "ConnectionRequestURL": {
+     "_object": false,
+     "_writable": false,
+     "_value": [
+      "http://192.0.2.19:7547/tr069",
+      "xsd:string"
+     ],
+     "_type": "xsd:string"
+    }
+   },
+   "WANDevice": {
+    "_object": true,
+    "_writable": true,
+    "1": {
+     "_object": true,
+     "_writable": false,
+     "WANCommonInterfaceConfig": {
+      "_object": true,
+      "_writable": true,
+      "EnabledForInternet": {
+       "_object": false,
+       "_writable": true
+      },
+      "Layer1DownstreamMaxBitRate": {
+       "_object": false,
+       "_writable": false
+      },
+      "Layer1UpstreamMaxBitRate": {
+       "_object": false,
+       "_writable": false
+      },
+      "MaximumActiveConnections": {
+       "_object": false,
+       "_writable": false
+      },
+      "NumberOfActiveConnections": {
+       "_object": false,
+       "_writable": false
+      },
+      "PhysicalLinkStatus": {
+       "_object": false,
+       "_writable": false
+      },
+      "TotalBytesReceived": {
+       "_object": false,
+       "_writable": false
+      },
+      "TotalBytesSent": {
+       "_object": false,
+       "_writable": false
+      },
+      "TotalPacketsReceived": {
+       "_object": false,
+       "_writable": false
+      },
+      "TotalPacketsSent": {
+       "_object": false,
+       "_writable": false
+      },
+      "WANAccessProvider": {
+       "_object": false,
+       "_writable": false
+      },
+      "WANAccessType": {
+       "_object": false,
+       "_writable": false,
+       "_value": [
+        "GPON",
+        "xsd:string"
+       ],
+       "_type": "xsd:string"
+      }
+     },
+     "WANConnectionDevice": {
+      "_object": true,
+      "_writable": false,
+      "1": {
+       "_object": true,
+       "_writable": true,
+       "WANIPConnection": {
+        "_object": true,
+        "_writable": true,
+        "1": {
+         "_object": true,
+         "_writable": true,
+         "AddressingType": {
+          "_object": false,
+          "_writable": true
+         },
+         "AutoDisconnectTime": {
+          "_object": false,
+          "_writable": true
+         },
+         "ConnectionStatus": {
+          "_object": false,
+          "_writable": false,
+          "_value": [
+           "Connected",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "ConnectionTrigger": {
+          "_object": false,
+          "_writable": true
+         },
+         "ConnectionType": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "IP_Routed",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "DHCPClient": {
+          "_object": true,
+          "_writable": true,
+          "ReqDHCPOptionNumberOfEntries": {
+           "_object": false,
+           "_writable": false
+          },
+          "SentDHCPOptionNumberOfEntries": {
+           "_object": false,
+           "_writable": false
+          }
+         },
+         "DNSEnabled": {
+          "_object": false,
+          "_writable": true
+         },
+         "DNSOverrideAllowed": {
+          "_object": false,
+          "_writable": true
+         },
+         "DNSServers": {
+          "_object": false,
+          "_writable": true
+         },
+         "DefaultGateway": {
+          "_object": false,
+          "_writable": true
+         },
+         "Enable": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           true,
+           "xsd:boolean"
+          ],
+          "_type": "xsd:boolean"
+         },
+         "ExternalIPAddress": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "192.0.2.19",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "IdleDisconnectTime": {
+          "_object": false,
+          "_writable": true
+         },
+         "LastConnectionError": {
+          "_object": false,
+          "_writable": false
+         },
+         "MACAddress": {
+          "_object": false,
+          "_writable": false
+         },
+         "MACAddressOverride": {
+          "_object": false,
+          "_writable": true
+         },
+         "MaxMTUSize": {
+          "_object": false,
+          "_writable": true
+         },
+         "NATEnabled": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           true,
+           "xsd:boolean"
+          ],
+          "_type": "xsd:boolean"
+         },
+         "Name": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "2_TR069_INTERNET_R_VID_100",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "PortMapping": {
+          "_object": true,
+          "_writable": true
+         },
+         "PortMappingNumberOfEntries": {
+          "_object": false,
+          "_writable": false
+         },
+         "PossibleConnectionTypes": {
+          "_object": false,
+          "_writable": false
+         },
+         "RSIPAvailable": {
+          "_object": false,
+          "_writable": false
+         },
+         "Reset": {
+          "_object": false,
+          "_writable": true
+         },
+         "RouteProtocolRx": {
+          "_object": false,
+          "_writable": true
+         },
+         "ShapingBurstSize": {
+          "_object": false,
+          "_writable": true
+         },
+         "ShapingRate": {
+          "_object": false,
+          "_writable": true
+         },
+         "SubnetMask": {
+          "_object": false,
+          "_writable": true
+         },
+         "Uptime": {
+          "_object": false,
+          "_writable": false
+         },
+         "WarnDisconnectDelay": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_802-1pMark": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           0,
+           "xsd:unsignedInt"
+          ],
+          "_type": "xsd:unsignedInt"
+         },
+         "X_GC_Aftr": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_AftrMode": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_DefaultIPv6Gateway": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_Dslite_Enable": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPMode": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           1,
+           "xsd:unsignedInt"
+          ],
+          "_type": "xsd:unsignedInt"
+         },
+         "X_GC_IPv6ConnStatus": {
+          "_object": false,
+          "_writable": false
+         },
+         "X_GC_IPv6DNSServers": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6DomainName": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6IPAddress": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6IPAddressAlias": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6IPAddressOrigin": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6Prefix": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6PrefixAlias": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6PrefixDelegationEnabled": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6PrefixOrigin": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6PrefixPltime": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6PrefixVltime": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_LanInterface": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "X_GC_LanInterface-DHCPEnable": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           true,
+           "xsd:boolean"
+          ],
+          "_type": "xsd:boolean"
+         },
+         "X_GC_MulticastVlan": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_NPTv6Enable": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_ServiceList": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "TR069,INTERNET",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "X_GC_VLANIDMark": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           100,
+           "xsd:unsignedInt"
+          ],
+          "_type": "xsd:unsignedInt"
+         },
+         "X_GC_VLANMode": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           2,
+           "xsd:unsignedInt"
+          ],
+          "_type": "xsd:unsignedInt"
+         }
+        }
+       },
+       "WANIPConnectionNumberOfEntries": {
+        "_object": false,
+        "_writable": false,
+        "_value": [
+         1,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "WANPPPConnection": {
+        "_object": true,
+        "_writable": true
+       },
+       "WANPPPConnectionNumberOfEntries": {
+        "_object": false,
+        "_writable": false,
+        "_value": [
+         0,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       }
+      },
+      "2": {
+       "_object": true,
+       "_writable": true,
+       "WANIPConnection": {
+        "_object": true,
+        "_writable": true
+       },
+       "WANIPConnectionNumberOfEntries": {
+        "_object": false,
+        "_writable": false,
+        "_value": [
+         0,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       },
+       "WANPPPConnection": {
+        "_object": true,
+        "_writable": true,
+        "1": {
+         "_object": true,
+         "_writable": true,
+         "AutoDisconnectTime": {
+          "_object": false,
+          "_writable": true
+         },
+         "ConnectionStatus": {
+          "_object": false,
+          "_writable": false,
+          "_value": [
+           "Connected",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "ConnectionTrigger": {
+          "_object": false,
+          "_writable": true
+         },
+         "ConnectionType": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "PPPoE_Bridged",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "CurrentMRUSize": {
+          "_object": false,
+          "_writable": true
+         },
+         "DNSEnabled": {
+          "_object": false,
+          "_writable": true
+         },
+         "DNSOverrideAllowed": {
+          "_object": false,
+          "_writable": true
+         },
+         "DNSServers": {
+          "_object": false,
+          "_writable": true
+         },
+         "DefaultGateway": {
+          "_object": false,
+          "_writable": false
+         },
+         "Enable": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           true,
+           "xsd:boolean"
+          ],
+          "_type": "xsd:boolean"
+         },
+         "ExternalIPAddress": {
+          "_object": false,
+          "_writable": false,
+          "_value": [
+           "0.0.0.0",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "IdleDisconnectTime": {
+          "_object": false,
+          "_writable": true
+         },
+         "LastConnectionError": {
+          "_object": false,
+          "_writable": false
+         },
+         "MACAddress": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "D0:5F:AF:00:00:01",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "MACAddressOverride": {
+          "_object": false,
+          "_writable": true
+         },
+         "MaxMRUSize": {
+          "_object": false,
+          "_writable": true
+         },
+         "NATEnabled": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           false,
+           "xsd:boolean"
+          ],
+          "_type": "xsd:boolean"
+         },
+         "Name": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "IPoEConnection2",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "PPPAuthenticationProtocol": {
+          "_object": false,
+          "_writable": false
+         },
+         "PPPCompressionProtocol": {
+          "_object": false,
+          "_writable": false
+         },
+         "PPPEncryptionProtocol": {
+          "_object": false,
+          "_writable": false
+         },
+         "PPPLCPEcho": {
+          "_object": false,
+          "_writable": false
+         },
+         "PPPLCPEchoRetry": {
+          "_object": false,
+          "_writable": false
+         },
+         "PPPoEACName": {
+          "_object": false,
+          "_writable": true
+         },
+         "PPPoEServiceName": {
+          "_object": false,
+          "_writable": true
+         },
+         "PPPoESessionID": {
+          "_object": false,
+          "_writable": false
+         },
+         "Password": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "PortMappingNumberOfEntries": {
+          "_object": false,
+          "_writable": false
+         },
+         "PossibleConnectionTypes": {
+          "_object": false,
+          "_writable": false
+         },
+         "RSIPAvailable": {
+          "_object": false,
+          "_writable": false
+         },
+         "RemoteIPAddress": {
+          "_object": false,
+          "_writable": false
+         },
+         "Reset": {
+          "_object": false,
+          "_writable": true
+         },
+         "RouteProtocolRx": {
+          "_object": false,
+          "_writable": true
+         },
+         "ShapingBurstSize": {
+          "_object": false,
+          "_writable": true
+         },
+         "ShapingRate": {
+          "_object": false,
+          "_writable": true
+         },
+         "TransportType": {
+          "_object": false,
+          "_writable": true
+         },
+         "Uptime": {
+          "_object": false,
+          "_writable": false,
+          "_value": [
+           0,
+           "xsd:unsignedInt"
+          ],
+          "_type": "xsd:unsignedInt"
+         },
+         "Username": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "WarnDisconnectDelay": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_802-1pMark": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           0,
+           "xsd:unsignedInt"
+          ],
+          "_type": "xsd:unsignedInt"
+         },
+         "X_GC_Aftr": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_AftrMode": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_DefaultIPv6Gateway": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_Dslite_Enable": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPMode": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           3,
+           "xsd:unsignedInt"
+          ],
+          "_type": "xsd:unsignedInt"
+         },
+         "X_GC_IPv6ConnStatus": {
+          "_object": false,
+          "_writable": false
+         },
+         "X_GC_IPv6DNSServers": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6DomainName": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6IPAddress": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6IPAddressAlias": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6IPAddressOrigin": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6Prefix": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6PrefixAlias": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6PrefixDelegationEnabled": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6PrefixOrigin": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6PrefixPltime": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_IPv6PrefixVltime": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_LanInterface": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "InternetGatewayDevice.LANDevice.1.WLANConfiguration.5,InternetGatewayDevice.LANDevice.1.WLANConfiguration.1,InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.1,InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.2",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "X_GC_LanInterface-DHCPEnable": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           false,
+           "xsd:boolean"
+          ],
+          "_type": "xsd:boolean"
+         },
+         "X_GC_MulticastVlan": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_NPTv6Enable": {
+          "_object": false,
+          "_writable": true
+         },
+         "X_GC_ServiceList": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           "OTHER",
+           "xsd:string"
+          ],
+          "_type": "xsd:string"
+         },
+         "X_GC_VLANIDMark": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           70,
+           "xsd:unsignedInt"
+          ],
+          "_type": "xsd:unsignedInt"
+         },
+         "X_GC_VLANMode": {
+          "_object": false,
+          "_writable": true,
+          "_value": [
+           0,
+           "xsd:unsignedInt"
+          ],
+          "_type": "xsd:unsignedInt"
+         }
+        }
+       },
+       "WANPPPConnectionNumberOfEntries": {
+        "_object": false,
+        "_writable": false,
+        "_value": [
+         1,
+         "xsd:unsignedInt"
+        ],
+        "_type": "xsd:unsignedInt"
+       }
+      }
+     },
+     "WANConnectionNumberOfEntries": {
+      "_object": false,
+      "_writable": false
+     },
+     "X_CMS_Statistics": {
+      "_object": true,
+      "_writable": false
+     },
+     "X_CT-COM_WANIndex": {
+      "_object": false,
+      "_writable": false
+     }
+    }
+   },
+   "WANDeviceNumberOfEntries": {
+    "_object": false,
+    "_writable": false
+   }
+  }
+ }
+]

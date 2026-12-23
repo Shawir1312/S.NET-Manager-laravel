@@ -37,7 +37,7 @@ class OntLiveInfo
         'VirtualParameters.TXPower', 'VirtualParameters.OpticalTX', 'VirtualParameters.txPower',
         'InternetGatewayDevice.WANDevice.1.X_ZTE-COM_WANPONInterfaceConfig.TXPower', 'InternetGatewayDevice.WANDevice.1.X_HW_OpticalParameter.TxPower',
         'InternetGatewayDevice.WANDevice.1.X_GponInterafceConfig.TXPower', 'InternetGatewayDevice.WANDevice.1.X_GponInterfaceConfig.TXPower',
-        'InternetGatewayDevice.WANDevice.1.X_FH_GponInterfaceConfig.TXPower', 'InternetGatewayDevice.X_ALU_OntOpticalParam.TXPower', 'Device.Optical.Interface.1.TXPower',
+        'InternetGatewayDevice.WANDevice.1.X_FH_GponInterfaceConfig.TXPower', 'InternetGatewayDevice.X_ALU_OntOpticalParam.TXPower', 'InternetGatewayDevice.DeviceInfo.XponInterface.TXPower', 'Device.Optical.Interface.1.TXPower',
     ];
 
     /** @return array{ip_address: ?string, ssid_24: ?string, ssid_5g: ?string, rx: ?string, tx: ?string} */
@@ -123,6 +123,7 @@ class OntLiveInfo
     /** Normalisasi berbagai satuan vendor ke dBm (sama dengan convertDbm S.NET lama). */
     public static function toDbm(?string $raw): ?float
     {
+        $raw = $raw === null ? null : preg_replace('/\s*dBm$/i', '', $raw); // C-Data: "-18.86 dBm"
         if ($raw === null || ! is_numeric($raw) || (float) $raw == 0.0) {
             return null;
         }

@@ -20,6 +20,7 @@ class DomainModelTest extends TestCase
         $this->assertSame(Vendor::FiberHome, Vendor::fromManufacturer('FiberHome'));
         $this->assertSame(Vendor::ZTE, Vendor::fromManufacturer('ZTE'));
         $this->assertSame(Vendor::Huawei, Vendor::fromManufacturer('Huawei Technologies Co., Ltd'));
+        $this->assertSame(Vendor::CData, Vendor::fromManufacturer('CDTC'));
         $this->assertNull(Vendor::fromManufacturer('ZIONCOM'));
         $this->assertNull(Vendor::fromManufacturer(null));
     }
