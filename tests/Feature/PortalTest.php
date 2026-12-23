@@ -59,6 +59,24 @@ class PortalTest extends TestCase
         $this->assertTrue(password_verify('baru1234', $this->customer->fresh()->portal_password));
     }
 
+    public function test_live_traffic_does_not_use_up_the_limit_of_other_portal_actions(): void
+    {
+        $this->login();
+        foreach (range(1, 20) as $i) {
+            $this->getJson('/portal/traffic')->assertOk();
+        }
+
+        // Isian kosong: cukup sampai ke controller, bukan ditolak 429.
+        $this->post('/portal/wifi')->assertSessionHasErrors('ssid');
+        $this->post('/portal/reboot')->assertSessionHasErrors('reboot');
+        $this->post('/portal/password')->assertSessionHasErrors('current_password');
+        $this->postJson('/portal/pay')->assertStatus(422);
+        foreach (range(1, 4) as $i) {
+            $this->post('/portal/wifi')->assertRedirect();
+        }
+        $this->post('/portal/wifi')->assertStatus(429);
+    }
+
     public function test_pay_amount_comes_from_database_not_browser(): void
     {
         $this->travelTo('2026-11-20');
