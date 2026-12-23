@@ -2,9 +2,13 @@
 
 namespace App\Services\WireGuard;
 
+use App\Models\Router;
 use App\Models\WgLog;
 use App\Models\WgPortForward;
 use App\Models\WgRouter;
+use App\Services\Mikrotik\MikrotikConnection;
+use App\Services\Mikrotik\MikrotikConnector;
+use App\Services\Mikrotik\MikrotikException;
 use App\Services\Settings\SnetSettings;
 use Illuminate\Support\Facades\Process;
 
@@ -19,7 +23,7 @@ class WireGuardService
         'wg_server_pubkey' => '', 'wg_subnet_prefix' => '10.66.66.', 'wg_listen_port' => '51820', 'wg_dns' => '1.1.1.1, 8.8.8.8', 'wg_mtu' => '1420',
     ];
 
-    public function __construct(private readonly SnetSettings $settings) {}
+    public function __construct(private readonly SnetSettings $settings, private readonly MikrotikConnector $mikrotik) {}
 
     /** @return array<string, string> */
     public function config(): array
@@ -180,6 +184,112 @@ class WireGuardService
         $this->log('peer_sync', $router, $ok ? 'OK' : 'wg tidak tersedia / gagal');
 
         return $ok;
+    }
+
+    /**
+     * Pasang subnet LAN $source di MikroTik semua cabang lain (allowed-address peer VPS + rute), tanpa menyentuh rute yang sudah ada.
+     * shortcut: berurutan di dalam request, pindahkan ke antrean bila cabangnya sudah belasan.
+     *
+     * @return array{done: list<string>, warnings: list<string>}
+     */
+    public function pushLanRoutes(WgRouter $source): array
+    {
+        $done = $warnings = [];
+        $lans = self::normalizeSubnets($source->lan_subnets);
+        if ($lans === []) {
+            return ['done' => $done, 'warnings' => $warnings];
+        }
+
+        $routers = Router::where('status', 'active')->get()->keyBy('ip_address');
+        foreach (WgRouter::where('id', '!=', $source->id)->orderBy('name')->get() as $target) {
+            $router = $routers->get($target->tunnel_ip);
+            if (! $router) {
+                $warnings[] = "{$target->name}: subnet belum dipasang, IP tunnel {$target->tunnel_ip} tidak ada di menu Router (atau nonaktif).";
+
+                continue;
+            }
+            try {
+                $problems = $this->mikrotik->with($router, fn (MikrotikConnection $conn) => $this->addLanRoutes($conn, $target, $lans));
+            } catch (MikrotikException $e) {
+                $problems = ['subnet belum terpasang semua. '.$e->getMessage()];
+            }
+            $this->log('lan_route_push', $target, implode(', ', $lans).': '.($problems === [] ? 'OK' : implode(' ', $problems)));
+            if ($problems === []) {
+                $done[] = $target->name;
+            }
+            array_push($warnings, ...array_map(fn (string $problem) => "{$target->name}: {$problem}", $problems));
+        }
+
+        return ['done' => $done, 'warnings' => $warnings];
+    }
+
+    /**
+     * @param  list<string>  $lans
+     * @return list<string> masalah per subnet; kosong = semua terpasang
+     */
+    private function addLanRoutes(MikrotikConnection $conn, WgRouter $target, array $lans): array
+    {
+        // Dicari dari kunci server: nama interface dan komentar di tiap MikroTik bisa berbeda.
+        // Kolom seperlunya saja: print lengkap di router yang sibuk bisa melewati batas waktu.
+        $serverKey = $this->config()['wg_server_pubkey'];
+        $peer = collect($conn->comm('/interface/wireguard/peers/print', ['.proplist' => '.id,interface,public-key,allowed-address']))->first(fn (array $p) => $serverKey !== '' && ($p['public-key'] ?? '') === $serverKey);
+        if (! $peer) {
+            return ['peer WireGuard ke VPS tidak ditemukan di MikroTik.'];
+        }
+
+        $iface = $peer['interface'];
+        $allowed = $peer['allowed-address'] ?? '';
+        $routes = collect($conn->comm('/ip/route/print', ['.proplist' => 'dst-address,gateway,disabled,routing-table']))
+            ->filter(fn (array $r) => ($r['routing-table'] ?? 'main') === 'main' && ! in_array($r['dst-address'] ?? '', ['', '0.0.0.0/0'], true));
+        $ownLans = self::normalizeSubnets($target->lan_subnets);
+        $problems = [];
+
+        foreach ($lans as $lan) {
+            if ((int) explode('/', $lan)[1] < 8) {
+                $problems[] = "{$lan} terlalu luas, tidak dipasang otomatis.";
+
+                continue;
+            }
+            if (collect($ownLans)->contains(fn (string $own) => self::overlaps($own, $lan))) {
+                $problems[] = "{$lan} bentrok dengan subnet LAN cabang ini sendiri, tidak dipasang.";
+
+                continue;
+            }
+            $clash = $routes->first(fn (array $r) => ($r['disabled'] ?? 'false') !== 'true' && ($r['gateway'] ?? '') !== $iface && self::overlaps($r['dst-address'], $lan));
+            if ($clash) {
+                $problems[] = "{$lan} bentrok dengan rute {$clash['dst-address']} lewat ".(($clash['gateway'] ?? '') ?: 'gateway kosong').', tidak dipasang. Matikan rute itu bila sudah tidak dipakai, lalu simpan ulang.';
+
+                continue;
+            }
+
+            if (! collect(self::normalizeSubnets($allowed))->contains(fn (string $a) => self::covers($a, $lan))) {
+                $allowed = ltrim("{$allowed},{$lan}", ',');
+                $conn->comm('/interface/wireguard/peers/set', ['.id' => $peer['.id'], 'allowed-address' => $allowed]);
+            }
+            $existing = $routes->filter(fn (array $r) => $r['dst-address'] === $lan && ($r['gateway'] ?? '') === $iface);
+            if ($existing->isEmpty()) {
+                $conn->comm('/ip/route/add', ['dst-address' => $lan, 'gateway' => $iface, 'comment' => 'S.NET-MGR route']);
+            } elseif ($existing->every(fn (array $r) => ($r['disabled'] ?? 'false') === 'true')) {
+                $problems[] = "rute {$lan} lewat {$iface} sudah ada tetapi dimatikan. Nyalakan di Winbox bila diperlukan.";
+            }
+        }
+
+        return $problems;
+    }
+
+    private static function overlaps(string $a, string $b): bool
+    {
+        return self::covers($a, $b) || self::covers($b, $a);
+    }
+
+    /** $outer memuat seluruh $inner (keduanya CIDR IPv4). */
+    private static function covers(string $outer, string $inner): bool
+    {
+        [$outerIp, $outerMask] = array_pad(explode('/', $outer, 2), 2, '32');
+        [$innerIp, $innerMask] = array_pad(explode('/', $inner, 2), 2, '32');
+        $shift = 32 - (int) $outerMask;
+
+        return (int) $outerMask <= (int) $innerMask && ip2long($outerIp) >> $shift === ip2long($innerIp) >> $shift;
     }
 
     public function removePeer(WgRouter $router): void

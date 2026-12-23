@@ -47,7 +47,7 @@
                     <div class="mb-3">
                         <label class="form-label fw-semibold">Subnet LAN Router (Opsional — untuk Interkoneksi Site-to-Site)</label>
                         <input type="text" name="lan_subnets" class="form-control font-monospace" value="{{ old('lan_subnets', $router->lan_subnets) }}" placeholder="Contoh: 192.168.10.0/24, 192.168.20.0/24">
-                        <div class="form-text">Pisahkan dengan koma jika router memiliki lebih dari satu subnet lokal.</div>
+                        <div class="form-text">Pisahkan dengan koma jika router memiliki lebih dari satu subnet lokal. Saat disimpan, rutenya otomatis dipasang di MikroTik cabang lain.</div>
                     </div>
                     <hr class="my-4">
                     <h6 class="fw-bold mb-3"><i class="bi bi-key-fill text-warning me-2"></i>Kunci Kriptografi WireGuard</h6>

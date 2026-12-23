@@ -57,7 +57,7 @@ class WireGuardController extends Controller
         $router = WgRouter::create($this->validated($request));
         $this->wg->syncPeer($router);
 
-        return redirect()->route('wireguard.show', $router)->with('status', "Router {$router->name} dibuat. Tempel skrip di bawah ke terminal MikroTik.");
+        return $this->showWithRoutes($router, "Router {$router->name} dibuat. Tempel skrip di bawah ke terminal MikroTik.");
     }
 
     public function show(WgRouter $wireguard): View
@@ -84,7 +84,18 @@ class WireGuardController extends Controller
         $wireguard->update($this->validated($request, $wireguard));
         $this->wg->syncPeer($wireguard);
 
-        return redirect()->route('wireguard.show', $wireguard)->with('status', 'Router diperbarui.');
+        return $this->showWithRoutes($wireguard, 'Router diperbarui.');
+    }
+
+    /** Pasang subnet LAN router ini di MikroTik cabang lain, lalu tampilkan hasilnya di halaman detail. */
+    private function showWithRoutes(WgRouter $router, string $status): RedirectResponse
+    {
+        $result = $this->wg->pushLanRoutes($router);
+        if ($result['done'] !== []) {
+            $status .= ' Subnet LAN sudah terpasang di: '.implode(', ', $result['done']).'.';
+        }
+
+        return redirect()->route('wireguard.show', $router)->with('status', $status)->withErrors($result['warnings']);
     }
 
     public function destroy(WgRouter $wireguard): RedirectResponse

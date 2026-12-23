@@ -2,12 +2,17 @@
 
 namespace Tests\Feature;
 
+use App\Models\Router;
 use App\Models\User;
 use App\Models\WgRouter;
+use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Settings\SnetSettings;
 use App\Services\WireGuard\WireGuardService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\FakeMikrotik;
 use Tests\TestCase;
 
 class WireGuardTest extends TestCase
@@ -57,5 +62,101 @@ class WireGuardTest extends TestCase
         $this->assertStringNotContainsString('place-before=0', $script, 'place-before=0 gagal bila daftar firewall kosong');
         $this->assertStringNotContainsString('name=wg-snet ', $script, 'tidak boleh bentrok dengan interface wg-snet lama');
         $this->assertLessThan(strpos($script, '/interface wireguard add'), strpos($script, '/interface wireguard remove'));
+    }
+
+    /** Simpan subnet 192.168.66.0/24 di Pangeo; Lusuo adalah cabang lain dengan nama interface WireGuard sendiri. */
+    private function savePangeoLan(FakeMikrotik $mikrotik, array $routes = [], string $lan = '192.168.66.0/24', bool $registered = true): TestResponse
+    {
+        Process::fake();
+        $this->app->instance(MikrotikConnector::class, $mikrotik);
+        $serverKey = str_repeat('A', 43).'=';
+        app(SnetSettings::class)->put('wireguard', ['wg_server_pubkey' => $serverKey]);
+        $mikrotik->responses += [
+            '/interface/wireguard/peers/print' => [
+                ['.id' => '*1', 'interface' => 'wg-lain', 'public-key' => str_repeat('B', 43).'=', 'allowed-address' => '10.1.1.0/24'],
+                ['.id' => '*11', 'interface' => 'wg-snetmgrtt', 'public-key' => $serverKey, 'allowed-address' => '10.66.66.0/24,192.168.7.0/24'],
+            ],
+            '/ip/route/print' => [['.id' => '*2', 'dst-address' => '0.0.0.0/0', 'gateway' => '10.0.0.1'], ...$routes],
+        ];
+        WgRouter::create(['name' => 'Lusuo', 'tunnel_ip' => '10.66.66.2', 'listen_port' => 13231, 'lan_subnets' => '192.168.9.0/24'] + WireGuardService::keypair());
+        if ($registered) {
+            Router::factory()->create(['name' => 'Lusuo', 'ip_address' => '10.66.66.2', 'status' => 'active']);
+        }
+        $pangeo = WgRouter::create(['name' => 'Pangeo', 'tunnel_ip' => '10.66.66.5', 'listen_port' => 13231] + WireGuardService::keypair());
+
+        return $this->actingAs(User::factory()->admin()->create())->followingRedirects()
+            ->put("/wireguard/{$pangeo->id}", ['name' => 'Pangeo', 'tunnel_ip' => '10.66.66.5', 'listen_port' => 13231, 'lan_subnets' => $lan])->assertOk();
+    }
+
+    /** @return list<array{0: string, 1: array<string, string>}> */
+    private function writes(FakeMikrotik $mikrotik): array
+    {
+        return array_values(array_filter($mikrotik->commands, fn (array $c) => ! str_ends_with($c[0], '/print')));
+    }
+
+    public function test_saving_a_lan_subnet_installs_it_on_other_branches(): void
+    {
+        $mikrotik = new FakeMikrotik;
+
+        $this->savePangeoLan($mikrotik)->assertSee('Subnet LAN sudah terpasang di: Lusuo.');
+
+        $this->assertSame([
+            ['/interface/wireguard/peers/set', ['.id' => '*11', 'allowed-address' => '10.66.66.0/24,192.168.7.0/24,192.168.66.0/24']],
+            ['/ip/route/add', ['dst-address' => '192.168.66.0/24', 'gateway' => 'wg-snetmgrtt', 'comment' => 'S.NET-MGR route']],
+        ], $this->writes($mikrotik));
+    }
+
+    public function test_subnet_already_installed_is_not_duplicated(): void
+    {
+        $mikrotik = new FakeMikrotik;
+
+        $this->savePangeoLan($mikrotik, [['dst-address' => '192.168.7.0/24', 'gateway' => 'wg-snetmgrtt']], '192.168.7.0/24')->assertSee('Subnet LAN sudah terpasang di: Lusuo.');
+
+        $this->assertSame([], $this->writes($mikrotik));
+    }
+
+    /** @return array<string, array{0: list<array<string, string>>, 1: string, 2: string}> */
+    public static function conflicts(): array
+    {
+        return [
+            'rute lama ke gateway lain' => [[['dst-address' => '192.168.66.0/24', 'gateway' => '192.168.9.12']], '192.168.66.0/24', 'bentrok dengan rute 192.168.66.0/24 lewat 192.168.9.12'],
+            'alamat lokal di dalam subnet' => [[['dst-address' => '192.168.66.128/25', 'gateway' => 'ether2', 'dynamic' => 'true']], '192.168.66.0/24', 'bentrok dengan rute 192.168.66.128/25 lewat ether2'],
+            'subnet LAN cabang itu sendiri' => [[], '192.168.9.0/24', 'bentrok dengan subnet LAN cabang ini sendiri'],
+            'semua internet' => [[], '0.0.0.0/0', 'terlalu luas'],
+        ];
+    }
+
+    #[DataProvider('conflicts')]
+    public function test_conflicting_subnet_is_reported_and_nothing_is_changed(array $routes, string $lan, string $message): void
+    {
+        $mikrotik = new FakeMikrotik;
+
+        $this->savePangeoLan($mikrotik, $routes, $lan)->assertSee($message)->assertDontSee('sudah terpasang di');
+
+        $this->assertSame([], $this->writes($mikrotik));
+    }
+
+    public function test_disabled_old_route_does_not_block_the_new_route(): void
+    {
+        $mikrotik = new FakeMikrotik;
+
+        $this->savePangeoLan($mikrotik, [['dst-address' => '192.168.66.0/24', 'gateway' => '192.168.9.12', 'disabled' => 'true']])->assertSee('sudah terpasang di: Lusuo');
+
+        $this->assertSame('/ip/route/add', $this->writes($mikrotik)[1][0]);
+    }
+
+    public function test_offline_branch_is_reported_and_the_subnet_is_still_saved(): void
+    {
+        $mikrotik = new FakeMikrotik;
+        $mikrotik->offline = true;
+
+        $this->savePangeoLan($mikrotik)->assertSee('Lusuo: subnet belum terpasang semua.');
+
+        $this->assertSame('192.168.66.0/24', WgRouter::where('name', 'Pangeo')->value('lan_subnets'));
+    }
+
+    public function test_branch_missing_from_router_menu_is_reported(): void
+    {
+        $this->savePangeoLan(new FakeMikrotik, registered: false)->assertSee('IP tunnel 10.66.66.2 tidak ada di menu Router');
     }
 }
