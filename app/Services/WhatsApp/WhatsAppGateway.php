@@ -148,7 +148,9 @@ class WhatsAppGateway
     private function interpret(Response $response): array
     {
         if (! $response->successful()) {
-            return [false, 'HTTP Error '.$response->status(), $response->body()];
+            $reason = $response->json('message') ?? $response->json('reason');
+
+            return [false, 'HTTP Error '.$response->status().(is_string($reason) && $reason !== '' ? ': '.$reason : ''), $response->body()];
         }
         $json = $response->json() ?? [];
         foreach (['status', 'sent', 'success'] as $flag) {

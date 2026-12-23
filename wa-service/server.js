@@ -490,12 +490,14 @@ function getSenderName(msg) {
  * Get sender phone number from message
  */
 function getSenderPhone(msg) {
-    // Cek apakah ada nomor telepon asli dari Baileys senderPn / participantPn
-    const pn = msg.key?.senderPn || msg.key?.participantPn || msg.senderPn || msg.participantPn;
+    // WhatsApp bisa memakai ID samaran (@lid); Baileys 7 menaruh pasangannya di *Alt. Pilih yang berupa nomor telepon.
+    const key = msg.key || {};
+    const jid = key.remoteJid || '';
+    const candidates = jid.endsWith('@g.us') ? [key.participant, key.participantAlt] : [jid, key.remoteJidAlt];
+    const pn = candidates.find(j => String(j || '').endsWith('@s.whatsapp.net'));
     if (pn) {
-        return String(pn).split('@')[0].replace(/\D/g, '');
+        return pn.split('@')[0].split(':')[0];
     }
-    const jid = msg.key?.remoteJid || '';
     if (jid.endsWith('@g.us')) {
         return (msg.key?.participant || '').split('@')[0];
     }
@@ -1249,12 +1251,21 @@ app.post('/api/send', async (req, res) => {
             const rawPhone = cleanPhoneNumber(phone);
             let targetJid = formatJid(phone);
 
-            try {
-                const onWaResults = await sock.onWhatsApp(rawPhone);
-                if (Array.isArray(onWaResults) && onWaResults.length > 0 && onWaResults[0].exists) {
-                    targetJid = onWaResults[0].jid;
+            let registered = null; // null = tidak bisa dicek, tetap coba kirim
+            // Grup dan ID samaran (@lid) bukan nomor telepon, jadi tidak dicek.
+            if (targetJid.endsWith('@s.whatsapp.net')) {
+                try {
+                    const onWaResults = await sock.onWhatsApp(rawPhone);
+                    const found = Array.isArray(onWaResults) ? onWaResults.find(r => r.exists) : undefined;
+                    registered = Array.isArray(onWaResults) ? !!found : null;
+                    if (found) targetJid = found.jid;
+                } catch (checkErr) {
+                    console.warn('>>> [WA-GATEWAY] Cek nomor gagal:', checkErr?.message || checkErr);
                 }
-            } catch (checkErr) {}
+            }
+            if (registered === false) {
+                throw new Error('Nomor tidak terdaftar di WhatsApp.');
+            }
 
             console.log(`>>> [WA-GATEWAY] Mengirim pesan ke ${targetJid}...`);
             // Pastikan pre-keys server WhatsApp siap sebelum kirim
@@ -1303,7 +1314,7 @@ app.post('/api/send', async (req, res) => {
             remaining_queue: sendQueue.size()
         });
     } catch (err) {
-        console.error('Error sending message:', err?.message || err);
+        console.error('Error sending message:', err?.stack || err, err?.data ?? '');
         res.status(500).json({
             success: false,
             message: 'Gagal mengirim pesan: ' + (err?.message || String(err))

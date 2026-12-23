@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Models\WaConfig;
 use App\Models\WgRouter;
 use App\Services\Mikrotik\MikrotikConnector;
+use App\Services\WhatsApp\WhatsAppGateway;
 use App\Services\WireGuard\WireGuardService;
 use Database\Seeders\TemplateSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -83,5 +84,15 @@ class SnetPagesTest extends TestCase
         // RFC 7748 §6.1: private key Alice -> public key Alice.
         $priv = base64_encode(hex2bin('77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a'));
         $this->assertSame(bin2hex(base64_decode(WireGuardService::publicKeyOf($priv))), '8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a');
+    }
+
+    public function test_failed_whatsapp_shows_the_reason_given_by_the_gateway(): void
+    {
+        Http::fake(['127.0.0.1:3000/*' => Http::response(['success' => false, 'message' => 'Gagal mengirim pesan: Nomor tidak terdaftar di WhatsApp.'], 500)]);
+
+        $result = app(WhatsAppGateway::class)->send('081234567890', 'Halo');
+
+        $this->assertSame(['success' => false, 'message' => 'HTTP Error 500: Gagal mengirim pesan: Nomor tidak terdaftar di WhatsApp.'], $result);
+        $this->assertDatabaseHas('wa_logs', ['status' => 'failed', 'response_payload' => $result['message']]);
     }
 }
