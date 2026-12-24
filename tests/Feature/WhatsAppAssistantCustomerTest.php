@@ -231,23 +231,69 @@ class WhatsAppAssistantCustomerTest extends TestCase
         $this->assertStringContainsString('tidak bisa dijalankan', $this->say(self::CHAT, self::PHONE, 'ya'));
     }
 
-    public function test_private_webhook_only_queues_registered_customers_with_token(): void
+    private function assertQueued(bool $expected, array $data, string $why, bool $token = true): void
+    {
+        $res = $this->private($data + ['message_id' => uniqid('', true)], $token)->assertOk();
+        $this->assertSame($expected, $res->json('queued') === 'assistant', $why);
+    }
+
+    public function test_registered_customer_is_answered_without_trigger(): void
     {
         Queue::fake();
-        $this->private(['text' => 'min internet lambat'])->assertOk()->assertJsonMissing(['queued' => 'assistant']);
-        $this->private(['text' => 'makasih'])->assertJsonMissing(['queued' => 'assistant']);
-        $this->private(token: false)->assertOk()->assertJsonMissing(['queued' => 'assistant']);
-        $this->private(['direction' => 'out'])->assertJsonMissing(['queued' => 'assistant']);
-        Queue::assertNothingPushed();
-
-        $this->private()->assertJson(['queued' => 'assistant']);
+        $this->assertQueued(true, ['text' => 'min internet saya kok mati'], 'tanpa kata pemicu');
         Queue::assertPushed(HandleWaAssistantMessage::class, fn ($j) => $j->groupJid === self::CHAT && $j->sender === self::PHONE);
-        $this->assertDatabaseCount('wa_inbox', 5);
-        $this->private(['text' => '/ai cek wifi saya', 'raw_jid' => self::STAFF]);
-        Queue::assertPushed(HandleWaAssistantMessage::class, fn ($j) => $j->groupJid === self::PHONE.'@s.whatsapp.net', 'JID grup di pesan japri tidak dipercaya');
+        $this->assertQueued(true, ['text' => '', 'message_type' => 'image'], 'bukti transfer');
+        Queue::assertPushed(HandleWaAssistantMessage::class, fn ($j) => $j->text === '[melampirkan foto]');
+
+        $this->assertQueued(false, ['text' => '', 'message_type' => 'sticker'], 'stiker');
+        $this->assertQueued(false, ['text' => 'halo', 'timestamp' => now()->subHour()->toIso8601String()], 'pesan lama setelah WA tersambung lagi');
+        $this->assertQueued(false, ['text' => 'halo'], 'tanpa token', token: false);
+        $this->assertQueued(false, ['text' => 'halo min', 'sender_phone' => '6285000000000'], 'nomor tidak terdaftar');
+        $this->assertDatabaseCount('wa_inbox', 6);
+
+        $this->assertQueued(true, ['text' => 'halo', 'message_id' => 'SAMA'], 'pertama');
+        $this->assertQueued(false, ['text' => 'halo', 'message_id' => 'SAMA'], 'pesan yang sama dua kali');
+        $this->assertQueued(true, ['text' => 'halo', 'raw_jid' => self::STAFF], 'JID grup di japri diganti nomornya');
+        Queue::assertPushed(HandleWaAssistantMessage::class, fn ($j) => $j->groupJid === self::PHONE.'@s.whatsapp.net');
 
         app(SnetSettings::class)->put('pppoe', ['ai_self_service' => '0']);
-        $this->private()->assertJsonMissing(['queued' => 'assistant']);
+        $this->assertQueued(false, ['text' => 'halo'], 'dimatikan di pengaturan');
+    }
+
+    public function test_ai_stays_quiet_while_admin_is_replying(): void
+    {
+        Queue::fake();
+        $this->assertQueued(false, ['from_me' => true, 'text' => 'Siap pak, saya cek'], 'balasan admin dari HP');
+        $this->assertQueued(false, ['text' => 'makasih min'], 'AI diam');
+        $this->assertQueued(true, ['text' => '/ai cek tagihan'], 'tetap bisa dipanggil sengaja');
+        $this->travel(31)->minutes();
+        $this->assertQueued(true, ['text' => 'halo'], 'aktif lagi');
+
+        // Balasan dari halaman WhatsApp di aplikasi, dengan format nomor 08xx.
+        Http::fake(['*' => Http::response(['success' => true])]);
+        WhatsAppAssistant::pauseFor('081234567890');
+        $this->assertQueued(false, ['text' => 'halo'], 'AI diam');
+    }
+
+    public function test_customer_sees_own_bills_and_isolation_only(): void
+    {
+        $this->travelTo('2026-12-24 10:00');
+        $this->budi->forceFill(['status' => 'isolated', 'isolated_at' => '2026-12-14 01:00', 'isolated_reason' => 'Auto-isolir: Menunggak tagihan bulan 12/2026 (Terlambat 3 hari)',
+            'monthly_price' => 150000, 'is_free' => false, 'due_day' => 10, 'created_at' => '2026-01-01'])->save();
+        $ctx = ['group' => self::CHAT, 'sender' => self::PHONE, 'scope' => 'self', 'customer_ids' => [$this->budi->id]];
+        $tools = app(AssistantTools::class);
+
+        $r = $tools->call('tagihan_dan_isolir', ['id' => $this->budi->id], $ctx);
+        $this->assertTrue($r['terisolir']);
+        $this->assertSame('Menunggak tagihan bulan 12/2026 (Terlambat 3 hari)', $r['isolir']['sebab']);
+        $this->assertContains(150000, array_column($r['belum_dibayar'], 'nominal'));
+        $this->assertStringContainsString('/portal/login', $r['cara_bayar']);
+
+        $this->budi->forceFill(['isolated_reason' => 'Manual oleh Musawir'])->save();
+        $this->assertStringNotContainsString('Musawir', json_encode($tools->call('tagihan_dan_isolir', ['id' => $this->budi->id], $ctx)));
+
+        $this->assertArrayNotHasKey('belum_dibayar', $tools->call('tagihan_dan_isolir', ['id' => $this->siti->id], $ctx));
+        $this->assertSame(['error' => 'Tidak diizinkan di chat ini.'], $tools->call('tagihan_dan_isolir', ['id' => $this->budi->id], ['scope' => 'check'] + $ctx), 'tagihan tidak dibuka di grup');
     }
 
     public function test_unregistered_number_gets_short_answer_without_ai(): void
@@ -255,7 +301,7 @@ class WhatsAppAssistantCustomerTest extends TestCase
         Queue::fake();
         Http::fake();
         for ($i = 0; $i < 3; $i++) {
-            $this->private(['sender_phone' => '6285000000000'])->assertJson(['queued' => 'assistant']);
+            $this->private(['sender_phone' => '6285000000000', 'message_id' => "U{$i}"])->assertJson(['queued' => 'assistant']);
         }
         $this->private(['sender_phone' => '6285000000000'])->assertJsonMissing(['queued' => 'assistant']);
         // 9 digit terakhir sama saja tidak cukup.
@@ -263,17 +309,17 @@ class WhatsAppAssistantCustomerTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_conversation_continues_without_trigger_and_reply_goes_to_the_phone_number(): void
+    public function test_reply_goes_to_the_phone_number_and_yes_works_even_when_paused(): void
     {
-        $this->fakeAi('Mau diganti jadi apa? Minimal 8 karakter.');
+        $this->fakeAi(['usul_ganti_wifi', ['id' => $this->budi->id, 'password_baru' => 'kodebaru123']], 'Siap.');
         $assistant = app(WhatsAppAssistant::class);
-        $this->assertFalse($assistant->acceptsPrivate(self::CHAT, self::PHONE, 'kodebaru123'));
-        (new HandleWaAssistantMessage(self::CHAT, self::PHONE, 'Budi', 'ganti sandi wifi', 'M1'))->handle($assistant, app(WaServiceClient::class));
-
-        $this->assertTrue($assistant->acceptsPrivate(self::CHAT, self::PHONE, 'kodebaru123'));
+        (new HandleWaAssistantMessage(self::CHAT, self::PHONE, 'Budi', 'ganti sandi wifi jadi kodebaru123', 'M1'))->handle($assistant, app(WaServiceClient::class));
         Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/api/send') && $r['phone'] === self::PHONE);
-        $this->assertSame('Baik, terima kasih.', $this->say(self::CHAT, self::PHONE, 'selesai'));
-        $this->assertFalse($assistant->acceptsPrivate(self::CHAT, self::PHONE, 'kodebaru123'));
+
+        WhatsAppAssistant::pauseFor(self::PHONE);
+        $this->assertTrue($assistant->acceptsPrivate(self::CHAT, self::PHONE, 'ya'), 'usulan yang menunggu tetap bisa dikonfirmasi');
+        $this->say(self::CHAT, self::PHONE, 'batal');
+        $this->assertFalse($assistant->acceptsPrivate(self::CHAT, self::PHONE, 'ya'));
     }
 
     public function test_one_sender_cannot_use_up_the_daily_ai_quota(): void

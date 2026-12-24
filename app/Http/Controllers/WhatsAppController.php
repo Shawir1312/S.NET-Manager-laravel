@@ -7,6 +7,7 @@ use App\Models\WaConfig;
 use App\Models\WaInbox;
 use App\Models\WaLog;
 use App\Models\WaTemplate;
+use App\Services\Ai\WhatsAppAssistant;
 use App\Services\Settings\SnetSettings;
 use App\Services\WhatsApp\DefaultTemplates;
 use App\Services\WhatsApp\WaServiceClient;
@@ -103,6 +104,9 @@ class WhatsAppController extends Controller
         $d = $request->validate(['phone' => ['required', 'string', 'max:30'], 'message' => ['required', 'string', 'max:4000'], 'customer_id' => ['nullable', 'exists:pppoe_customers,id']]);
         $customer = isset($d['customer_id']) ? PppoeCustomer::find($d['customer_id']) : null;
         $res = $wa->send($d['phone'], $d['message'], $customer?->id, 'manual', $customer?->full_name ?? '');
+        if ($res['success']) {
+            WhatsAppAssistant::pauseFor($d['phone']);
+        }
         WaInbox::where('sender_phone', WhatsAppGateway::normalizePhone($d['phone']))->where('direction', 'in')->update(['is_read' => true]);
 
         return back()->with($res['success'] ? 'status' : 'error', $res['message'])->withErrors($res['success'] ? [] : ['message' => $res['message']]);

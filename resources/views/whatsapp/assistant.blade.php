@@ -69,9 +69,9 @@
                 <div class="form-check form-switch mt-3">
                     <input type="hidden" name="ai_self_service" value="0">
                     <input class="form-check-input" type="checkbox" role="switch" name="ai_self_service" value="1" id="aiSelf" @checked(old('ai_self_service', $s['ai_self_service'] ?? '1') === '1')>
-                    <label class="form-check-label fw-semibold" for="aiSelf">Pelanggan boleh ganti kode WiFi sendiri lewat japri</label>
+                    <label class="form-check-label fw-semibold" for="aiSelf">Balas otomatis japri dari pelanggan terdaftar</label>
                 </div>
-                <div class="form-text">Hanya untuk WiFi yang nomor HP pelanggannya sama dengan nomor WhatsApp pengirim. Asisten menjawab bila pesannya meminta ganti kode WiFi atau diawali <code>{{ $trigger }}</code>; chat lain tetap Anda jawab sendiri.</div>
+                <div class="form-text">Pelanggan yang nomor HP-nya terdaftar langsung dijawab AI tanpa kata pemicu: kondisi internet, status isolir, tagihan, perangkat terhubung, dan ganti kode WiFi, hanya untuk akunnya sendiri. Bila Anda membalas pelanggan itu sendiri (dari HP atau halaman ini), AI diam 30 menit di chat itu. Nomor yang tidak terdaftar tetap Anda jawab sendiri.</div>
 
                 <label class="form-label fw-semibold mt-3" for="aiAdmins">Nomor admin yang boleh mengonfirmasi perubahan</label>
                 <input class="form-control font-monospace" id="aiAdmins" name="ai_admin_numbers" value="{{ old('ai_admin_numbers', $s['ai_admin_numbers'] ?? '') }}" placeholder="6281234567890, 6285...">

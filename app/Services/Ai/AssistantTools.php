@@ -17,6 +17,7 @@ use App\Services\Network\NetworkMapData;
 use App\Services\ONT\HotspotOntSetup;
 use App\Services\ONT\OntClientService;
 use App\Services\ONT\OntLookupService;
+use App\Services\Payment\PaymentGatewayService;
 use App\Services\Pppoe\BillingService;
 use App\Services\Pppoe\CustomerLiveStatus;
 use App\Services\Pppoe\PppProfileTemplate;
@@ -40,7 +41,7 @@ class AssistantTools
     /** Alat per jenis chat selain grup admin/teknisi: 'check' = grup cek saja, 'self' = japri pelanggan. Ditegakkan di call(), bukan hanya di prompt. */
     private const SCOPED_TOOLS = [
         'check' => ['cari_pelanggan', 'status_pelanggan', 'perangkat_terhubung', 'pelanggan_putus', 'semua_ont'],
-        'self' => ['status_pelanggan', 'perangkat_terhubung', 'usul_ganti_wifi'],
+        'self' => ['status_pelanggan', 'tagihan_dan_isolir', 'perangkat_terhubung', 'usul_ganti_wifi'],
     ];
 
     /** @var list<array{code: string, summary: string}> usulan yang dibuat pada percakapan ini */
@@ -144,6 +145,8 @@ class AssistantTools
                 'parameters' => ['type' => 'OBJECT', 'properties' => ['kata_kunci' => ['type' => 'STRING', 'description' => 'nama pelanggan / nama WiFi']], 'required' => ['kata_kunci']]],
             ['name' => 'status_pelanggan', 'description' => 'Kondisi satu pelanggan: internet online/putus dan sejak kapan, modem menyala/mati, redaman sinyal, kondisi cabang, nama WiFi.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => $id, 'required' => ['id']]],
+            ['name' => 'tagihan_dan_isolir', 'description' => 'Tagihan pelanggan (bulan yang belum dibayar, nominal, jatuh tempo, menunggak atau belum, pembayaran terakhir), status isolir beserta sebabnya, dan cara bayar.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => $id, 'required' => ['id']]],
             ['name' => 'perangkat_terhubung', 'description' => 'Jumlah perangkat (HP, laptop, TV) yang sedang tersambung ke modem satu pelanggan, dibaca langsung dari modem.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => $id, 'required' => ['id']]],
             ['name' => 'pelanggan_putus', 'description' => 'Daftar semua pelanggan rumahan yang internetnya sedang putus/off, per cabang, beserta jumlah yang online.',
@@ -178,6 +181,7 @@ class AssistantTools
             return match ($name) {
                 'cari_pelanggan' => $this->searchPublic((string) ($args['kata_kunci'] ?? '')),
                 'status_pelanggan' => $this->publicStatus($id),
+                'tagihan_dan_isolir' => $this->ownBills($id),
                 'perangkat_terhubung' => $this->connectedDevices($id, withNames: $scope === 'self'),
                 'pelanggan_putus' => $this->offlineCustomers(),
                 'semua_ont' => $this->customerOnts(),
@@ -387,6 +391,30 @@ class AssistantTools
 
             return ['nama' => $r->name, 'koneksi' => $state, 'online' => $on->count(), 'putus' => $off->count(), 'daftar_putus' => $off->take(40)->map(fn ($c) => ['id' => $c->id, 'nama' => $c->full_name])->values()->all()];
         })->all()];
+    }
+
+    /** Tagihan & isolir untuk pemilik akun (japri). */
+    private function ownBills(int $id): array
+    {
+        $bills = $this->bills($id);
+        $c = PppoeCustomer::find($id);
+        if (! $c) {
+            return $bills;
+        }
+
+        return array_diff_key($bills, ['status_akun' => 1]) + [
+            'terisolir' => $c->status === 'isolated',
+            'isolir' => $c->status === 'isolated' ? [
+                'sejak' => $c->isolated_at?->toDateTimeString(),
+                // Isolir manual mencatat nama petugas, cukup diarahkan ke admin.
+                'sebab' => str_starts_with((string) $c->isolated_reason, 'Auto-isolir:') ? trim(substr($c->isolated_reason, 12)) : 'dibatasi oleh admin, tanyakan ke admin',
+                'terbuka_lagi' => 'otomatis setelah tagihan yang menunggak lunas tercatat di sistem',
+            ] : null,
+            'layanan_nonaktif' => ! in_array($c->status, ['active', 'isolated'], true),
+            'cara_bayar' => app(PaymentGatewayService::class)->available() !== []
+                ? 'Bayar online lewat portal pelanggan: '.route('portal.login').' — atau hubungi admin untuk cara lain.'
+                : 'Hubungi admin untuk cara pembayaran. Tagihan juga bisa dilihat di portal: '.route('portal.login'),
+        ];
     }
 
     /**

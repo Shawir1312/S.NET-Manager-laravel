@@ -777,6 +777,9 @@ async function initWhatsApp() {
                     const recipientPhone = cleanPhoneNumber(msg.key?.remoteJid || '');
                     if (recipientPhone && !isGroup) {
                         recordOutgoingMessage(recipientPhone, text || `[${msgType}]`, msg.key?.id, msgType);
+                        // Hanya pesan yang diketik admin di HP (kiriman gateway tidak lewat sini: emitOwnEvents false).
+                        // Aplikasi perlu tahu supaya asisten AI tidak ikut menjawab.
+                        if (m.type === 'notify') notifyWebhook(msgData).catch(() => {});
                     }
                     continue;
                 }

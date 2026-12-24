@@ -8,13 +8,15 @@ use App\Models\WaInbox;
 use App\Services\Ai\WhatsAppAssistant;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Symfony\Component\HttpFoundation\IpUtils;
 
 /**
  * Pesan masuk dari wa-service. Diterima dari mesin lokal / jaringan privat, atau dengan token rahasia
  * (wa-service mengirim ke domain publik, jadi IP-nya IP publik server sendiri).
  * Pesan grup hanya diteruskan ke asisten AI bila grupnya ditandai dan diawali kata pemicu; grup lain diabaikan.
- * Chat pribadi selalu masuk inbox; permintaan pelanggan terdaftar ke asisten juga diteruskan ke AI.
+ * Chat pribadi selalu masuk inbox; pesan pelanggan terdaftar juga dijawab otomatis oleh asisten AI.
  */
 class WaInboxWebhookController extends Controller
 {
@@ -54,17 +56,42 @@ class WaInboxWebhookController extends Controller
             'created_at' => now(),
         ]);
 
-        // Nomor pengirim menentukan WiFi siapa yang boleh diganti, jadi wajib token wa-service (IP lokal saja tidak cukup).
-        $text = mb_substr((string) $request->input('text', ''), 0, 2000);
+        // Nomor pengirim menentukan data & WiFi siapa yang dibuka, jadi wajib token wa-service (IP lokal saja tidak cukup).
+        if (! hash_equals(self::token(), $token)) {
+            return response()->json(['success' => true]);
+        }
         $chat = (string) $request->input('raw_jid', '');
         $chat = preg_match('/@(s\.whatsapp\.net|lid)$/', $chat) ? mb_substr($chat, 0, 100) : "{$phone}@s.whatsapp.net";
-        if (! $out && hash_equals(self::token(), $token) && $assistant->acceptsPrivate($chat, $phone, $text)) {
+        if ($out) {
+            WhatsAppAssistant::pauseFor($chat, $phone); // admin membalas dari HP
+
+            return response()->json(['success' => true]);
+        }
+        $text = mb_substr(self::describe($request), 0, 2000);
+        if ($this->isFresh($request) && $assistant->acceptsPrivate($chat, $phone, $text)) {
             HandleWaAssistantMessage::dispatch($chat, $phone, mb_substr((string) $request->input('sender_name', ''), 0, 100), $text, mb_substr((string) $request->input('message_id', ''), 0, 100));
 
             return response()->json(['success' => true, 'queued' => 'assistant']);
         }
 
         return response()->json(['success' => true]);
+    }
+
+    /** Isi pesan untuk AI; lampiran disebut jenisnya. Stiker, kontak, dan reaksi tanpa teks tidak dijawab. */
+    private static function describe(Request $request): string
+    {
+        $media = ['image' => 'foto', 'video' => 'video', 'audio' => 'pesan suara', 'document' => 'dokumen'][$request->input('message_type')] ?? null;
+
+        return trim(($media ? "[melampirkan {$media}] " : '').$request->input('text', ''));
+    }
+
+    /** Pesan lama yang baru masuk setelah WhatsApp tersambung lagi, atau pesan yang terkirim dua kali, tidak dijawab otomatis. */
+    private function isFresh(Request $request): bool
+    {
+        $at = rescue(fn () => Carbon::parse((string) $request->input('timestamp', 'now')), now(), report: false);
+        $id = (string) $request->input('message_id', '');
+
+        return $at->gt(now()->subMinutes(10)) && ($id === '' || Cache::add('ai.msg.'.sha1($id), true, now()->addHour()));
     }
 
     /** Token webhook wa-service (setup-server.sh menurunkannya dari APP_KEY yang sama). */

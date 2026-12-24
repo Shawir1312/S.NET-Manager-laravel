@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\PppoeCustomer;
 use App\Models\WaInbox;
 use App\Models\WaLog;
+use App\Services\Ai\WhatsAppAssistant;
 use App\Services\WhatsApp\WhatsAppGateway;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
@@ -184,6 +185,7 @@ class WhatsAppAjaxController extends Controller
         }
         $resp = $this->call($node, '/api/chat/send', $port, 'POST', ['phone' => $phone, 'message' => $message]);
         if ($resp['success'] ?? false) {
+            WhatsAppAssistant::pauseFor($phone);
             WaInbox::create(['message_id' => $resp['message_id'] ?? 'out_'.time(), 'sender_phone' => $phone, 'sender_name' => 'S.NET Admin',
                 'message_text' => $message, 'message_type' => 'text', 'direction' => 'out', 'is_read' => true, 'created_at' => now()]);
             WaLog::create(['phone' => $phone, 'recipient_name' => 'Pelanggan', 'message_type' => 'waweb_chat', 'message_text' => $message,
@@ -214,6 +216,9 @@ class WhatsAppAjaxController extends Controller
             return ['success' => false, 'message' => 'Nomor dan pesan wajib diisi.'];
         }
         $resp = $this->call($node, '/api/reply', $port, 'POST', ['phone' => $phone, 'message' => $message]);
+        if ($resp['success'] ?? false) {
+            WhatsAppAssistant::pauseFor($phone);
+        }
         if (($resp['success'] ?? false) && $request->integer('inbox_id') > 0) {
             WaInbox::whereKey($request->integer('inbox_id'))->update(['replied_at' => now(), 'reply_text' => $message, 'is_read' => true]);
         }
