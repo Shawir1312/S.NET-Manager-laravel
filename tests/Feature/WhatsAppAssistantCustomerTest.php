@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\WaInboxWebhookController;
 use App\Jobs\HandleWaAssistantMessage;
+use App\Models\GenieAcsSetting;
 use App\Models\OntDevice;
 use App\Models\PppoeCustomer;
 use App\Models\Router;
@@ -13,11 +14,13 @@ use App\Services\Ai\GroqClient;
 use App\Services\Ai\WhatsAppAssistant;
 use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\ONT\OntClientService;
+use App\Services\ONT\OntLookupService;
 use App\Services\Pppoe\OntWifiService;
 use App\Services\Settings\SnetSettings;
 use App\Services\WhatsApp\WaServiceClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -96,7 +99,7 @@ class WhatsAppAssistantCustomerTest extends TestCase
         // Termasuk nomor admin: di grup ini tidak ada yang bisa mengubah.
         $this->assertSame('Tidak bisa dari grup.', $this->say(self::CHECK, '6289999', '/ai ganti kode wifi budi jadi kodebaru123'));
         $sent = $this->sentToAi();
-        $this->assertSame(['cari_pelanggan', 'status_pelanggan', 'perangkat_terhubung', 'pelanggan_putus'], array_column(array_column($sent[0]['tools'], 'function'), 'name'));
+        $this->assertSame(['cari_pelanggan', 'status_pelanggan', 'perangkat_terhubung', 'pelanggan_putus', 'semua_ont'], array_column(array_column($sent[0]['tools'], 'function'), 'name'));
         $this->assertStringContainsString('Tidak diizinkan', json_encode($sent[1]['messages']));
 
         $ctx = ['group' => self::CHECK, 'sender' => '6289999', 'scope' => 'check', 'can_reveal' => true];
@@ -131,6 +134,44 @@ class WhatsAppAssistantCustomerTest extends TestCase
         // Cabang putus: jangan menuduh semua pelanggannya off.
         $this->router->forceFill(['is_online' => false])->save();
         $this->assertArrayNotHasKey('daftar_putus', $tools->call('pelanggan_putus', [], $ctx)['cabang'][0]);
+    }
+
+    public function test_check_group_sees_all_home_customer_onts_problem_first(): void
+    {
+        $this->mikrotik->active = ['budi@snet'];
+        $mk = fn (string $sn, int $minutes, string $rx) => OntDevice::create(['genieacs_id' => "X-{$sn}", 'serial_number' => $sn, 'last_inform_at' => now()->subMinutes($minutes), 'parameters_snapshot' => ['rx' => $rx]]);
+        $mk('FHTT11112222', 1, '-29.1');
+        $mk('FHTT33334444', 600, '-20');
+        $mk('HOTSPOT00001', 1, '-20');
+        PppoeCustomer::factory()->for($this->router)->create(['full_name' => 'Tanpa Modem', 'ont_sn' => '']);
+
+        $ctx = ['group' => self::CHECK, 'sender' => '1', 'scope' => 'check'];
+        $all = app(AssistantTools::class)->call('semua_ont', [], $ctx);
+        $this->assertSame([2, 1, 1], [$all['total_ont'], $all['sinyal_lemah'], $all['pelanggan_tanpa_ont_terdaftar']], 'ONT hotspot tidak ikut');
+        $this->assertSame([['Siti Aminah', 'mati', 'putus'], ['Budi Santoso', 'menyala', 'online']], array_map(fn ($o) => [$o['nama'], $o['modem'], $o['internet']], $all['ont']));
+        $this->assertStringNotContainsString('FHTT', json_encode($all));
+
+        // Server modem tidak terbaca: jangan disebut mati.
+        Http::fake(['*' => Http::response('', 500)]);
+        $acs = GenieAcsSetting::create(['nbi_url' => 'http://acs.test:7557', 'is_active' => true]);
+        OntDevice::query()->update(['genie_acs_setting_id' => $acs->id]);
+        Cache::put(OntLookupService::syncKey($acs->id), now()->subMinutes(8)->getTimestamp());
+        $this->assertSame(['belum bisa dipastikan' => 2], app(AssistantTools::class)->call('semua_ont', [], $ctx)['per_kondisi_modem']);
+
+        $own = ['group' => self::CHAT, 'sender' => self::PHONE, 'scope' => 'self', 'customer_ids' => [$this->budi->id]];
+        $this->assertSame(['error' => 'Tidak diizinkan di chat ini.'], app(AssistantTools::class)->call('semua_ont', ['id' => $this->budi->id], $own));
+    }
+
+    public function test_assistant_introduces_itself_as_ai_snet(): void
+    {
+        $this->fakeAi('Saya AI S.NET.', 'Saya AI S.NET.');
+        $this->say(self::CHECK, '6281', '/ai kamu siapa?');
+        $this->say(self::CHAT, self::PHONE, '/ai kamu siapa?');
+        foreach ($this->sentToAi() as $sent) {
+            $this->assertStringContainsString('AI S.NET', $sent['messages'][0]['content']);
+            $this->assertStringContainsString(config('snet.company'), $sent['messages'][0]['content']);
+            $this->assertStringContainsString('jelaskan dengan detail', $sent['messages'][0]['content']);
+        }
     }
 
     public function test_connected_device_count_ignores_inactive_and_blocked(): void

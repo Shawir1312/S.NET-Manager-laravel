@@ -39,7 +39,7 @@ class AssistantTools
 
     /** Alat per jenis chat selain grup admin/teknisi: 'check' = grup cek saja, 'self' = japri pelanggan. Ditegakkan di call(), bukan hanya di prompt. */
     private const SCOPED_TOOLS = [
-        'check' => ['cari_pelanggan', 'status_pelanggan', 'perangkat_terhubung', 'pelanggan_putus'],
+        'check' => ['cari_pelanggan', 'status_pelanggan', 'perangkat_terhubung', 'pelanggan_putus', 'semua_ont'],
         'self' => ['status_pelanggan', 'perangkat_terhubung', 'usul_ganti_wifi'],
     ];
 
@@ -148,6 +148,8 @@ class AssistantTools
                 'parameters' => ['type' => 'OBJECT', 'properties' => $id, 'required' => ['id']]],
             ['name' => 'pelanggan_putus', 'description' => 'Daftar semua pelanggan rumahan yang internetnya sedang putus/off, per cabang, beserta jumlah yang online.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
+            ['name' => 'semua_ont', 'description' => 'Cek SEMUA ONT/modem pelanggan rumahan sekaligus: jumlah menyala/mati/sinyal lemah, lalu kondisi tiap modem (menyala atau mati, terakhir terlihat, kekuatan sinyal, internet online atau putus) per pelanggan.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
             ['name' => 'usul_ganti_wifi', 'description' => 'Siapkan ganti kode/password WiFi. Belum dijalankan sampai pelanggan membalas YA.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => $id + ['password_baru' => ['type' => 'STRING', 'description' => 'kode/password WiFi baru PERSIS seperti ditulis pelanggan (huruf besar/kecil sama), 8-63 karakter']], 'required' => ['id', 'password_baru']]],
         ];
@@ -178,6 +180,7 @@ class AssistantTools
                 'status_pelanggan' => $this->publicStatus($id),
                 'perangkat_terhubung' => $this->connectedDevices($id, withNames: $scope === 'self'),
                 'pelanggan_putus' => $this->offlineCustomers(),
+                'semua_ont' => $this->customerOnts(),
                 'usul_ganti_wifi' => $this->proposeWifi($id, $args['password_baru'] ?? null, null, $ctx),
             };
         }
@@ -384,6 +387,56 @@ class AssistantTools
 
             return ['nama' => $r->name, 'koneksi' => $state, 'online' => $on->count(), 'putus' => $off->count(), 'daftar_putus' => $off->take(40)->map(fn ($c) => ['id' => $c->id, 'nama' => $c->full_name])->values()->all()];
         })->all()];
+    }
+
+    /**
+     * Semua ONT pelanggan rumahan, yang bermasalah lebih dulu. Tanpa SN, IP, atau data pribadi (dipakai di grup cek saja).
+     *
+     * @return array<string, mixed>
+     */
+    private function customerOnts(): array
+    {
+        $this->freshOnts();
+        // freshOnts() gagal (data > 5 menit) = server modem tidak bisa dibaca: data lamanya jangan disebut "mati".
+        $stale = GenieAcsSetting::where('is_active', true)->pluck('id')
+            ->filter(fn ($id) => (int) Cache::get(OntLookupService::syncKey($id)) < now()->subMinutes(6)->getTimestamp())->all();
+        $devices = OntDevice::get(['id', 'serial_number', 'last_inform_at', 'parameters_snapshot', 'genie_acs_setting_id'])->keyBy(fn ($d) => strtoupper((string) $d->serial_number));
+        $online = $this->onlineUsernames();
+        $customers = PppoeCustomer::with('router')->orderBy('full_name')->get();
+
+        $rows = $customers->filter(fn ($c) => (string) $c->ont_sn !== '')->map(function (PppoeCustomer $c) use ($devices, $online, $stale) {
+            $d = collect(SerialNumber::variants($c->ont_sn))->map(fn ($sn) => $devices[strtoupper($sn)] ?? null)->first(fn ($d) => $d !== null);
+            $rx = $d?->parameters_snapshot['rx'] ?? null;
+
+            return [
+                'nama' => $c->full_name, 'cabang' => $c->router?->name,
+                'modem' => match (true) {
+                    $d === null => 'belum pernah terhubung ke sistem',
+                    in_array($d->genie_acs_setting_id, $stale, true) => 'belum bisa dipastikan',
+                    default => $d->informedRecently() ? 'menyala' : 'mati',
+                },
+                'terakhir_terlihat' => $d?->last_inform_at?->diffForHumans(),
+                'rx_dbm' => $rx, 'sinyal' => is_numeric($rx) ? ((float) $rx < -27 ? 'lemah' : 'baik') : null,
+                'internet' => match (true) {
+                    $online->has($c->pppoe_username) => 'online',
+                    $c->status !== 'active' => 'dibatasi/nonaktif',
+                    $c->router?->connectionState() !== 'online' => 'belum bisa dipastikan',
+                    default => 'putus',
+                },
+            ];
+        });
+        $sorted = $rows->sortBy(fn ($r) => match (true) {
+            $r['modem'] !== 'menyala' => 0,
+            $r['internet'] !== 'online' || $r['sinyal'] === 'lemah' => 1,
+            default => 2,
+        });
+
+        return [
+            'total_ont' => $rows->count(), 'per_kondisi_modem' => $rows->countBy('modem')->all(), 'sinyal_lemah' => $rows->where('sinyal', 'lemah')->count(),
+            'pelanggan_tanpa_ont_terdaftar' => $customers->count() - $rows->count(),
+            // shortcut: 60 ONT per jawaban (batas token AI), jadikan per cabang bila pelanggan rumahan jauh lebih banyak.
+            'ditampilkan' => min(60, $rows->count()), 'ont' => $sorted->take(60)->map(fn ($r) => array_filter($r, fn ($v) => $v !== null))->values()->all(),
+        ];
     }
 
     /** @return Collection<string, int> username yang sesi PPPoE-nya aktif (MikroTik + RADIUS) sebagai kunci */

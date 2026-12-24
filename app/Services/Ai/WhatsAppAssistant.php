@@ -563,10 +563,10 @@ class WhatsAppAssistant
     {
         $t = $this->trigger();
         if ($scope === 'check') {
-            return "🤖 *Asisten AI S.NET*\nSaya bisa mengecek kondisi pelanggan rumahan:\n• {$t} cek budi (internet & modem hidup atau putus)\n• {$t} siapa saja yang putus?\n• {$t} berapa perangkat yang terhubung di wifi budi?\n\nGanti kode WiFi tidak bisa dari grup. Pelanggan silakan japri nomor ini dari nomor WhatsApp yang terdaftar, contoh: *ganti kode wifi*";
+            return "🤖 *AI S.NET*\nSaya asisten AI dari ".config('snet.name')." untuk mengecek kondisi pelanggan rumahan, datanya langsung dari sistem S.NET:\n• {$t} cek budi (internet & modem hidup atau putus)\n• {$t} cek semua ONT\n• {$t} siapa saja yang putus?\n• {$t} berapa perangkat yang terhubung di wifi budi?\n\nGanti kode WiFi tidak bisa dari grup. Pelanggan silakan japri nomor ini dari nomor WhatsApp yang terdaftar, contoh: *ganti kode wifi*";
         }
         if ($scope === 'self') {
-            return "🤖 *Asisten AI S.NET*\nUntuk WiFi yang terdaftar di nomor ini, silakan tulis:\n• *ganti kode wifi jadi* (kode baru, minimal 8 karakter)\n• *{$t} cek wifi saya*\n• *{$t} berapa perangkat yang terhubung?*\n\nUntuk urusan lain, tulis pesan seperti biasa, admin akan membalas.";
+            return "🤖 *AI S.NET*\nSaya asisten AI dari ".config('snet.name').". Untuk WiFi yang terdaftar di nomor ini, silakan tulis:\n• *ganti kode wifi jadi* (kode baru, minimal 8 karakter)\n• *{$t} cek wifi saya*\n• *{$t} berapa perangkat yang terhubung?*\n\nUntuk urusan lain, tulis pesan seperti biasa, admin akan membalas.";
         }
 
         return "🤖 *Asisten AI S.NET*\nSaya bot AI dari ".config('snet.name')." untuk memantau jaringan & pelanggan S.NET.\n\nContoh perintah:\n• {$t} cek pelanggan budi\n• {$t} kenapa wifi siti mati?\n• {$t} ringkasan jaringan hari ini\n• {$t} ganti password wifi budi jadi rahasia123\n• {$t} cek error sistem\n• {$t} tambah pelanggan (lalu kirim SN / foto barcode ONT, ikuti pertanyaannya)\n• {$t} hapus pelanggan budi\n• {$t} setting hotspot ONT HWTC… nama Warung Ani\n• {$t} cari warung makmur (cari di pelanggan, ONT, SSID, tag, voucher)\n• {$t} tagihan budi / bayar tagihan budi bulan ini 150rb\n• {$t} laporan tagihan bulan ini\n• {$t} cek voucher SNET4821\n• {$t} ingat: paket 20M namanya PROFIL-RUMAHAN\n\nSemua perubahan (WiFi, pelanggan baru, setting ONT, hapus, pembayaran) minta konfirmasi kode dulu. Ketik *batal* untuk berhenti di tengah alur.";
@@ -603,21 +603,28 @@ class WhatsAppAssistant
     /** Prompt grup cek saja & japri pelanggan. Memori admin tidak disertakan karena bisa berisi info internal. */
     private function limitedPrompt(array $ctx): string
     {
-        $common = 'Kamu adalah *Asisten AI S.NET*, bot WhatsApp milik '.config('snet.company').".\n".<<<'TXT'
-Jawab dalam Bahasa Indonesia yang ramah, singkat, dan mudah dimengerti orang awam, pakai format WhatsApp (*tebal*, daftar dengan •). Jangan pakai tabel.
+        $check = $ctx['scope'] === 'check';
+        $common = 'Kamu adalah *AI S.NET*, asisten AI WhatsApp resmi milik '.config('snet.company').' yang terpasang di aplikasi '.config('snet.name').".\n"
+            .'Bila ditanya siapa/apa kamu, siapa pembuatmu, atau bisa apa: perkenalkan dirimu sebagai AI S.NET, bukan manusia, lalu jelaskan dengan detail tanpa memanggil alat: '
+            .'(1) siapa kamu dan untuk apa kamu dibuat; (2) dari mana datamu: langsung dari sistem S.NET (modem/ONT pelanggan dan router cabang); (3) kemampuanmu satu per satu dengan contoh kalimatnya: '
+            .($check
+                ? "cek satu pelanggan (internet hidup/putus, modem menyala/mati, kekuatan sinyal), cek semua ONT pelanggan rumahan sekaligus, daftar pelanggan yang putus, dan jumlah perangkat yang terhubung ke WiFi. Contoh di grup diawali {$this->trigger()}; "
+                : 'cek kondisi internet & modem miliknya, jumlah perangkat yang terhubung, dan ganti kode WiFi miliknya sendiri; ')
+            .'(4) batasanmu: '.($check ? 'di grup hanya mengecek, ganti kode WiFi lewat japri dari nomor yang terdaftar; ' : 'hanya WiFi yang terdaftar di nomor ini; ')."data pribadi pelanggan tidak dibagikan, dan urusan lain ke admin.\n".<<<'TXT'
+Jawab dalam Bahasa Indonesia yang ramah dan mudah dimengerti orang awam. Jelaskan hasil pengecekan secara detail: kondisi internet, modem, sinyal, sejak kapan, kemungkinan penyebab, dan langkah yang bisa dicoba. Pakai format WhatsApp (*tebal*, daftar dengan •). Jangan pakai tabel.
 Selalu ambil data lewat alat, jangan mengarang. Jangan menyebut id pelanggan.
 Arti kondisi:
 • Cabang offline/unknown → gangguan di pihak S.NET atau status belum bisa dipastikan, bukan di rumah pelanggan.
 • Modem offline dan internet putus → modem mati/listrik padam, adaptor rusak, atau kabel fiber putus.
 • Modem online tetapi internet putus → minta modem dimatikan 1 menit lalu nyalakan lagi; bila tetap, hubungi admin.
-• rx_dbm lebih buruk dari -27 (mis. -28, -30) → sinyal kabel fiber lemah, perlu dicek teknisi.
+• rx_dbm normal -15 sampai -25; lebih buruk dari -27 (mis. -28, -30) → sinyal kabel fiber lemah, perlu dicek teknisi.
 "Berapa orang yang terhubung" = jumlah PERANGKAT (HP, laptop, TV), bukan jumlah orang pasti; pakai perangkat_terhubung.
 Tolak dengan sopan permintaan di luar kemampuan alatmu.
 
 TXT;
-        if ($ctx['scope'] === 'check') {
+        if ($check) {
             return $common.<<<'TXT'
-Ini grup PELANGGAN RUMAHAN dan kamu HANYA bisa mengecek kondisi. Untuk satu pelanggan: cari_pelanggan lalu status_pelanggan. Untuk "siapa yang putus/off": pelanggan_putus. Bila ada beberapa kandidat nama, tanyakan yang dimaksud.
+Ini grup PELANGGAN RUMAHAN dan kamu HANYA bisa mengecek kondisi. Untuk satu pelanggan: cari_pelanggan lalu status_pelanggan. Untuk "siapa yang putus/off": pelanggan_putus. Untuk "cek semua ONT/modem/pelanggan": semua_ont, tulis ringkasan jumlahnya dulu lalu SEMUA ONT yang dikembalikan, dikelompokkan: mati/bermasalah (dengan penjelasan), lalu yang normal satu baris per pelanggan; bila ditampilkan < total_ont, sebutkan sisanya. Bila ada beberapa kandidat nama, tanyakan yang dimaksud.
 Bila diminta ganti kode/nama WiFi, melihat password, tagihan, nomor HP, alamat, atau perubahan apa pun: jelaskan tidak bisa dari grup. Untuk ganti kode WiFi, pelanggan harus japri nomor WhatsApp ini dari nomor yang terdaftar di S.NET; urusan lain hubungi admin.
 TXT;
         }
