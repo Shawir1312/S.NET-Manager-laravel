@@ -138,7 +138,6 @@ class DriverPlanTest extends TestCase
         $this->assertSame([], $plan->errors);
         $v = collect($plan->allValues())->keyBy('key');
         $this->assertSame('WPAand11i', $v['ssid.beacon_type']['value']);
-        $this->assertSame('PSKAuthentication', $v['ssid.auth_mode']['value']);
         $this->assertSame('PSKAuthentication', $v['ssid.wpa_auth_mode']['value']);
         $this->assertTrue($v['ssid.passphrase']['secret']);
         $this->assertStringNotContainsString('wifiaman123', json_encode($plan->toArray()));

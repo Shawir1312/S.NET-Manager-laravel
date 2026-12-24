@@ -357,7 +357,7 @@ class ProvisioningService
         }
         $tree = $acs->getDeviceDetails($id);
         $ctx = DeviceContext::build($device, $tree, $this->detector->detect($tree));
-        $results = $this->manager->driverFor($ctx->detection)->verifyConfiguration($ctx, $applied);
+        $results = $this->manager->driverFor($ctx->detection)->verifyConfiguration($ctx, array_values(array_column($applied, null, 'path'))); // path yang ditulis dua kali: nilai terakhir
 
         // Parameter yang terbukti tertulis & terbaca ulang cocok -> verified level "write" (otomatis).
         if ($ctx->model()) {

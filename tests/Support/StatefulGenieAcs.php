@@ -19,6 +19,9 @@ class StatefulGenieAcs
 
     public bool $online = true;
 
+    /** Modem berhenti menjawab setelah sekian task. */
+    public ?int $offlineAfterTasks = null;
+
     /** Simulasi Connection Request tidak sampai (VPN/NAT): ONT baru inform saat antrean task dicek. */
     public bool $informOnPoll = false;
 
@@ -72,7 +75,7 @@ class StatefulGenieAcs
             $this->tasks[] = $task;
             $id = 'task'.count($this->tasks);
 
-            if (! $this->online) {
+            if (! $this->online || ($this->offlineAfterTasks !== null && count($this->tasks) > $this->offlineAfterTasks)) {
                 $this->pending[$id] = true;
 
                 return Http::response(['_id' => $id] + $task, 202);

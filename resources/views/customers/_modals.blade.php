@@ -138,7 +138,7 @@
                         <div class="form-text">Biarkan kosong jika hanya ingin mengganti password. Jika diisi, nama Wi-Fi akan diperbarui untuk sinyal 2.4 GHz &amp; 5 GHz.</div>
                     </div>
                     <div class="col-12">
-                        <label class="form-label fw-bold">Password / Kode Wi-Fi Baru (WPA2) <span class="text-danger">*</span></label>
+                        <label class="form-label fw-bold">Password / Kode Wi-Fi Baru (WPA/WPA2) <span class="text-danger">*</span></label>
                         <div class="input-group"><span class="input-group-text"><i class="bi bi-key-fill"></i></span>
                             <input type="text" name="wifi_pass" id="modal_wifi_pass" class="form-control form-control-lg font-mono fw-bold text-primary" minlength="8" maxlength="63" required placeholder="Minimal 8 karakter">
                             <button type="button" class="btn btn-outline-secondary" onclick="generateRandomWifiPass()" title="Buat Sandi Acak"><i class="bi bi-shuffle me-1"></i>Acak</button>

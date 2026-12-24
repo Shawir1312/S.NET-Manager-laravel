@@ -216,7 +216,7 @@ class CustomerTest extends TestCase
         $pp = $ont->buildInput($customer, $pppoe, 'pw');
         $this->assertSame('Rumah Siti', $pp['ssids'][0]['ssid_name']);
         $this->assertSame('wifisiti99', $pp['ssids'][0]['password']);
-        $this->assertSame('11i', $pp['ssids'][0]['security']);
+        $this->assertSame('WPAand11i', $pp['ssids'][0]['security']);
         $this->assertSame('ppp', $pp['wan']['slot']);
     }
 
@@ -419,9 +419,9 @@ class CustomerTest extends TestCase
     #[TestWith(['WPA/WPA2', 'WPA/WPA2'])]
     #[TestWith(['WPAand11i', 'WPAand11i'])]
     #[TestWith(['WPA', 'WPAand11i'])]
-    #[TestWith(['WPA2', 'WPA2'])]
-    #[TestWith(['11i', '11i'])]
-    public function test_changing_wifi_password_updates_every_password_field_and_keeps_modem_mode(string $before, string $after): void
+    #[TestWith(['WPA2', 'WPAand11i'])]
+    #[TestWith(['11i', 'WPAand11i'])]
+    public function test_changing_wifi_password_updates_every_password_field_and_uses_wpa_wpa2(string $before, string $after): void
     {
         $acs = $this->wifiModem($before);
 
@@ -432,8 +432,50 @@ class CustomerTest extends TestCase
         $this->assertSame('sandibaru99', $wlan['PreSharedKey']['1']['KeyPassphrase']['_value'][0]);
         $this->assertSame('sandibaru99', $wlan['PreSharedKey']['1']['PreSharedKey']['_value'][0]);
         $this->assertSame('sandibaru99', $wlan['KeyPassphrase']['_value'][0]);
-        $this->assertSame($before === 'WPA' ? 'AESEncryption' : 'TKIPandAESEncryption', $wlan['WPAEncryptionModes']['_value'][0]);
+        $this->assertSame(in_array($before, ['WPA/WPA2', 'WPAand11i'], true) ? 'TKIPandAESEncryption' : 'AESEncryption', $wlan['WPAEncryptionModes']['_value'][0]);
         $this->assertSame('sandibaru99', $this->customer->fresh()->ont_wifi_pass);
+    }
+
+    /** Kasus nyata HG6145D2: PreSharedKey belum pernah dibaca GenieACS, dulu dilewati diam-diam dan tetap berisi password lama. */
+    public function test_unread_fiberhome_preshared_key_is_also_changed(): void
+    {
+        $acs = $this->wifiModem('11i');
+        unset($acs->doc['InternetGatewayDevice']['LANDevice']['1']['WLANConfiguration']['1']['PreSharedKey']['1']['PreSharedKey']['_value']);
+
+        $this->changeWifi()->assertSessionHas('status', fn (string $m) => str_contains($m, 'berhasil diperbarui'));
+
+        $this->assertSame('sandibaru99', $this->wlan($acs)['PreSharedKey']['1']['PreSharedKey']['_value'][0]);
+        $this->assertSame('WPAand11i', $this->wlan($acs)['BeaconType']['_value'][0]);
+    }
+
+    public function test_modem_rejecting_mixed_mode_still_gets_the_new_password(): void
+    {
+        $acs = $this->wifiModem('11i');
+        $acs->faultOnPathSuffix = 'WPAEncryptionModes';
+
+        $this->changeWifi()->assertSessionHas('status', fn (string $m) => str_contains($m, 'berhasil diperbarui'));
+
+        $this->assertSame('11i', $this->wlan($acs)['BeaconType']['_value'][0]);
+        foreach (['KeyPassphrase', 'PreSharedKey'] as $field) {
+            $this->assertSame('sandibaru99', $this->wlan($acs)['PreSharedKey']['1'][$field]['_value'][0]);
+        }
+    }
+
+    public function test_modem_going_silent_midway_is_not_reported_as_success(): void
+    {
+        config(['ontconfig.task_timeout_seconds' => 0]);
+        $acs = $this->wifiModem('11i');
+        $acs->offlineAfterTasks = 2;
+
+        $this->changeWifi()->assertSessionHas('status', fn (string $m) => str_contains($m, 'tidak menerima semua kolom'));
+    }
+
+    public function test_password_field_ignored_by_modem_is_reported(): void
+    {
+        $acs = $this->wifiModem('WPAand11i');
+        $acs->ignorePaths = ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.PreSharedKey'];
+
+        $this->changeWifi()->assertSessionHas('status', fn (string $m) => str_contains($m, 'tidak menerima semua kolom'));
     }
 
     public function test_hex_preshared_key_is_not_overwritten_with_plain_password(): void

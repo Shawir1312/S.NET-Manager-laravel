@@ -83,7 +83,7 @@ class CustomerOntProvisioner
                 'index' => (int) $index,
                 'ssid_name' => $fixed !== null ? str_replace('{nama}', $firstName, $fixed) : ($isPppoe ? ($customer->ont_wifi_ssid ?: null) : null),
                 'password' => $isPppoe ? $password : $hotspotPassword,
-                'security' => $isPppoe ? ($password ? '11i' : null) : $hotspotSecurity, // WPA2-PSK; mesin wajib tahu mode saat password diubah
+                'security' => $isPppoe ? ($password ? 'WPAand11i' : null) : $hotspotSecurity, // WPA/WPA2-PSK; mesin wajib tahu mode saat password diubah
                 'enabled' => true, 'hidden' => null,
             ];
         }

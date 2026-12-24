@@ -205,7 +205,7 @@
     function stepSsid() {
         const rows = Object.values(S.ssids).map(s => {
             const dis = !s.change;
-            const sec = select([['', '— tidak diubah —'], ['11i', 'WPA2 (11i)'], ['WPAand11i', 'WPA/WPA2 (WPAand11i)'], ['None', 'Open System (None)']],
+            const sec = select([['', '— tidak diubah —'], ['WPAand11i', 'WPA/WPA2'], ['None', 'Open System (None)']],
                 () => s.security, v => { s.security = v || null; if (v === 'None') s.password = ''; render(); }, { disabled: dis, 'aria-label': `Keamanan SSID ${s.index}` });
             return h('tr', {},
                 h('td', {}, check('SSID ' + s.index, () => s.change, v => { s.change = v; render(); }, 'chg' + s.index), h('div', { class: 'small text-body-secondary' }, s.band || '')),
@@ -400,7 +400,8 @@
                 wan: { mode: 'new', existing_path: null, slot: 'ip', name: '', vlan_id: null, vlan_priority: null, service_list: 'INTERNET', nat_enabled: true, pppoe_username: '', pppoe_password: '' },
                 ssids: Object.fromEntries(ctx.ssids.map(s => [s.index, {
                     index: s.index, band: s.band, change: false, ssid_name: s.ssid || '', password: '',
-                    security: s.beacon_type && ['11i', 'WPAand11i', 'None'].includes(s.beacon_type) ? s.beacon_type : null,
+                    // Semua ejaan WPA/WPA2 dari modem dipasang sebagai mode campuran.
+                    security: s.beacon_type === 'None' ? 'None' : (/WPA|11i/.test(s.beacon_type || '') ? 'WPAand11i' : null),
                     enabled: ['1', 'true'].includes(String(s.enabled).toLowerCase()), hidden: !!s.hidden,
                 }])),
                 bind: { lan: new Set(), wlan: new Set() },

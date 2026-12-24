@@ -57,7 +57,7 @@ class AdminPagesTest extends TestCase
         $this->assertSame(['lan' => [3], 'wlan' => [3]], $t->payload['hotspot']['binding'], 'template PPPoE menyertakan layanan hotspot');
         $this->assertSame([['index' => 3, 'ssid_name' => 'S.NET @Hotspot']], $t->payload['hotspot']['ssids']);
         $this->assertStringNotContainsString('hotspot12345', json_encode($t->payload), 'password hotspot terenkripsi');
-        $this->assertSame(['11i', 'hotspot12345'], $t->hotspotPart()->hotspotWifi());
+        $this->assertSame(['WPAand11i', 'hotspot12345'], $t->hotspotPart()->hotspotWifi());
 
         $this->actingAs($this->admin)->post("/templates/{$t->id}/copy")->assertRedirect();
         $this->assertDatabaseHas('configuration_templates', ['name' => 'PPPoE KANTOR (salinan)', 'is_default' => false]);

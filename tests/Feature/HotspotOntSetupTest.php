@@ -41,11 +41,11 @@ class HotspotOntSetupTest extends TestCase
         $t = ConfigurationTemplate::firstOrFail();
 
         $this->assertStringNotContainsString('rahasia123', json_encode($t->getAttributes()), 'password tidak boleh tersimpan teks biasa');
-        $this->assertSame(['11i', 'rahasia123'], $t->hotspotWifi());
+        $this->assertSame(['WPAand11i', 'rahasia123'], $t->hotspotWifi());
 
         // Edit tanpa mengisi password: password lama tetap dipakai.
         $this->actingAs($admin)->put("/templates/{$t->id}", $this->templateData(['wifi_security' => 'password', 'wifi_key' => '']))->assertRedirect();
-        $this->assertSame(['11i', 'rahasia123'], $t->fresh()->hotspotWifi());
+        $this->assertSame(['WPAand11i', 'rahasia123'], $t->fresh()->hotspotWifi());
 
         $this->actingAs($admin)->put("/templates/{$t->id}", $this->templateData(['wifi_security' => 'open']))->assertRedirect();
         $this->assertSame(['None', null], $t->fresh()->hotspotWifi());

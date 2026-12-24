@@ -24,6 +24,9 @@ use App\Support\Tr069Value;
  */
 abstract class AbstractDriver implements ONTInterface
 {
+    /** PreSharedKey yang nilainya belum terbaca dianggap berisi password biasa (bukan kunci hex)? */
+    protected const PLAIN_PRESHARED_KEY = false;
+
     public function __construct(protected readonly DeviceInfoBuilder $infoBuilder) {}
 
     public function getDeviceInfo(DeviceContext $ctx): array
@@ -297,6 +300,7 @@ abstract class AbstractDriver implements ONTInterface
 
             $vars = ['ssid' => $n];
             $values = [];
+            $mixed = [];
 
             if ($ssid['ssid_name'] !== null) {
                 $values[] = $this->val($ctx, $plan, 'ssid.name', $vars, $ssid['ssid_name']);
@@ -313,17 +317,24 @@ abstract class AbstractDriver implements ONTInterface
                     $plan->error("SSID {$n}: saat ini tanpa password, isi password untuk mengaktifkan WPA.");
                 }
                 // Mode sudah sesuai: pakai ejaan modem itu sendiri dan jangan ubah enkripsi yang sudah terisi.
-                $sameMode = SSIDMapper::securityOf($currentBeacon) === $ssid['security'];
-                $values[] = $this->val($ctx, $plan, 'ssid.beacon_type', $vars, $sameMode ? $currentBeacon : $ssid['security']);
+                $currentMode = SSIDMapper::securityOf($currentBeacon);
+                $sameMode = $currentMode === $ssid['security'];
+                // Belum campuran: password dipasang dengan WPA2 dulu, lalu WPA/WPA2 sebagai langkah opsional,
+                // supaya modem yang menolak mode campuran tetap menerima password baru.
+                $upgrade = $ssid['security'] === 'WPAand11i' && ! $sameMode;
+                $keep = $sameMode || ($upgrade && $currentMode === '11i');
+                $values[] = $this->val($ctx, $plan, 'ssid.beacon_type', $vars, $keep ? $currentBeacon : '11i');
                 $modes = ['ssid.auth_mode' => 'PSKAuthentication', 'ssid.encryption' => 'AESEncryption'];
-                if ($ssid['security'] === 'WPAand11i') {
-                    $modes += ['ssid.wpa_auth_mode' => 'PSKAuthentication', 'ssid.wpa_encryption' => 'AESEncryption'];
-                }
-                foreach ($modes as $key => $v) {
-                    if ($ctx->hasMapping($key) && ! ($sameMode && filled($ctx->read($key, $vars)))) {
+                $wpaModes = $ssid['security'] === 'WPAand11i' ? ['ssid.wpa_auth_mode' => 'PSKAuthentication', 'ssid.wpa_encryption' => 'AESEncryption'] : [];
+                foreach ($modes + ($upgrade ? [] : $wpaModes) as $key => $v) {
+                    if ($ctx->hasMapping($key) && ! ($keep && filled($ctx->read($key, $vars)))) {
                         $values[] = $this->val($ctx, $plan, $key, $vars, $v);
                     }
                 }
+                $mixed = $upgrade ? [
+                    $this->val($ctx, $plan, 'ssid.beacon_type', $vars, 'WPAand11i'),
+                    ...array_map(fn ($key) => $this->val($ctx, $plan, $key, $vars, $wpaModes[$key]), array_values(array_filter(array_keys($wpaModes), fn ($key) => $ctx->hasMapping($key)))),
+                ] : [];
                 if ($ssid['password'] !== null) {
                     $values[] = $this->val($ctx, $plan, 'ssid.passphrase', $vars, $ssid['password'], true);
                 }
@@ -343,6 +354,7 @@ abstract class AbstractDriver implements ONTInterface
             if ($ssid['password'] !== null) {
                 $this->otherPassphraseFields($ctx, $plan, $n, $ssid['password']);
             }
+            $plan->setValues($mixed, "Mode WPA/WPA2 SSID {$n}", true);
         }
     }
 
@@ -354,15 +366,13 @@ abstract class AbstractDriver implements ONTInterface
     private function otherPassphraseFields(DeviceContext $ctx, ProvisioningPlan $plan, int $n, string $password): void
     {
         $wlan = $ctx->root().".LANDevice.1.WLANConfiguration.{$n}";
-        $fields = ["{$wlan}.KeyPassphrase"];
         // PreSharedKey standarnya kunci hex 64 karakter; hanya ditulis bila modem memang mengisinya dengan password biasa.
+        // KeyPassphrase terakhir: modem yang menurunkan PreSharedKey darinya akan menghitung ulang kunci yang benar.
         $psk = "{$wlan}.PreSharedKey.1.PreSharedKey";
         $current = (string) $ctx->tree->value($psk);
-        if ($current !== '' && ! preg_match('/^[0-9a-f]{64}$/i', $current)) {
-            $fields[] = $psk;
-        }
+        $plain = $current === '' ? static::PLAIN_PRESHARED_KEY : ! preg_match('/^[0-9a-f]{64}$/i', $current);
 
-        foreach ($fields as $path) {
+        foreach ([...($plain ? [$psk] : []), "{$wlan}.KeyPassphrase"] as $path) {
             if ($ctx->tree->has($path) && ($ctx->tree->parameter($path)['writable'] ?? true)) {
                 $plan->setValues([$plan->value($path, $password, 'xsd:string', 'ssid.passphrase', true, true)], "Password WPA/WPA2 SSID {$n}", true);
             }
@@ -378,6 +388,8 @@ abstract class AbstractDriver implements ONTInterface
                 $v['secret'] => 'secret',
                 $actual === null => 'missing',
                 self::same($v['value'], $actual) => 'match',
+                // Ejaan mode beda per merek: "WPAand11i" dibaca ulang sebagai "WPA/WPA2".
+                $v['key'] === 'ssid.beacon_type' && SSIDMapper::securityOf((string) $actual) === SSIDMapper::securityOf((string) $v['value']) => 'match',
                 default => 'mismatch',
             };
             $results[] = [

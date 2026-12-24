@@ -54,7 +54,7 @@
         <div class="col-12" id="hotspotWifiBox">
             <div class="p-3 rounded border bg-light">
                 <div class="form-label fw-semibold mb-2"><i class="bi bi-wifi me-1 text-primary"></i>Keamanan WiFi Hotspot</div>
-                @foreach (['keep' => 'Biarkan seperti di ONT (tidak diubah)', 'open' => 'Tanpa password (WiFi terbuka)', 'password' => 'Pakai password (WPA2)'] as $v => $l)
+                @foreach (['keep' => 'Biarkan seperti di ONT (tidak diubah)', 'open' => 'Tanpa password (WiFi terbuka)', 'password' => 'Pakai password (WPA/WPA2)'] as $v => $l)
                     <div class="form-check form-check-inline">
                         <input class="form-check-input" type="radio" name="wifi_security" value="{{ $v }}" id="ws_{{ $v }}" @checked(old('wifi_security', $wifi['security'] ?? 'keep') === $v)>
                         <label class="form-check-label" for="ws_{{ $v }}">{{ $l }}</label>
@@ -104,7 +104,7 @@
                         </div></div>
                     @php($hsWifi = $hs['wifi'] ?? [])
                     <div class="col-12"><div class="form-label">Keamanan WiFi Hotspot</div>
-                        @foreach (['keep' => 'Biarkan seperti di ONT', 'open' => 'Tanpa password (terbuka)', 'password' => 'Pakai password (WPA2)'] as $v => $l)
+                        @foreach (['keep' => 'Biarkan seperti di ONT', 'open' => 'Tanpa password (terbuka)', 'password' => 'Pakai password (WPA/WPA2)'] as $v => $l)
                             <div class="form-check form-check-inline"><input class="form-check-input" type="radio" name="hs_wifi_security" value="{{ $v }}" id="hsws_{{ $v }}" @checked(old('hs_wifi_security', $hsWifi['security'] ?? 'open') === $v)><label class="form-check-label" for="hsws_{{ $v }}">{{ $l }}</label></div>
                         @endforeach
                         <input class="form-control mt-2" style="max-width: 360px;" type="password" name="hs_wifi_key" id="hsWifiKey" minlength="8" maxlength="63" autocomplete="new-password"

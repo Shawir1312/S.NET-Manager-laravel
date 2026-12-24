@@ -87,7 +87,7 @@ class HotspotOntSetup
             'ssids' => array_map(fn ($x) => $x ?? '(nama SSID tidak diubah)', array_column($input['ssids'], 'ssid_name', 'index')),
             'security' => match ($security) {
                 'None' => 'Tanpa password (terbuka)',
-                '11i' => 'Pakai password (WPA2)',
+                'WPAand11i' => 'Pakai password (WPA/WPA2)',
                 default => 'Tidak diubah (ikut ONT)',
             },
         ];
