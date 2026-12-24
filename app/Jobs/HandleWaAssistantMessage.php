@@ -9,7 +9,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
 /**
- * Proses perintah asisten AI dari grup WhatsApp di antrean (webhook harus cepat), lalu balas ke grup:
+ * Proses perintah asisten AI dari grup atau japri WhatsApp di antrean (webhook harus cepat), lalu balas ke chat itu:
  * tampilkan "sedang mengetik…" selama AI bekerja, dan balas dengan mengutip pesan pertanyaannya.
  * Pesan bisa berisi password WiFi baru -> payload dienkripsi.
  */
@@ -50,7 +50,8 @@ class HandleWaAssistantMessage implements ShouldBeEncrypted, ShouldQueue
             throw $e;
         }
         $wa->call('POST', '/api/send', array_filter([
-            'phone' => $this->groupJid,
+            // Japri dikirim ke nomornya supaya balasan tercatat di percakapan WhatsApp Web yang sama.
+            'phone' => str_ends_with($this->groupJid, '@g.us') ? $this->groupJid : $this->sender,
             'message' => $reply,
             'quoted_id' => $this->messageId,
             'quoted_participant' => $this->participant,

@@ -71,6 +71,8 @@ Aplikasi manajemen ISP / RT-RW Net berbasis web untuk jaringan **S.NET**: pelang
   - Tambah/hapus pelanggan, setting ONT, ganti WiFi, dan catat pembayaran. Semua perubahan lewat kode konfirmasi.
   - Lihat password WiFi (khusus admin), cek tagihan & voucher.
   - Memori/skill yang bisa diajari admin.
+  - Grup **Cek saja** (mis. Pelanggan Rumahan): hanya melihat siapa yang putus, kondisi modem, dan jumlah perangkat terhubung.
+  - Pelanggan terdaftar bisa ganti kode WiFi miliknya sendiri lewat japri, dikonfirmasi dengan membalas YA.
 
 ### Server redundan
 - **Multi-cabang**: VPS sebagai pusat, setiap cabang punya server lokal yang sinkron dua arah (tanpa IP publik, kunci per cabang). Kalau VPS mati, setiap cabang tetap jalan sendiri dan menggabungkan data saat VPS hidup lagi.

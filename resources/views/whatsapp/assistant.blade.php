@@ -48,19 +48,30 @@
                 @if ($waError)
                     <div class="alert alert-warning small py-2">{{ $waError }} Pastikan WhatsApp sudah terhubung di menu WhatsApp Notifikasi.</div>
                 @endif
+                @php($oldGroups = old('ai_groups', session()->hasOldInput() ? [] : $selected))
+                @php($oldCheck = old('ai_check_groups', session()->hasOldInput() ? [] : $checkSelected))
+                @php($unread = collect([...$selected, ...$checkSelected])->unique()->diff($groups->pluck('jid'))->map(fn ($jid) => ['jid' => $jid, 'subject' => null]))
                 <div class="border rounded p-2" style="max-height: 260px; overflow:auto;">
-                    @forelse ($groups as $g)
-                        <div class="form-check"><input class="form-check-input" type="checkbox" name="ai_groups[]" value="{{ $g['jid'] }}" id="g{{ $loop->index }}" @checked(in_array($g['jid'], old('ai_groups', $selected), true))>
-                            <label class="form-check-label" for="g{{ $loop->index }}">{{ $g['subject'] }} <small class="text-body-secondary font-monospace">{{ $g['jid'] }}</small></label></div>
+                    @forelse ($groups->concat($unread) as $g)
+                        <div class="d-flex flex-wrap align-items-center gap-3 py-1 border-bottom">
+                            <div class="flex-grow-1">{{ $g['subject'] }} <small class="text-body-secondary font-monospace">{{ $g['jid'] }}</small>@if (! $g['subject']) <span class="badge text-bg-secondary">tidak terbaca sekarang</span>@endif</div>
+                            <div class="form-check"><input class="form-check-input" type="checkbox" name="ai_groups[]" value="{{ $g['jid'] }}" id="g{{ $loop->index }}" @checked(in_array($g['jid'], $oldGroups, true))>
+                                <label class="form-check-label small" for="g{{ $loop->index }}">Admin/teknisi</label></div>
+                            <div class="form-check"><input class="form-check-input" type="checkbox" name="ai_check_groups[]" value="{{ $g['jid'] }}" id="gc{{ $loop->index }}" @checked(in_array($g['jid'], $oldCheck, true))>
+                                <label class="form-check-label small" for="gc{{ $loop->index }}">Cek saja</label></div>
+                        </div>
                     @empty
-                        <div class="text-body-secondary small">Belum ada grup. Masukkan nomor WA gateway ke grup teknisi/admin, lalu muat ulang halaman ini.</div>
+                        <div class="text-body-secondary small">Belum ada grup. Masukkan nomor WA gateway ke grup, lalu muat ulang halaman ini.</div>
                     @endforelse
-                    @foreach (array_diff($selected, $groups->pluck('jid')->all()) as $jid)
-                        <div class="form-check"><input class="form-check-input" type="checkbox" name="ai_groups[]" value="{{ $jid }}" id="gx{{ $loop->index }}" checked>
-                            <label class="form-check-label" for="gx{{ $loop->index }}"><small class="font-monospace">{{ $jid }}</small> <span class="badge text-bg-secondary">tidak terbaca sekarang</span></label></div>
-                    @endforeach
                 </div>
-                <div class="form-text">Perintah dari grup lain dan chat pribadi tidak dijalankan.</div>
+                <div class="form-text"><strong>Admin/teknisi</strong> = semua kemampuan. <strong>Cek saja</strong> = untuk grup Pelanggan Rumahan: hanya melihat siapa yang putus/off, kondisi modem, dan jumlah perangkat terhubung; tidak bisa mengubah apa pun atau melihat password, tagihan, nomor HP, dan alamat. Bila keduanya dicentang, yang berlaku Cek saja. Grup lain diabaikan.</div>
+
+                <div class="form-check form-switch mt-3">
+                    <input type="hidden" name="ai_self_service" value="0">
+                    <input class="form-check-input" type="checkbox" role="switch" name="ai_self_service" value="1" id="aiSelf" @checked(old('ai_self_service', $s['ai_self_service'] ?? '1') === '1')>
+                    <label class="form-check-label fw-semibold" for="aiSelf">Pelanggan boleh ganti kode WiFi sendiri lewat japri</label>
+                </div>
+                <div class="form-text">Hanya untuk WiFi yang nomor HP pelanggannya sama dengan nomor WhatsApp pengirim. Asisten menjawab bila pesannya meminta ganti kode WiFi atau diawali <code>{{ $trigger }}</code>; chat lain tetap Anda jawab sendiri.</div>
 
                 <label class="form-label fw-semibold mt-3" for="aiAdmins">Nomor admin yang boleh mengonfirmasi perubahan</label>
                 <input class="form-control font-monospace" id="aiAdmins" name="ai_admin_numbers" value="{{ old('ai_admin_numbers', $s['ai_admin_numbers'] ?? '') }}" placeholder="6281234567890, 6285...">
@@ -121,7 +132,7 @@
                 <ul class="ps-3 mb-0">
                     <li>AI hanya membaca data lewat alat yang disediakan: cari & detail pelanggan, ringkasan jaringan & ONT. Password PPPoE/WiFi/portal tidak pernah dikirim ke AI — password WiFi yang diminta admin ditempel oleh aplikasi sendiri.</li>
                     <li>Ganti WiFi tidak langsung dijalankan: bot memberi kode, lalu dibalas <code>{{ $trigger }} ya KODE</code> dalam 10 menit.</li>
-                    <li>Data pelanggan yang ditanyakan dikirim ke Groq untuk diproses AI.</li>
+                    <li>Data pelanggan yang ditanyakan, dan kode WiFi baru yang diketik di chat, dikirim ke Groq untuk diproses AI.</li>
                     <li>Semua perintah & perubahan tercatat di Audit Log.</li>
                 </ul>
             </div>

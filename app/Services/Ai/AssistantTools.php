@@ -15,6 +15,7 @@ use App\Services\Audit\AuditLogger;
 use App\Services\GenieACS\GenieACSService;
 use App\Services\Network\NetworkMapData;
 use App\Services\ONT\HotspotOntSetup;
+use App\Services\ONT\OntClientService;
 use App\Services\ONT\OntLookupService;
 use App\Services\Pppoe\BillingService;
 use App\Services\Pppoe\CustomerLiveStatus;
@@ -35,6 +36,12 @@ use Illuminate\Support\Facades\DB;
 class AssistantTools
 {
     public const PENDING_TTL_MINUTES = 10;
+
+    /** Alat per jenis chat selain grup admin/teknisi: 'check' = grup cek saja, 'self' = japri pelanggan. Ditegakkan di call(), bukan hanya di prompt. */
+    private const SCOPED_TOOLS = [
+        'check' => ['cari_pelanggan', 'status_pelanggan', 'perangkat_terhubung', 'pelanggan_putus'],
+        'self' => ['status_pelanggan', 'perangkat_terhubung', 'usul_ganti_wifi'],
+    ];
 
     /** @var list<array{code: string, summary: string}> usulan yang dibuat pada percakapan ini */
     public array $proposals = [];
@@ -125,13 +132,56 @@ class AssistantTools
         ];
     }
 
+    /** @return list<array<string, mixed>> alat untuk jenis chat ini */
+    public static function declarationsFor(string $scope): array
+    {
+        if ($scope === 'staff') {
+            return self::declarations();
+        }
+        $id = ['id' => ['type' => 'INTEGER', 'description' => 'id pelanggan']];
+        $scoped = [
+            ['name' => 'cari_pelanggan', 'description' => 'Cari pelanggan rumahan berdasarkan nama atau nama WiFi (tahan salah ketik). Maksimal 5 kandidat beserta id.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => ['kata_kunci' => ['type' => 'STRING', 'description' => 'nama pelanggan / nama WiFi']], 'required' => ['kata_kunci']]],
+            ['name' => 'status_pelanggan', 'description' => 'Kondisi satu pelanggan: internet online/putus dan sejak kapan, modem menyala/mati, redaman sinyal, kondisi cabang, nama WiFi.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => $id, 'required' => ['id']]],
+            ['name' => 'perangkat_terhubung', 'description' => 'Jumlah perangkat (HP, laptop, TV) yang sedang tersambung ke modem satu pelanggan, dibaca langsung dari modem.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => $id, 'required' => ['id']]],
+            ['name' => 'pelanggan_putus', 'description' => 'Daftar semua pelanggan rumahan yang internetnya sedang putus/off, per cabang, beserta jumlah yang online.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
+            ['name' => 'usul_ganti_wifi', 'description' => 'Siapkan ganti kode/password WiFi. Belum dijalankan sampai pelanggan membalas YA.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => $id + ['password_baru' => ['type' => 'STRING', 'description' => 'kode/password WiFi baru PERSIS seperti ditulis pelanggan (huruf besar/kecil sama), 8-63 karakter']], 'required' => ['id', 'password_baru']]],
+        ];
+
+        return array_values(array_filter($scoped, fn ($t) => in_array($t['name'], self::SCOPED_TOOLS[$scope], true)));
+    }
+
     /**
      * @param  array<string, mixed>  $args
-     * @param  array{group: string, sender: string}  $ctx
+     * @param  array{group: string, sender: string, scope?: string, customer_ids?: list<int>}  $ctx
      * @return array<string, mixed>
      */
     public function call(string $name, array $args, array $ctx): array
     {
+        $scope = $ctx['scope'] ?? 'staff';
+        if ($scope !== 'staff') {
+            if (! in_array($name, self::SCOPED_TOOLS[$scope] ?? [], true)) {
+                return ['error' => 'Tidak diizinkan di chat ini.'];
+            }
+            $id = (int) ($args['id'] ?? 0);
+            // Japri: hanya data pelanggan yang nomor HP-nya sama dengan nomor pengirim.
+            if ($scope === 'self' && ! in_array($id, $ctx['customer_ids'] ?? [], true)) {
+                return ['error' => 'Hanya bisa untuk WiFi yang terdaftar atas nomor WhatsApp ini.'];
+            }
+
+            return match ($name) {
+                'cari_pelanggan' => $this->searchPublic((string) ($args['kata_kunci'] ?? '')),
+                'status_pelanggan' => $this->publicStatus($id),
+                'perangkat_terhubung' => $this->connectedDevices($id, withNames: $scope === 'self'),
+                'pelanggan_putus' => $this->offlineCustomers(),
+                'usul_ganti_wifi' => $this->proposeWifi($id, $args['password_baru'] ?? null, null, $ctx),
+            };
+        }
+
         return match ($name) {
             'cari_semua' => $this->searchAll((string) ($args['kata_kunci'] ?? '')),
             'cari_pelanggan' => $this->search((string) ($args['kata_kunci'] ?? '')),
@@ -200,24 +250,27 @@ class AssistantTools
     private const MIN_SCORE = 75;
 
     /** @return Collection<int, array{c: PppoeCustomer, skor: int, cocok_di: string}> */
-    private function matchCustomers(string $q, int $limit = 5)
+    private function matchCustomers(string $q, int $limit = 5, bool $public = false)
     {
         $digits = preg_replace('/\D/', '', $q);
         $sn = array_map('strtoupper', SerialNumber::variants($q));
         $snaps = OntDevice::get(['serial_number', 'parameters_snapshot'])->keyBy(fn ($d) => strtoupper((string) $d->serial_number));
 
-        return PppoeCustomer::with('router:id,name')->get()->map(function (PppoeCustomer $c) use ($q, $digits, $sn, $snaps) {
+        return PppoeCustomer::with('router:id,name')->get()->map(function (PppoeCustomer $c) use ($q, $digits, $sn, $snaps, $public) {
             $snap = (array) ($snaps[strtoupper((string) $c->ont_sn)]->parameters_snapshot ?? []);
             $fields = [
                 'nama' => $c->full_name, 'username' => $c->pppoe_username, 'alamat' => $c->address, 'catatan' => $c->notes,
                 'ssid' => implode(' ', array_filter([$c->ont_wifi_ssid, $snap['ssid_24'] ?? null, $snap['ssid_5g'] ?? null])),
                 'tag_ont' => implode(' ', array_filter([$snap['acs_tag'] ?? null, ...(array) ($snap['tags'] ?? [])])),
             ];
+            if ($public) {
+                unset($fields['alamat'], $fields['catatan']);
+            }
             $scores = array_map(fn ($v) => self::similarity($q, $v), $fields);
             if ($c->ont_sn !== '' && in_array(strtoupper($c->ont_sn), $sn, true)) {
                 $scores['sn_ont'] = 100;
             }
-            if (strlen($digits) >= 6 && str_contains(preg_replace('/\D/', '', (string) $c->phone), substr($digits, -9))) {
+            if (! $public && strlen($digits) >= 6 && str_contains(preg_replace('/\D/', '', (string) $c->phone), substr($digits, -9))) {
                 $scores['no_hp'] = 100;
             }
             arsort($scores);
@@ -267,6 +320,78 @@ class AssistantTools
         return ['pelanggan' => $customers['pelanggan'] ?? [], 'ont' => $onts['ont'] ?? [], 'voucher' => $vouchers] + $this->confirmNote($scores);
     }
 
+    /** Pencarian untuk grup cek saja: hanya lewat nama/username/SSID/tag, tanpa membuka nomor HP, alamat, atau SN. */
+    private function searchPublic(string $q): array
+    {
+        $q = trim($q);
+        if (mb_strlen($q) < 2) {
+            return ['error' => 'Kata kunci terlalu pendek.'];
+        }
+        $rows = $this->matchCustomers($q, public: true);
+
+        return ['pelanggan' => $rows->map(fn ($m) => ['id' => $m['c']->id, 'nama' => $m['c']->full_name, 'cabang' => $m['c']->router?->name, 'skor' => $m['skor']])->all()]
+            + $this->confirmNote($rows->pluck('skor')->all());
+    }
+
+    /** Kondisi pelanggan tanpa data pribadi (nomor HP, alamat, tagihan, IP, username). */
+    private function publicStatus(int $id): array
+    {
+        $d = $this->detail($id);
+        if (isset($d['error'])) {
+            return $d;
+        }
+
+        return [
+            'nama' => $d['nama'],
+            'layanan' => $d['status_akun'] === 'active' ? 'aktif' : 'sedang dibatasi/nonaktif — minta pelanggan menghubungi admin S.NET',
+            'cabang' => $d['router'],
+            'internet' => array_diff_key($d['pppoe'], ['ip' => 1, 'alasan_putus' => 1]),
+            'modem' => $d['ont'] ? array_diff_key($d['ont'], ['sn' => 1, 'tx_dbm' => 1]) : 'belum terdaftar',
+        ];
+    }
+
+    /** Perangkat yang tersambung sekarang menurut tabel LAN Host modem. Nama perangkat hanya untuk pemiliknya. */
+    private function connectedDevices(int $id, bool $withNames): array
+    {
+        $c = PppoeCustomer::find($id);
+        $device = $c && $c->ont_sn !== '' ? OntDevice::whereIn('serial_number', SerialNumber::variants($c->ont_sn))->first() : null;
+        if (! $device) {
+            return ['error' => $c ? "Modem {$c->full_name} belum terdaftar di sistem." : "Pelanggan id {$id} tidak ditemukan."];
+        }
+        // Membaca modem butuh belasan detik; pertanyaan beruntun di grup memakai hasil semenit terakhir.
+        $clients = Cache::remember("ai.clients.{$device->id}", 60, fn () => rescue(fn () => app(OntClientService::class)->read($device)['clients'], null, report: false));
+        if ($clients === null) {
+            return ['error' => 'Modem tidak menjawab (mati, kabel putus, atau server modem sedang tidak terhubung), jumlah perangkat tidak bisa dibaca.'];
+        }
+        $on = collect($clients)->filter(fn ($p) => $p['active'] !== false && ! $p['blocked']);
+        $wifi = $on->filter(fn ($p) => str_starts_with((string) $p['via'], 'WiFi'))->count();
+
+        return ['nama' => $c->full_name, 'jumlah_perangkat' => $on->count(), 'lewat_wifi' => $wifi, 'lewat_kabel_atau_lainnya' => $on->count() - $wifi]
+            + ($withNames ? ['perangkat' => $on->take(30)->map(fn ($p) => ['nama' => $p['name'] ?? 'tanpa nama', 'lewat' => $p['via']])->values()->all()] : []);
+    }
+
+    /** @return array<string, mixed> */
+    private function offlineCustomers(): array
+    {
+        $online = $this->onlineUsernames();
+        $customers = PppoeCustomer::where('status', 'active')->orderBy('full_name')->get(['id', 'router_id', 'pppoe_username', 'full_name'])->groupBy('router_id');
+
+        return ['cabang' => Router::whereIn('id', $customers->keys())->orderBy('name')->get()->map(function (Router $r) use ($customers, $online) {
+            if (($state = $r->connectionState()) !== 'online') {
+                return ['nama' => $r->name, 'koneksi' => $state, 'catatan' => 'Cabang tidak terhubung ke server, status tiap pelanggan tidak bisa dipastikan.'];
+            }
+            [$on, $off] = $customers[$r->id]->partition(fn ($c) => $online->has($c->pppoe_username));
+
+            return ['nama' => $r->name, 'koneksi' => $state, 'online' => $on->count(), 'putus' => $off->count(), 'daftar_putus' => $off->take(40)->map(fn ($c) => ['id' => $c->id, 'nama' => $c->full_name])->values()->all()];
+        })->all()];
+    }
+
+    /** @return Collection<string, int> username yang sesi PPPoE-nya aktif (MikroTik + RADIUS) sebagai kunci */
+    private function onlineUsernames(): Collection
+    {
+        return collect($this->live->pppoeSessions())->keys()->merge(DB::table('radacct')->whereNull('acctstoptime')->pluck('username'))->flip();
+    }
+
     /** @return array<string, mixed> */
     private function detail(int $id): array
     {
@@ -309,7 +434,7 @@ class AssistantTools
     private function summary(): array
     {
         $routers = Router::orderBy('name')->get();
-        $online = collect($this->live->pppoeSessions())->keys()->merge(DB::table('radacct')->whereNull('acctstoptime')->pluck('username'))->flip();
+        $online = $this->onlineUsernames();
         $active = PppoeCustomer::where('status', 'active')->pluck('pppoe_username');
         $paidIds = PppoePayment::where('period_month', now()->month)->where('period_year', now()->year)->pluck('customer_id')->unique();
 
@@ -431,7 +556,7 @@ class AssistantTools
             return ['error' => $error];
         }
 
-        $summary = "Ganti WiFi {$c->full_name}".($ssid ? " → nama WiFi \"{$ssid}\"" : '').($password ? ' → password baru '.self::mask($password) : '');
+        $summary = "Ganti WiFi {$c->full_name}".($ssid ? " → nama WiFi \"{$ssid}\"" : '').($password ? ' → password baru '.(($ctx['scope'] ?? 'staff') === 'self' ? "*{$password}*" : self::mask($password)) : '');
 
         return $this->propose('wifi', ['customer_id' => $c->id, 'ssid' => $ssid, 'password' => $password ? encrypt($password) : null], $summary, $ctx);
     }
@@ -451,7 +576,9 @@ class AssistantTools
         Cache::put(self::pendingKey($ctx['group'], $code), ['action' => $action, 'requested_by' => $ctx['sender']] + $payload, now()->addMinutes(self::PENDING_TTL_MINUTES));
         $this->proposals[] = ['code' => $code, 'summary' => $summary];
 
-        return ['usulan_dibuat' => true, 'ringkasan' => $summary, 'catatan' => 'Belum dijalankan. Sistem menampilkan kode konfirmasi ke grup; jangan bilang sudah selesai.'];
+        // Ringkasan japri memuat kode WiFi lengkap, jadi tidak ikut dikirim ke AI.
+        return ['usulan_dibuat' => true] + (($ctx['scope'] ?? 'staff') === 'staff' ? ['ringkasan' => $summary] : [])
+            + ['catatan' => 'Belum dijalankan. Sistem menampilkan ringkasan & cara konfirmasi di akhir balasanmu; jangan bilang sudah selesai.'];
     }
 
     /** @return array<string, mixed> */

@@ -14,6 +14,7 @@ use Symfony\Component\HttpFoundation\IpUtils;
  * Pesan masuk dari wa-service. Diterima dari mesin lokal / jaringan privat, atau dengan token rahasia
  * (wa-service mengirim ke domain publik, jadi IP-nya IP publik server sendiri).
  * Pesan grup hanya diteruskan ke asisten AI bila grupnya ditandai dan diawali kata pemicu; grup lain diabaikan.
+ * Chat pribadi selalu masuk inbox; permintaan pelanggan terdaftar ke asisten juga diteruskan ke AI.
  */
 class WaInboxWebhookController extends Controller
 {
@@ -52,6 +53,16 @@ class WaInboxWebhookController extends Controller
             'customer_id' => $tail !== '' ? PppoeCustomer::where('phone', 'like', "%{$tail}")->value('id') : null,
             'created_at' => now(),
         ]);
+
+        // Nomor pengirim menentukan WiFi siapa yang boleh diganti, jadi wajib token wa-service (IP lokal saja tidak cukup).
+        $text = mb_substr((string) $request->input('text', ''), 0, 2000);
+        $chat = (string) $request->input('raw_jid', '');
+        $chat = preg_match('/@(s\.whatsapp\.net|lid)$/', $chat) ? mb_substr($chat, 0, 100) : "{$phone}@s.whatsapp.net";
+        if (! $out && hash_equals(self::token(), $token) && $assistant->acceptsPrivate($chat, $phone, $text)) {
+            HandleWaAssistantMessage::dispatch($chat, $phone, mb_substr((string) $request->input('sender_name', ''), 0, 100), $text, mb_substr((string) $request->input('message_id', ''), 0, 100));
+
+            return response()->json(['success' => true, 'queued' => 'assistant']);
+        }
 
         return response()->json(['success' => true]);
     }

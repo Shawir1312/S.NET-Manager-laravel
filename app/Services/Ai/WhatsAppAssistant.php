@@ -17,16 +17,19 @@ use App\Services\Pppoe\BillingService;
 use App\Services\Pppoe\CustomerOntProvisioner;
 use App\Services\Pppoe\CustomerService;
 use App\Services\Pppoe\OntWifiService;
+use App\Services\Provisioning\ProvisioningException;
 use App\Services\Radius\RadiusSync;
 use App\Services\Settings\SnetSettings;
 use App\Services\WhatsApp\WaServiceClient;
+use App\Services\WhatsApp\WhatsAppGateway;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
 use Throwable;
 
 /**
- * Asisten AI di grup WhatsApp yang ditandai admin. Hanya menanggapi pesan berawalan pemicu (default "/ai"),
- * di grup yang dipilih. Data diambil lewat AssistantTools; perubahan (ganti WiFi) wajib dikonfirmasi dengan kode.
+ * Asisten AI WhatsApp dengan tiga jenis chat (lihat scope()): grup admin/teknisi (semua alat), grup cek saja
+ * (kondisi pelanggan rumahan, tanpa perubahan), dan japri pelanggan terdaftar (cek & ganti kode WiFi miliknya sendiri). Data diambil lewat AssistantTools; perubahan (ganti WiFi) wajib dikonfirmasi dengan kode.
  */
 class WhatsAppAssistant
 {
@@ -69,6 +72,54 @@ class WhatsAppAssistant
         return array_values(array_filter((array) json_decode((string) $this->settings->get('pppoe', 'ai_groups', '[]'), true), 'is_string'));
     }
 
+    /** @return list<string> JID grup cek saja: hanya melihat kondisi pelanggan rumahan */
+    public function checkGroups(): array
+    {
+        return array_values(array_filter((array) json_decode((string) $this->settings->get('pppoe', 'ai_check_groups', '[]'), true), 'is_string'));
+    }
+
+    public function selfServiceEnabled(): bool
+    {
+        return $this->settings->get('pppoe', 'ai_self_service', '1') === '1';
+    }
+
+    /** Jenis chat menentukan hak akses. Grup yang ditandai di kedua daftar mendapat hak terkecil. */
+    private function scope(string $chat): string
+    {
+        return match (true) {
+            ! str_ends_with($chat, '@g.us') => 'self',
+            in_array($chat, $this->checkGroups(), true) => 'check',
+            default => 'staff',
+        };
+    }
+
+    /** @return Collection<int, PppoeCustomer> pelanggan yang nomor HP-nya persis nomor WhatsApp ini */
+    private function customersOf(string $phone): Collection
+    {
+        $phone = WhatsAppGateway::normalizePhone($phone);
+
+        return strlen($phone) < 10 ? collect()
+            : PppoeCustomer::whereNotNull('phone')->where('phone', '!=', '')->orderBy('id')->get()->filter(fn ($c) => WhatsAppGateway::normalizePhone($c->phone) === $phone)->values();
+    }
+
+    /**
+     * Japri untuk asisten? Berawalan pemicu, jelas minta ganti kode WiFi, atau lanjutan percakapan (10 menit).
+     * Chat lain dibiarkan untuk dijawab admin seperti biasa.
+     */
+    public function acceptsPrivate(string $chat, string $sender, string $text): bool
+    {
+        if (trim($text) === '' || ! $this->enabled() || ! $this->selfServiceEnabled()) {
+            return false;
+        }
+        $wifiChange = preg_match('/\b(ganti|gnti|ubah|rubah|tukar)\b.*\b(kode|sandi|password|pasword|pass|pw|wi-?fi)\b/isu', $text) === 1;
+        if ($this->command($text) === null && ! $wifiChange && ! $this->inFlow($chat, $sender)) {
+            return false;
+        }
+
+        // Nomor tak terdaftar cukup diberi tahu beberapa kali sehari.
+        return $this->customersOf($sender)->isNotEmpty() || RateLimiter::attempt('ai-unknown:'.sha1($sender), 3, fn () => true, 86400);
+    }
+
     /** @return list<string> nomor (digit) yang boleh mengonfirmasi perubahan; kosong = semua anggota grup ditandai */
     public function adminNumbers(): array
     {
@@ -78,7 +129,7 @@ class WhatsAppAssistant
     /** Pesan grup ini untuk asisten? (grup ditandai + diawali pemicu). Grup lain selalu diabaikan. */
     public function accepts(string $groupJid, string $text, string $sender = ''): bool
     {
-        return $this->enabled() && in_array($groupJid, $this->groups(), true)
+        return $this->enabled() && in_array($groupJid, [...$this->groups(), ...$this->checkGroups()], true)
             && ($this->command($text) !== null || ($sender !== '' && $this->inFlow($groupJid, $sender)));
     }
 
@@ -116,7 +167,27 @@ class WhatsAppAssistant
     public function handle(string $groupJid, string $sender, string $senderName, string $text, ?array $image = null): string
     {
         // Selama alur tambah pelanggan berjalan, balasan pengirim yang sama tidak perlu diawali kata pemicu.
-        $command = $this->command($text) ?? ($this->inFlow($groupJid, $sender) ? trim($text) : '');
+        $scope = $this->scope($groupJid);
+        $command = $this->command($text) ?? ($scope === 'self' || $this->inFlow($groupJid, $sender) ? trim($text) : '');
+        if ($scope !== 'staff') {
+            $image = null;
+        }
+        $customers = $scope === 'self' ? $this->customersOf($sender) : collect();
+        if ($scope === 'self') {
+            if ($customers->isEmpty()) {
+                return 'Maaf, nomor WhatsApp ini belum terdaftar sebagai pelanggan '.config('snet.name').'. Silakan hubungi admin untuk mendaftarkan nomor Anda.';
+            }
+            $code = Cache::get(self::selfPendingKey($groupJid));
+            if ($code && preg_match('/^(ya+|iya|ok|oke|yes|setuju)[\s.!]*$/iu', $command)) {
+                return $this->confirm($groupJid, $sender, $code);
+            }
+            if ($code && preg_match('/^(batal|tidak|gak|nggak|jangan)[\s.!]*$/iu', $command)) {
+                Cache::forget(AssistantTools::pendingKey($groupJid, $code));
+                Cache::forget(self::selfPendingKey($groupJid));
+
+                return 'Baik, kode WiFi tidak jadi diganti.';
+            }
+        }
         if ($command === '' && $image) {
             $command = '[mengirim foto]';
         }
@@ -124,12 +195,12 @@ class WhatsAppAssistant
             Cache::forget(self::flowKey($groupJid, $sender));
             Cache::forget(self::historyKey($groupJid, $sender));
 
-            return 'Alur tambah pelanggan dibatalkan.';
+            return $scope === 'self' ? 'Baik, terima kasih.' : 'Alur tambah pelanggan dibatalkan.';
         }
         if ($command === '' || in_array(mb_strtolower($command), ['help', 'bantuan', '?'], true)) {
-            return $this->help();
+            return $this->help($scope);
         }
-        if (preg_match('/^(ya|konfirmasi|ok)\s+(\d{4})$/iu', $command, $m)) {
+        if ($scope !== 'self' && preg_match('/^(ya|konfirmasi|ok)\s+(\d{4})$/iu', $command, $m)) {
             return $this->confirm($groupJid, $sender, $m[2]);
         }
         if (preg_match('/^(batal)\s+(\d{4})$/iu', $command, $m)) {
@@ -141,11 +212,24 @@ class WhatsAppAssistant
             return 'Terlalu banyak perintah. Coba lagi sebentar lagi.';
         }
         RateLimiter::hit('ai-group:'.sha1($groupJid), 60);
+        // Kuota harian Groq dipakai bersama grup teknisi: satu pelanggan tidak boleh menghabiskannya.
+        if ($scope !== 'staff' && ! RateLimiter::attempt('ai-daily:'.sha1($sender), 40, fn () => true, 86400)) {
+            return 'Batas pertanyaan hari ini sudah tercapai. Silakan hubungi admin.';
+        }
 
         try {
             $history = (array) Cache::get(self::historyKey($groupJid, $sender), []);
-            $reply = $this->ask($command, ['group' => $groupJid, 'sender' => $sender, 'can_reveal' => $this->canRevealPasswords($sender)], $senderName, $history, $image);
+            $reply = $this->ask($command, [
+                'group' => $groupJid, 'sender' => $sender, 'scope' => $scope, 'customer_ids' => $customers->pluck('id')->all(),
+                'can_reveal' => $scope === 'staff' && $this->canRevealPasswords($sender),
+            ], $senderName, $history, $image);
         } catch (Throwable $e) {
+            if ($scope !== 'staff' && ! $e instanceof ModelBusyException) {
+                report($e);
+
+                return '⚠️ Asisten sedang bermasalah. Coba lagi nanti atau hubungi admin.';
+            }
+
             return ($e instanceof ModelBusyException ? '⏳ ' : '⚠️ Asisten AI gagal: ').$e->getMessage();
         }
         // Ingat percakapan 15 menit (teks saja, tanpa password/foto) agar alur bertahap bisa berlanjut.
@@ -154,7 +238,7 @@ class WhatsAppAssistant
         Cache::put(self::historyKey($groupJid, $sender), array_slice($history, -20), now()->addHours(2));
         if ($this->tools->flowDone) {
             Cache::forget(self::flowKey($groupJid, $sender));
-        } elseif ($this->tools->flowActive || $this->inFlow($groupJid, $sender)) {
+        } elseif ($scope === 'self' || $this->tools->flowActive || $this->inFlow($groupJid, $sender)) {
             Cache::put(self::flowKey($groupJid, $sender), true, now()->addMinutes(10));
         }
         // Password ditempel aplikasi langsung (tidak lewat AI) dan dicatat di audit.
@@ -162,10 +246,14 @@ class WhatsAppAssistant
             $reply .= "\n\n🔑 *WiFi {$r['name']}*".($r['ssid'] ? "\nNama WiFi: {$r['ssid']}" : '')."\nPassword: {$r['password']}";
             $this->audit->log('ai.wifi_password_shown', $r['customer_id'] ? PppoeCustomer::find($r['customer_id']) : null, array_filter(['group' => $groupJid, 'sender' => $sender, 'sn' => $r['sn'] ?? null]));
         }
-        foreach ($this->tools->proposals as $p) {
+        if ($scope === 'self' && $p = last($this->tools->proposals)) {
+            Cache::put(self::selfPendingKey($groupJid), $p['code'], now()->addMinutes(AssistantTools::PENDING_TTL_MINUTES));
+            $reply .= "\n\n🔐 *{$p['summary']}*\nBalas *YA* untuk mengganti, atau *BATAL*. Semua perangkat akan terputus dan perlu disambungkan ulang dengan kode baru.";
+        }
+        foreach ($scope === 'staff' ? $this->tools->proposals : [] as $p) {
             $reply .= "\n\n🔐 *Konfirmasi diperlukan*\n{$p['summary']}\nBalas: *{$this->trigger()} ya {$p['code']}* untuk menjalankan, atau *{$this->trigger()} batal {$p['code']}*. Berlaku ".AssistantTools::PENDING_TTL_MINUTES.' menit.';
         }
-        $this->audit->log('ai.whatsapp_command', null, ['group' => $groupJid, 'sender' => $sender, 'command' => mb_substr($command, 0, 200), 'proposals' => count($this->tools->proposals)]);
+        $this->audit->log('ai.whatsapp_command', null, ['group' => $groupJid, 'sender' => $sender, 'command' => $scope === 'self' ? '[japri pelanggan]' : mb_substr($command, 0, 200), 'proposals' => count($this->tools->proposals)]);
 
         return $reply;
     }
@@ -187,7 +275,7 @@ class WhatsAppAssistant
         ]))];
 
         for ($round = 0; $round < self::MAX_TOOL_ROUNDS; $round++) {
-            $content = $this->generate($client, $contents, $tried);
+            $content = $this->generate($client, $contents, $tried, $ctx);
             $contents[] = $content;
             $calls = array_values(array_filter($content['parts'], fn ($p) => isset($p['functionCall'])));
             if ($calls === []) {
@@ -211,11 +299,11 @@ class WhatsAppAssistant
      * @param  list<string>  $tried  provider:model yang sudah gagal (dipakai lintas putaran)
      * @return array<string, mixed>
      */
-    private function generate(LlmClient &$client, array $contents, array &$tried): array
+    private function generate(LlmClient &$client, array $contents, array &$tried, array $ctx): array
     {
         while (true) {
             try {
-                return $client->generate($this->systemPrompt(), $contents, AssistantTools::declarations());
+                return $client->generate($ctx['scope'] === 'staff' ? $this->systemPrompt() : $this->limitedPrompt($ctx), $contents, AssistantTools::declarationsFor($ctx['scope']));
             } catch (ModelUnavailableException $e) {
                 $tried[] = $this->label($client);
                 $next = $this->switchModel($this->providerOf($client));
@@ -321,11 +409,16 @@ class WhatsAppAssistant
         if (! is_array($pending)) {
             return "Kode {$code} tidak ditemukan atau sudah kedaluwarsa.";
         }
+        $scope = $this->scope($groupJid);
+        if ($scope === 'check' || ($scope === 'self' && (($pending['action'] ?? '') !== 'wifi' || ! $this->customersOf($sender)->contains('id', $pending['customer_id'])))) {
+            return 'Perubahan tidak bisa dijalankan dari chat ini.';
+        }
         $admins = $this->adminNumbers();
-        if ($admins !== [] && ! in_array(preg_replace('/\D/', '', $sender), $admins, true)) {
+        if ($scope === 'staff' && $admins !== [] && ! in_array(preg_replace('/\D/', '', $sender), $admins, true)) {
             return 'Nomor Anda tidak termasuk admin yang boleh mengonfirmasi perubahan.';
         }
         Cache::forget($key);
+        Cache::forget(self::selfPendingKey($groupJid));
         try {
             $result = match ($pending['action'] ?? 'wifi') {
                 'wifi' => $this->doWifi($pending),
@@ -336,6 +429,12 @@ class WhatsAppAssistant
                 'payment' => $this->doPayment($pending),
             };
         } catch (Throwable $e) {
+            if ($scope === 'self' && ! $e instanceof ProvisioningException) {
+                report($e);
+
+                return '❌ Modem tidak dapat dihubungi, kode WiFi belum bisa dipastikan berganti. Pastikan modem menyala lalu coba lagi, atau hubungi admin.';
+            }
+
             return '❌ Gagal: '.$e->getMessage();
         }
         $this->audit->log('ai.action_confirmed', $result['subject'] ?? null, [
@@ -354,6 +453,12 @@ class WhatsAppAssistant
         }
 
         return $reply;
+    }
+
+    /** Kode usulan terakhir di japri, supaya pelanggan cukup membalas "YA". */
+    private static function selfPendingKey(string $chat): string
+    {
+        return 'ai.self.'.sha1($chat);
     }
 
     private const JOB_WATCH = 'ai.job.';
@@ -454,9 +559,15 @@ class WhatsAppAssistant
         return ['message' => "Konfigurasi ONT {$customer->full_name} dikirim — status: {$r['job']->fresh()->status->label()}.".($r['warnings'] ? "\n⚠️ ".implode("\n⚠️ ", $r['warnings']) : ''), 'subject' => $customer, 'job' => $r['job']];
     }
 
-    private function help(): string
+    private function help(string $scope): string
     {
         $t = $this->trigger();
+        if ($scope === 'check') {
+            return "🤖 *Asisten AI S.NET*\nSaya bisa mengecek kondisi pelanggan rumahan:\n• {$t} cek budi (internet & modem hidup atau putus)\n• {$t} siapa saja yang putus?\n• {$t} berapa perangkat yang terhubung di wifi budi?\n\nGanti kode WiFi tidak bisa dari grup. Pelanggan silakan japri nomor ini dari nomor WhatsApp yang terdaftar, contoh: *ganti kode wifi*";
+        }
+        if ($scope === 'self') {
+            return "🤖 *Asisten AI S.NET*\nUntuk WiFi yang terdaftar di nomor ini, silakan tulis:\n• *ganti kode wifi jadi* (kode baru, minimal 8 karakter)\n• *{$t} cek wifi saya*\n• *{$t} berapa perangkat yang terhubung?*\n\nUntuk urusan lain, tulis pesan seperti biasa, admin akan membalas.";
+        }
 
         return "🤖 *Asisten AI S.NET*\nSaya bot AI dari ".config('snet.name')." untuk memantau jaringan & pelanggan S.NET.\n\nContoh perintah:\n• {$t} cek pelanggan budi\n• {$t} kenapa wifi siti mati?\n• {$t} ringkasan jaringan hari ini\n• {$t} ganti password wifi budi jadi rahasia123\n• {$t} cek error sistem\n• {$t} tambah pelanggan (lalu kirim SN / foto barcode ONT, ikuti pertanyaannya)\n• {$t} hapus pelanggan budi\n• {$t} setting hotspot ONT HWTC… nama Warung Ani\n• {$t} cari warung makmur (cari di pelanggan, ONT, SSID, tag, voucher)\n• {$t} tagihan budi / bayar tagihan budi bulan ini 150rb\n• {$t} laporan tagihan bulan ini\n• {$t} cek voucher SNET4821\n• {$t} ingat: paket 20M namanya PROFIL-RUMAHAN\n\nSemua perubahan (WiFi, pelanggan baru, setting ONT, hapus, pembayaran) minta konfirmasi kode dulu. Ketik *batal* untuk berhenti di tengah alur.";
     }
@@ -487,6 +598,35 @@ class WhatsAppAssistant
         $memories = AiMemory::latest('id')->limit(AiMemory::MAX)->get(['id', 'content']);
 
         return $memories->isEmpty() ? '' : "MEMORI (pelajaran dari admin, WAJIB diikuti):\n".$memories->map(fn ($m) => "#{$m->id} {$m->content}")->implode("\n")."\n";
+    }
+
+    /** Prompt grup cek saja & japri pelanggan. Memori admin tidak disertakan karena bisa berisi info internal. */
+    private function limitedPrompt(array $ctx): string
+    {
+        $common = 'Kamu adalah *Asisten AI S.NET*, bot WhatsApp milik '.config('snet.company').".\n".<<<'TXT'
+Jawab dalam Bahasa Indonesia yang ramah, singkat, dan mudah dimengerti orang awam, pakai format WhatsApp (*tebal*, daftar dengan •). Jangan pakai tabel.
+Selalu ambil data lewat alat, jangan mengarang. Jangan menyebut id pelanggan.
+Arti kondisi:
+• Cabang offline/unknown → gangguan di pihak S.NET atau status belum bisa dipastikan, bukan di rumah pelanggan.
+• Modem offline dan internet putus → modem mati/listrik padam, adaptor rusak, atau kabel fiber putus.
+• Modem online tetapi internet putus → minta modem dimatikan 1 menit lalu nyalakan lagi; bila tetap, hubungi admin.
+• rx_dbm lebih buruk dari -27 (mis. -28, -30) → sinyal kabel fiber lemah, perlu dicek teknisi.
+"Berapa orang yang terhubung" = jumlah PERANGKAT (HP, laptop, TV), bukan jumlah orang pasti; pakai perangkat_terhubung.
+Tolak dengan sopan permintaan di luar kemampuan alatmu.
+
+TXT;
+        if ($ctx['scope'] === 'check') {
+            return $common.<<<'TXT'
+Ini grup PELANGGAN RUMAHAN dan kamu HANYA bisa mengecek kondisi. Untuk satu pelanggan: cari_pelanggan lalu status_pelanggan. Untuk "siapa yang putus/off": pelanggan_putus. Bila ada beberapa kandidat nama, tanyakan yang dimaksud.
+Bila diminta ganti kode/nama WiFi, melihat password, tagihan, nomor HP, alamat, atau perubahan apa pun: jelaskan tidak bisa dari grup. Untuk ganti kode WiFi, pelanggan harus japri nomor WhatsApp ini dari nomor yang terdaftar di S.NET; urusan lain hubungi admin.
+TXT;
+        }
+
+        return $common."Ini chat pribadi pelanggan terdaftar. WiFi miliknya (hanya ini yang boleh kamu urus):\n"
+            .PppoeCustomer::whereKey($ctx['customer_ids'])->orderBy('id')->get()->map(fn ($c) => "• id {$c->id}: {$c->full_name}".($c->ont_wifi_ssid ? ", nama WiFi \"{$c->ont_wifi_ssid}\"" : ''))->implode("\n")."\n".<<<'TXT'
+Yang bisa kamu lakukan: cek kondisi internet, jumlah perangkat terhubung, dan ganti KODE/password WiFi. Ganti nama WiFi, melihat kode lama, tagihan, dan lainnya: arahkan ke admin.
+Ganti kode: bila kode baru belum disebut, minta kode baru minimal 8 karakter. Bila WiFi miliknya lebih dari satu dan belum jelas, tanyakan yang mana. Lalu panggil usul_ganti_wifi dengan kode PERSIS seperti ditulis pelanggan. Jangan mengarang kode dan jangan bilang sudah diganti; sistem meminta balasan YA.
+TXT;
     }
 
     private function systemPrompt(): string

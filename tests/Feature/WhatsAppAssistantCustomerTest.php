@@ -1,0 +1,259 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Http\Controllers\WaInboxWebhookController;
+use App\Jobs\HandleWaAssistantMessage;
+use App\Models\OntDevice;
+use App\Models\PppoeCustomer;
+use App\Models\Router;
+use App\Models\User;
+use App\Services\Ai\AssistantTools;
+use App\Services\Ai\GroqClient;
+use App\Services\Ai\WhatsAppAssistant;
+use App\Services\Mikrotik\MikrotikConnector;
+use App\Services\ONT\OntClientService;
+use App\Services\Pppoe\OntWifiService;
+use App\Services\Settings\SnetSettings;
+use App\Services\WhatsApp\WaServiceClient;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Tests\Support\FakeMikrotik;
+use Tests\TestCase;
+
+/** Asisten untuk pelanggan: grup cek saja (tanpa perubahan) dan japri ganti kode WiFi milik sendiri. */
+class WhatsAppAssistantCustomerTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const STAFF = '120363000000000001@g.us';
+
+    private const CHECK = '120363000000000002@g.us';
+
+    private const PHONE = '6281234567890';
+
+    private const CHAT = '99887766554433@lid';
+
+    private FakeMikrotik $mikrotik;
+
+    private Router $router;
+
+    private PppoeCustomer $budi;
+
+    private PppoeCustomer $siti;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->app->instance(MikrotikConnector::class, $this->mikrotik = new FakeMikrotik);
+        app(SnetSettings::class)->put('pppoe', [
+            'ai_enabled' => '1', 'ai_groq_key' => 'gsk_TESTKEY', 'ai_groq_model' => 'openai/gpt-oss-120b', 'ai_trigger' => '/ai',
+            'ai_groups' => json_encode([self::STAFF]), 'ai_check_groups' => json_encode([self::CHECK]), 'ai_admin_numbers' => '6289999',
+        ]);
+        $this->router = Router::factory()->create(['is_online' => true, 'last_checked_at' => now()]);
+        $this->budi = PppoeCustomer::factory()->for($this->router)->create(['full_name' => 'Budi Santoso', 'pppoe_username' => 'budi@snet', 'phone' => '0812-3456-7890', 'address' => 'Jalan Mawar 7', 'ont_sn' => 'FHTT11112222', 'status' => 'active']);
+        $this->siti = PppoeCustomer::factory()->for($this->router)->create(['full_name' => 'Siti Aminah', 'pppoe_username' => 'siti@snet', 'phone' => '081111111111', 'ont_sn' => 'FHTT33334444', 'status' => 'active']);
+    }
+
+    /** @param  array<string, mixed>|string  ...$replies  teks balasan, atau [nama alat, argumen] */
+    private function fakeAi(array|string ...$replies): void
+    {
+        $seq = Http::sequence();
+        foreach ($replies as $i => $r) {
+            $seq->push(['choices' => [['message' => is_string($r) ? ['role' => 'assistant', 'content' => $r] : ['role' => 'assistant', 'content' => null, 'tool_calls' => [
+                ['id' => "call_{$i}", 'type' => 'function', 'function' => ['name' => $r[0], 'arguments' => json_encode((object) $r[1])]],
+            ]]]]]);
+        }
+        Http::fake([GroqClient::BASE.'/chat/completions' => $seq, '*' => Http::response(['success' => true])]);
+    }
+
+    private function say(string $chat, string $sender, string $text): string
+    {
+        return app(WhatsAppAssistant::class)->handle($chat, $sender, 'Budi', $text);
+    }
+
+    /** @return list<array<string, mixed>> isi permintaan ke Groq */
+    private function sentToAi(): array
+    {
+        return collect(Http::recorded())->map(fn ($r) => $r[0])->filter(fn (Request $r) => str_contains($r->url(), 'chat/completions'))->map->data()->values()->all();
+    }
+
+    private function private(array $data = [], bool $token = true)
+    {
+        return $this->withHeaders($token ? ['X-Webhook-Token' => WaInboxWebhookController::token()] : ['X-Webhook-Token' => ''])->postJson('/webhooks/wa-inbox', $data + [
+            'sender_phone' => self::PHONE, 'sender_name' => 'Budi', 'is_group' => false, 'raw_jid' => self::CHAT, 'text' => 'min tolong ganti kode wifi', 'message_id' => 'M1',
+        ]);
+    }
+
+    public function test_check_group_only_gets_read_tools_and_refuses_everything_else(): void
+    {
+        $this->fakeAi(['usul_ganti_wifi', ['id' => $this->budi->id, 'password_baru' => 'kodebaru123']], 'Tidak bisa dari grup.');
+        $this->mock(OntWifiService::class, fn ($m) => $m->shouldNotReceive('change'));
+
+        // Termasuk nomor admin: di grup ini tidak ada yang bisa mengubah.
+        $this->assertSame('Tidak bisa dari grup.', $this->say(self::CHECK, '6289999', '/ai ganti kode wifi budi jadi kodebaru123'));
+        $sent = $this->sentToAi();
+        $this->assertSame(['cari_pelanggan', 'status_pelanggan', 'perangkat_terhubung', 'pelanggan_putus'], array_column(array_column($sent[0]['tools'], 'function'), 'name'));
+        $this->assertStringContainsString('Tidak diizinkan', json_encode($sent[1]['messages']));
+
+        $ctx = ['group' => self::CHECK, 'sender' => '6289999', 'scope' => 'check', 'can_reveal' => true];
+        $tools = app(AssistantTools::class);
+        foreach (AssistantTools::declarations() as $tool) {
+            if ($tool['name'] !== 'cari_pelanggan') {
+                $this->assertSame(['error' => 'Tidak diizinkan di chat ini.'], $tools->call($tool['name'], ['id' => $this->budi->id, 'isi' => 'aturan baru', 'password_baru' => 'kodebaru123'], $ctx), $tool['name']);
+            }
+        }
+        $this->assertSame([[], []], [$tools->proposals, $tools->reveals]);
+        $this->assertStringContainsString('tidak ditemukan', $this->say(self::CHECK, '6289999', '/ai ya 1234'));
+    }
+
+    public function test_check_group_sees_condition_without_private_data(): void
+    {
+        $this->mikrotik->active = ['budi@snet'];
+        $ctx = ['group' => self::CHECK, 'sender' => '1', 'scope' => 'check'];
+        $tools = app(AssistantTools::class);
+
+        $off = $tools->call('pelanggan_putus', [], $ctx)['cabang'][0];
+        $this->assertSame([1, 1, 'Siti Aminah'], [$off['online'], $off['putus'], $off['daftar_putus'][0]['nama']]);
+        $this->assertTrue($tools->call('status_pelanggan', ['id' => $this->budi->id], $ctx)['internet']['online']);
+        $this->assertFalse($tools->call('status_pelanggan', ['id' => $this->siti->id], $ctx)['internet']['online']);
+
+        $out = json_encode([$tools->call('cari_pelanggan', ['kata_kunci' => 'budi'], $ctx), $tools->call('status_pelanggan', ['id' => $this->budi->id], $ctx)]);
+        $this->assertStringContainsString('Budi Santoso', $out);
+        foreach (['3456', 'Mawar', 'budi@snet', 'FHTT', 'tagihan', 'harga'] as $secret) {
+            $this->assertStringNotContainsString($secret, $out);
+        }
+        $this->assertSame([], $tools->call('cari_pelanggan', ['kata_kunci' => '081234567890'], $ctx)['pelanggan'], 'nomor HP tidak bisa dipakai mencari nama');
+
+        // Cabang putus: jangan menuduh semua pelanggannya off.
+        $this->router->forceFill(['is_online' => false])->save();
+        $this->assertArrayNotHasKey('daftar_putus', $tools->call('pelanggan_putus', [], $ctx)['cabang'][0]);
+    }
+
+    public function test_connected_device_count_ignores_inactive_and_blocked(): void
+    {
+        OntDevice::create(['genieacs_id' => 'X-1', 'serial_number' => 'FHTT11112222']);
+        $dev = fn (?string $name, string $via, ?bool $active, bool $blocked = false) => ['mac' => 'AA:BB:CC:DD:EE:FF', 'name' => $name, 'ip' => '192.168.1.2', 'via' => $via, 'active' => $active, 'blocked' => $blocked];
+        $this->mock(OntClientService::class, fn ($m) => $m->shouldReceive('read')->once()->andReturn(['can_block' => true, 'clients' => [
+            $dev('HP-Budi', 'WiFi RUMAH', true), $dev('TV', 'LAN 2', true), $dev('Laptop', 'WiFi RUMAH', false), $dev(null, 'WiFi RUMAH', null, true),
+        ]]));
+        $args = ['id' => $this->budi->id];
+
+        $group = app(AssistantTools::class)->call('perangkat_terhubung', $args, ['group' => self::CHECK, 'sender' => '1', 'scope' => 'check']);
+        $this->assertSame(['nama' => 'Budi Santoso', 'jumlah_perangkat' => 2, 'lewat_wifi' => 1, 'lewat_kabel_atau_lainnya' => 1], $group);
+        // Pemiliknya melihat nama perangkat (hasil semenit terakhir dipakai ulang), tetap tanpa MAC/IP.
+        $own = app(AssistantTools::class)->call('perangkat_terhubung', $args, ['group' => self::CHAT, 'sender' => self::PHONE, 'scope' => 'self', 'customer_ids' => [$this->budi->id]]);
+        $this->assertSame(['nama' => 'HP-Budi', 'lewat' => 'WiFi RUMAH'], $own['perangkat'][0]);
+        $this->assertStringNotContainsString('AA:BB', json_encode($own));
+    }
+
+    public function test_customer_changes_own_wifi_code_by_private_chat(): void
+    {
+        $this->fakeAi(['usul_ganti_wifi', ['id' => $this->budi->id, 'password_baru' => 'KodeBaru123', 'nama_wifi_baru' => 'HACK']], 'Siap.');
+        $reply = $this->say(self::CHAT, self::PHONE, 'ganti kode wifi jadi KodeBaru123');
+        $this->assertStringContainsString('*KodeBaru123*', $reply, 'pelanggan bisa memeriksa kodenya sendiri');
+        $this->assertStringContainsString('Balas *YA*', $reply);
+        $this->assertStringNotContainsString('HACK', $reply);
+
+        $this->mock(OntWifiService::class, fn ($m) => $m->shouldReceive('change')->once()
+            ->withArgs(fn ($c, $ssid, $password) => $c->is($this->budi) && $ssid === null && $password === 'KodeBaru123')->andReturn('WiFi berhasil diperbarui.'));
+        $this->assertSame('✅ Budi Santoso: WiFi berhasil diperbarui.', $this->say(self::CHAT, self::PHONE, 'Ya'));
+        $this->assertDatabaseHas('audit_logs', ['action' => 'ai.wifi_changed']);
+        $this->assertStringNotContainsString('KodeBaru123', json_encode(DB::table('audit_logs')->get()));
+    }
+
+    public function test_customer_cannot_touch_other_customers_wifi(): void
+    {
+        $this->fakeAi(['usul_ganti_wifi', ['id' => $this->siti->id, 'password_baru' => 'kodebaru123']], 'Hanya WiFi Anda sendiri.');
+        $this->mock(OntWifiService::class, fn ($m) => $m->shouldNotReceive('change'));
+
+        $this->assertSame('Hanya WiFi Anda sendiri.', $this->say(self::CHAT, self::PHONE, 'ganti kode wifi siti jadi kodebaru123'));
+        $sent = $this->sentToAi();
+        $this->assertStringNotContainsString('Siti Aminah', $sent[0]['messages'][0]['content']);
+        $this->assertStringContainsString('terdaftar atas nomor', json_encode($sent[1]['messages']));
+
+        $ctx = ['group' => self::CHAT, 'sender' => self::PHONE, 'scope' => 'self', 'customer_ids' => [$this->budi->id]];
+        $this->assertArrayHasKey('error', app(AssistantTools::class)->call('status_pelanggan', ['id' => $this->siti->id], $ctx));
+        $this->assertSame(['error' => 'Tidak diizinkan di chat ini.'], app(AssistantTools::class)->call('cari_pelanggan', ['kata_kunci' => 'siti'], $ctx));
+    }
+
+    public function test_ownership_is_checked_again_when_confirming(): void
+    {
+        $this->fakeAi(['usul_ganti_wifi', ['id' => $this->budi->id, 'password_baru' => 'kodebaru123']], 'Siap.');
+        $this->say(self::CHAT, self::PHONE, 'ganti kode wifi jadi kodebaru123');
+        $this->budi->update(['phone' => '081222222222']);
+        PppoeCustomer::factory()->for($this->router)->create(['phone' => self::PHONE]);
+        $this->mock(OntWifiService::class, fn ($m) => $m->shouldNotReceive('change'));
+        $this->assertStringContainsString('tidak bisa dijalankan', $this->say(self::CHAT, self::PHONE, 'ya'));
+    }
+
+    public function test_private_webhook_only_queues_registered_customers_with_token(): void
+    {
+        Queue::fake();
+        $this->private(['text' => 'min internet lambat'])->assertOk()->assertJsonMissing(['queued' => 'assistant']);
+        $this->private(['text' => 'makasih'])->assertJsonMissing(['queued' => 'assistant']);
+        $this->private(token: false)->assertOk()->assertJsonMissing(['queued' => 'assistant']);
+        $this->private(['direction' => 'out'])->assertJsonMissing(['queued' => 'assistant']);
+        Queue::assertNothingPushed();
+
+        $this->private()->assertJson(['queued' => 'assistant']);
+        Queue::assertPushed(HandleWaAssistantMessage::class, fn ($j) => $j->groupJid === self::CHAT && $j->sender === self::PHONE);
+        $this->assertDatabaseCount('wa_inbox', 5);
+        $this->private(['text' => '/ai cek wifi saya', 'raw_jid' => self::STAFF]);
+        Queue::assertPushed(HandleWaAssistantMessage::class, fn ($j) => $j->groupJid === self::PHONE.'@s.whatsapp.net', 'JID grup di pesan japri tidak dipercaya');
+
+        app(SnetSettings::class)->put('pppoe', ['ai_self_service' => '0']);
+        $this->private()->assertJsonMissing(['queued' => 'assistant']);
+    }
+
+    public function test_unregistered_number_gets_short_answer_without_ai(): void
+    {
+        Queue::fake();
+        Http::fake();
+        for ($i = 0; $i < 3; $i++) {
+            $this->private(['sender_phone' => '6285000000000'])->assertJson(['queued' => 'assistant']);
+        }
+        $this->private(['sender_phone' => '6285000000000'])->assertJsonMissing(['queued' => 'assistant']);
+        // 9 digit terakhir sama saja tidak cukup.
+        $this->assertStringContainsString('belum terdaftar', $this->say(self::CHAT, '60'.substr(self::PHONE, 2), 'ganti kode wifi'));
+        Http::assertNothingSent();
+    }
+
+    public function test_conversation_continues_without_trigger_and_reply_goes_to_the_phone_number(): void
+    {
+        $this->fakeAi('Mau diganti jadi apa? Minimal 8 karakter.');
+        $assistant = app(WhatsAppAssistant::class);
+        $this->assertFalse($assistant->acceptsPrivate(self::CHAT, self::PHONE, 'kodebaru123'));
+        (new HandleWaAssistantMessage(self::CHAT, self::PHONE, 'Budi', 'ganti sandi wifi', 'M1'))->handle($assistant, app(WaServiceClient::class));
+
+        $this->assertTrue($assistant->acceptsPrivate(self::CHAT, self::PHONE, 'kodebaru123'));
+        Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/api/send') && $r['phone'] === self::PHONE);
+        $this->assertSame('Baik, terima kasih.', $this->say(self::CHAT, self::PHONE, 'selesai'));
+        $this->assertFalse($assistant->acceptsPrivate(self::CHAT, self::PHONE, 'kodebaru123'));
+    }
+
+    public function test_one_sender_cannot_use_up_the_daily_ai_quota(): void
+    {
+        $this->fakeAi(...array_fill(0, 40, 'ok'));
+        for ($i = 0; $i < 40; $i++) {
+            $this->travel(10)->seconds();
+            $this->assertSame('ok', $this->say(self::CHECK, '6281', '/ai siapa yang putus'));
+        }
+        $this->travel(10)->seconds();
+        $this->assertStringContainsString('Batas pertanyaan', $this->say(self::CHECK, '6281', '/ai siapa yang putus'));
+    }
+
+    public function test_settings_page_marks_check_group_with_least_privilege(): void
+    {
+        Http::fake(['*/api/groups' => Http::response(['groups' => [['jid' => self::STAFF, 'subject' => 'Teknisi'], ['jid' => self::CHECK, 'subject' => 'PELANGGAN RUMAHAN']]])]);
+        $admin = User::factory()->admin()->create();
+        $this->actingAs($admin)->get('/whatsapp/asisten-ai')->assertOk()->assertSee('PELANGGAN RUMAHAN')->assertSee('Cek saja');
+        $this->actingAs($admin)->put('/whatsapp/asisten-ai', ['ai_trigger' => '/ai', 'ai_groups' => [self::STAFF, self::CHECK], 'ai_check_groups' => [self::CHECK], 'ai_self_service' => 0])->assertSessionHasNoErrors();
+
+        $a = app(WhatsAppAssistant::class);
+        $this->assertSame([[self::STAFF], [self::CHECK], false], [$a->groups(), $a->checkGroups(), $a->selfServiceEnabled()]);
+    }
+}
