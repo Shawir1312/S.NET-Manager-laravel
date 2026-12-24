@@ -429,6 +429,25 @@ step_update() {
     exec bash "$APP_DIR/scripts/setup-server.sh" post-update "$old"
 }
 
+# PHP aaPanel terpasang tanpa OPcache aktif: tiap halaman mengompilasi ulang semua file PHP (ratusan milidetik).
+step_opcache() {
+    [ "$AAPANEL" -eq 1 ] || return 0
+    local root="${PHP_BIN%/bin/php}" ini so svc out
+    ini="$root/etc/php.ini"; svc="/etc/init.d/php-fpm-${root##*/}"
+    so="$(ls "$root"/lib/php/extensions/*/opcache.so 2>/dev/null | head -1)"
+    [ -f "$ini" ] && [ -n "$so" ] && [ -x "$svc" ] || return 0
+    grep -qE '^[[:space:]]*zend_extension[[:space:]]*=.*opcache' "$ini" && return 0
+    cp -p "$ini" "$ini.snet-bak" || return 0
+    # validate_timestamps tetap aktif: kode baru dari 's up' terbaca sendiri.
+    printf '\n[Zend Opcache]\nzend_extension=%s\nopcache.enable=1\nopcache.memory_consumption=128\nopcache.interned_strings_buffer=16\nopcache.max_accelerated_files=20000\nopcache.validate_timestamps=1\nopcache.revalidate_freq=2\n' "$so" >> "$ini"
+    if out="$("$root/sbin/php-fpm" -t 2>&1)" && ! grep -qi 'failed loading' <<<"$out" && "$svc" reload >/dev/null 2>&1; then
+        ok "OPcache PHP aktif (cadangan setelan lama: $ini.snet-bak)."
+    else
+        cp -p "$ini.snet-bak" "$ini"; "$svc" reload >/dev/null 2>&1
+        warn "OPcache gagal diaktifkan, setelan PHP dikembalikan seperti semula."
+    fi
+}
+
 step_post_update() {
     local old="${1:-}"
     changed() { [ -z "$old" ] || git -C "$APP_DIR" diff --name-only "$old" HEAD -- "$@" | grep -q .; }
@@ -438,7 +457,11 @@ step_post_update() {
     if [ -f "$APP_DIR/.env" ]; then
         "${art[@]}" migrate --force --no-interaction >/dev/null 2>&1 && ok "Migrasi database selesai." || warn "Migrasi gagal — cek: cd $APP_DIR && php artisan migrate --force"
         "${art[@]}" optimize:clear >/dev/null 2>&1 && ok "Cache Laravel dibersihkan."
+        # Halaman lebih cepat dibuka. config:cache sengaja tidak dipakai karena .env sering diubah langsung.
+        "${art[@]}" route:cache >/dev/null 2>&1 && "${art[@]}" view:cache >/dev/null 2>&1 && "${art[@]}" event:cache >/dev/null 2>&1 \
+            && ok "Rute & tampilan disiapkan (halaman lebih cepat)." || { "${art[@]}" optimize:clear >/dev/null 2>&1; warn "Cache rute gagal dibuat, aplikasi tetap berjalan tanpa cache."; }
     fi
+    step_opcache
     if [ -f /etc/systemd/system/snet-wa.service ]; then
         # Unit lama tanpa WEBHOOK_TOKEN -> tulis ulang lewat step_whatsapp sekali.
         if changed wa-service/package.json wa-service/package-lock.json || ! grep -q WEBHOOK_TOKEN /etc/systemd/system/snet-wa.service || wa_deps_stale; then step_whatsapp
@@ -462,7 +485,7 @@ case "$STEP" in
         step_queue; step_cron; step_permissions; step_sudoers; step_cli
         echo; ok "Selesai. Buka http://$(hostname -I 2>/dev/null | awk '{print $1}')/install.php (atau domain Anda) untuk melanjutkan."
         ;;
-    web|php|composer|mysql|freeradius|wireguard|whatsapp|queue|cron|sudoers|permissions|cli|update) "step_$STEP" ;;
+    web|php|composer|mysql|freeradius|wireguard|whatsapp|queue|cron|sudoers|permissions|cli|opcache|update) "step_$STEP" ;;
     post-update) step_post_update "${2:-}" ;;
     post-install)   # dipanggil install.php setelah database siap
         step_freeradius; step_queue; [ -f /etc/systemd/system/snet-wa.service ] && step_whatsapp; step_permissions ;;

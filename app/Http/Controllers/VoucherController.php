@@ -189,12 +189,14 @@ class VoucherController extends Controller
         if (empty($d['profile_id']) && empty($d['batch_id']) && empty($d['status'])) {
             return back()->withErrors(['bulk' => 'Pilih minimal satu kriteria (profil, batch, atau status).']);
         }
+        @set_time_limit(300);
         $n = 0;
         Voucher::where('status', '!=', 'deleted')
             ->when($d['profile_id'] ?? null, fn ($b, $v) => $b->where('profile_id', $v))
             ->when($d['batch_id'] ?? null, fn ($b, $v) => $b->where('batch_id', $v))
             ->when($d['status'] ?? null, fn ($b, $v) => $b->where('status', $v))
-            ->each(function (Voucher $v) use (&$n) {
+            // Per id, bukan per offset: status berubah selagi dihapus, offset melewati sebagian voucher bila lebih dari 1000.
+            ->eachById(function (Voucher $v) use (&$n) {
                 $this->vouchers->retire($v);
                 $n++;
             });

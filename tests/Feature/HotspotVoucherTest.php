@@ -120,6 +120,43 @@ class HotspotVoucherTest extends TestCase
         $this->assertSame(0, DB::table('radcheck')->count());
     }
 
+    public function test_restored_voucher_starts_fresh_despite_old_sessions(): void
+    {
+        $this->actingAs($this->operator)->post('/vouchers', ['profile_id' => $this->profile->id, 'qty' => 1, 'user_mode' => 'vc', 'char_length' => 6, 'char_type' => 'num']);
+        $v = Voucher::first();
+        $session = fn (string $id, $start) => DB::table('radacct')->insert(['acctsessionid' => $id, 'acctuniqueid' => $id, 'username' => $v->username, 'nasipaddress' => '10.0.0.1',
+            'acctstarttime' => $start, 'acctsessiontime' => 3600]);
+        $this->travel(1)->hours();
+        $session('lama', now()->subMinutes(30));
+        $this->artisan('snet:vouchers-expire');
+        $this->assertSame('expired', $v->fresh()->status);
+
+        $this->travel(40)->days();
+        $this->post('/vouchers/reactivate', ['voucher_ids' => (string) $v->id])->assertRedirect();
+        $this->artisan('snet:vouchers-expire');
+        $this->assertSame('unused', $v->fresh()->status, 'sesi lama tidak dihitung');
+
+        $this->travel(1)->hours();
+        $session('baru', now());
+        DB::table('radacct')->where('acctuniqueid', 'baru')->update(['acctsessiontime' => 600]);
+        $this->artisan('snet:vouchers-expire');
+        $this->assertSame('active', $v->fresh()->status);
+        $this->assertSame('3000', DB::table('radreply')->where('username', $v->username)->where('attribute', 'Session-Timeout')->value('value'));
+    }
+
+    public function test_bulk_delete_covers_more_than_one_chunk_with_one_router_connection(): void
+    {
+        $router = Router::factory()->create(['status' => 'active']);
+        $row = ['password' => 'x', 'profile_id' => $this->profile->id, 'router_id' => $router->id, 'batch_id' => 'BANYAK', 'status' => 'unused', 'generated_by' => $this->operator->id, 'created_at' => now(), 'updated_at' => now()];
+        foreach (array_chunk(range(1, 1500), 100) as $chunk) {
+            DB::table('vouchers')->insert(array_map(fn ($i) => $row + ['username' => "bulk{$i}"], $chunk));
+        }
+        $this->mock(MikrotikConnector::class, fn ($m) => $m->shouldReceive('with')->once());
+
+        $this->actingAs($this->operator)->post('/vouchers/bulk-delete', ['batch_id' => 'BANYAK', 'confirm_all' => 1])->assertSessionHas('status', '1500 voucher dihapus secara massal.');
+        $this->assertSame(0, Voucher::where('status', '!=', 'deleted')->count());
+    }
+
     public function test_active_users_json_feed_and_disconnect(): void
     {
         $this->actingAs($this->operator)->post('/vouchers', ['profile_id' => $this->profile->id, 'qty' => 1, 'user_mode' => 'vc', 'char_length' => 6, 'char_type' => 'num']);

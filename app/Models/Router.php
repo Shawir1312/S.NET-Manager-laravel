@@ -61,6 +61,12 @@ class Router extends Model
         return $this->status === 'active';
     }
 
+    /** Baru saja (≤ 2 menit) dicek dan tidak terjangkau: daftar langsung tidak perlu menunggu 3 detik untuk router ini. */
+    public function knownOffline(): bool
+    {
+        return $this->is_online === false && $this->last_checked_at?->gt(now()->subMinutes(2));
+    }
+
     /**
      * Status tampilan: disabled (Nonaktif di setelan), online, offline, unknown (belum pernah dicek / hasil cek basi).
      * Hasil cek dianggap basi setelah 5 menit (penjadwal tidak jalan).

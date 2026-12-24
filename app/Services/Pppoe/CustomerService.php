@@ -16,6 +16,7 @@ use App\Services\Provisioning\ProvisioningService;
 use App\Services\Radius\RadiusSync;
 use App\Services\Settings\SnetSettings;
 use App\Services\WhatsApp\WhatsAppGateway;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Throwable;
@@ -26,6 +27,8 @@ use Throwable;
  */
 class CustomerService
 {
+    private const RETRY_KEY = 'snet.mikrotik.retry_status';
+
     public function __construct(
         private readonly MikrotikConnector $mikrotik,
         private readonly RadiusSync $radius,
@@ -172,7 +175,12 @@ class CustomerService
                 continue;
             }
             $profile = trim($s['profile'] ?? 'default');
-            $status = ($s['disabled'] ?? 'false') === 'true' || $profile === $isolir ? 'isolated' : 'active';
+            // Secret nonaktif = suspend. Dulu dianggap isolir, lalu auto-isolir mengaktifkannya lagi sendiri.
+            $status = match (true) {
+                ($s['disabled'] ?? 'false') === 'true' => 'suspended',
+                $profile === $isolir => 'isolated',
+                default => 'active',
+            };
             $customer = PppoeCustomer::firstOrNew(['router_id' => $router->id, 'pppoe_username' => $name]);
             $isNew = ! $customer->exists;
 
@@ -219,12 +227,7 @@ class CustomerService
         ])->save();
         $this->radius->syncCustomer($customer);
 
-        $mikrotikOk = rescue(fn () => $this->mikrotik->with($customer->router, function (MikrotikConnection $api) use ($customer) {
-            $api->upsertSecret($customer->pppoe_username, $this->secretAttributes($customer, null));
-            $api->kickActive($customer->pppoe_username);
-
-            return true;
-        }), false, report: false);
+        $mikrotikOk = $this->pushStatus($customer);
 
         $this->audit->log('pppoe.status_changed', $customer, ['status' => $status, 'reason' => $reason, 'mikrotik' => $mikrotikOk]);
 
@@ -233,7 +236,44 @@ class CustomerService
             $this->restartOnt($customer);
         }
 
-        return (bool) $mikrotikOk;
+        return $mikrotikOk;
+    }
+
+    /** Terapkan status ke MikroTik. Router tak terjangkau = dicatat untuk dicoba lagi oleh retryFailedStatus(). */
+    private function pushStatus(PppoeCustomer $customer): bool
+    {
+        $ok = (bool) rescue(fn () => $this->mikrotik->with($customer->router, function (MikrotikConnection $api) use ($customer) {
+            $api->upsertSecret($customer->pppoe_username, $this->secretAttributes($customer, null));
+            $api->kickActive($customer->pppoe_username);
+
+            return true;
+        }), false, report: false);
+        // shortcut: daftar di cache (hilang bila cache dibersihkan saat update), pindah ke kolom tabel bila perlu permanen.
+        Cache::lock(self::RETRY_KEY.'.lock', 10)->block(5, function () use ($customer, $ok) {
+            $ids = array_diff(Cache::get(self::RETRY_KEY, []), [$customer->id]);
+            Cache::forever(self::RETRY_KEY, array_values($ok ? $ids : [...$ids, $customer->id]));
+        });
+
+        return $ok;
+    }
+
+    /**
+     * Ulangi isolir / buka isolir yang gagal karena router sedang putus, supaya pelanggan yang sudah bayar tidak tertahan di isolir.
+     *
+     * @return array{done: int, failed: int}
+     */
+    public function retryFailedStatus(): array
+    {
+        $customers = PppoeCustomer::with('router')->whereKey(Cache::get(self::RETRY_KEY, []))->get();
+        $done = 0;
+        foreach ($customers as $customer) {
+            if ($this->pushStatus($customer)) {
+                $this->restartOnt($customer);
+                $done++;
+            }
+        }
+
+        return ['done' => $done, 'failed' => $customers->count() - $done];
     }
 
     /** Restart ONT pelanggan (hanya mode produksi) agar langsung menyambung dengan profil baru. Gagal = diabaikan, sesi PPPoE sudah diputus. */
@@ -242,10 +282,11 @@ class CustomerService
         if ($customer->ont_sn === '' || ! ProvisioningService::isProduction()) {
             return;
         }
-        rescue(function () use ($customer) {
+        // Setelah halaman terkirim: menunggu jawaban modem bisa belasan detik.
+        defer(fn () => rescue(function () use ($customer) {
             $device = $customer->ontDevice() ?? $this->ont->findDevice($customer);
             GenieACSService::forDevice($device)->createTask($device->genieacs_id, ['name' => 'reboot']);
-        }, report: false);
+        }, report: false))->always();
     }
 
     /** @return array<string, mixed> */

@@ -79,7 +79,7 @@
             @forelse ($payments as $p)
                 @php $at = $p->paid_at ?? $p->created_at; @endphp
                 <tr>
-                    <td><div class="fw-bold">{{ $at?->format('d/m/Y') }}</div><small class="text-muted">{{ $at?->format('H:i:s') }} WIB</small></td>
+                    <td><div class="fw-bold">{{ $at?->format('d/m/Y') }}</div><small class="text-muted">{{ $at?->format('H:i:s T') }}</small></td>
                     <td><div class="fw-bold text-dark">{{ $p->customer?->full_name }}</div><div class="font-mono small text-primary">{{ $p->customer?->pppoe_username }}</div></td>
                     <td><span class="badge bg-light text-secondary border">{{ $p->customer?->router?->name ?? '-' }}</span></td>
                     <td><span class="fw-semibold">{{ $months[$p->period_month] ?? $p->period_month }} {{ $p->period_year }}</span></td>

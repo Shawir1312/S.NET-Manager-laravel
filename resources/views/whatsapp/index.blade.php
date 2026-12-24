@@ -1155,11 +1155,12 @@ function initWhatsAppWeb() {
     loadChats();
     // Background live sync polling setiap 3.5 detik
     if (waWebPollTimer) clearInterval(waWebPollTimer);
-    waWebPollTimer = setInterval(() => {
-        loadChats(true);
-        if (activeChatPhone) {
-            loadActiveChatMessages(false);
-        }
+    let polling = false;
+    waWebPollTimer = setInterval(async () => {
+        if (polling || document.hidden) return; // jangan tumpuk request bila gateway lambat / tab tidak dilihat
+        polling = true;
+        await Promise.allSettled([loadChats(true), activeChatPhone ? loadActiveChatMessages(false) : null]);
+        polling = false;
     }, 3500);
 }
 
@@ -1750,7 +1751,7 @@ function editTemplate(tmpl) {
 const companyName = @json($company_name);
 const companyPhone = @json($company_phone);
 const currentMonthYear = '{!! date('F Y') !!}';
-const currentDateTime = '{!! date('d M Y, H:i') . ' WIB' !!}';
+const currentDateTime = '{!! date('d M Y, H:i T') !!}';
 
 let selectedCustomerData = null;
 

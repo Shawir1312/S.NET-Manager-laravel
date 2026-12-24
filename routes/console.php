@@ -10,6 +10,7 @@ use App\Services\Mikrotik\RouterosAPI;
 use App\Services\Network\OntRemoteService;
 use App\Services\ONT\OntLookupService;
 use App\Services\Pppoe\BillingService;
+use App\Services\Pppoe\CustomerService;
 use App\Services\Settings\BackupService;
 use App\Services\Sync\Redundancy;
 use Illuminate\Support\Facades\Artisan;
@@ -61,6 +62,12 @@ Artisan::command('snet:reminders', function (BillingService $billing, Redundancy
 })->purpose('Kirim pengingat tagihan WhatsApp H-3, H-1 dan hari H');
 
 // Server redundan: VPS mengirim WA & mengisolir semua pelanggan; saat VPS mati, tiap cabang hanya untuk router miliknya.
+Artisan::command('snet:retry-status', function (CustomerService $customers) {
+    $r = $customers->retryFailedStatus();
+    $this->info("Status pelanggan diterapkan ke MikroTik: {$r['done']} | masih gagal: {$r['failed']}");
+})->purpose('Ulangi isolir / buka isolir yang gagal karena router sedang putus');
+
+Schedule::command('snet:retry-status')->everyFiveMinutes()->withoutOverlapping();
 Schedule::command('snet:auto-isolir')->hourly()->withoutOverlapping()->when(fn () => app(Redundancy::class)->runsDuties());
 Schedule::command('snet:reminders')->dailyAt('08:00')->withoutOverlapping()->when(fn () => app(Redundancy::class)->runsDuties());
 

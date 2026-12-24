@@ -170,7 +170,8 @@ class PaymentGatewayService
         $payment = PppoePayment::where('midtrans_order_id', $d['merchant_ref'])->first();
         match (strtoupper($d['status'] ?? '')) {
             'PAID' => $payment && $this->markPaid($payment, 'tripay', $d['reference'] ?? ''),
-            'EXPIRED' => $payment?->update(['midtrans_status' => 'expire']),
+            // Notifikasi kedaluwarsa yang datang belakangan tidak membatalkan pembayaran yang sudah lunas.
+            'EXPIRED' => $payment?->midtrans_status === 'pending' && $payment->update(['midtrans_status' => 'expire']),
             'FAILED', 'REFUND' => $payment?->update(['midtrans_status' => 'cancel']),
             default => null,
         };

@@ -111,7 +111,7 @@ class MonitoringController extends Controller
 
         return Cache::remember("snet.live.active_users.{$version}.".md5($routers->pluck('id')->implode(',')), 10, function () use ($routers) {
             $out = [];
-            foreach ($routers as $r) {
+            foreach ($routers->reject->knownOffline() as $r) {
                 $res = rescue(fn () => $this->mikrotik->with($r, fn (MikrotikConnection $api) => [
                     $api->comm('/ppp/active/print'), $api->comm('/ip/hotspot/active/print'),
                 ]), null, report: false);

@@ -241,45 +241,49 @@ function applyQuickTemplate(code) {
 document.addEventListener('DOMContentLoaded', function () {
     const modal = (id) => bootstrap.Modal.getOrCreateInstance(document.getElementById(id));
     document.querySelectorAll('.btn-quick-pay').forEach(btn => btn.addEventListener('click', function () {
-        document.getElementById('pay_customer_id').value = this.dataset.id;
-        document.getElementById('pay_customer_name').textContent = this.dataset.name;
-        document.getElementById('pay_customer_username').textContent = 'Username: ' + this.dataset.username;
-        document.getElementById('pay_amount').value = this.dataset.price;
+        const d = this.closest('[data-id]').dataset; // data pelanggan ada di baris / kartunya
+        document.getElementById('pay_customer_id').value = d.id;
+        document.getElementById('pay_customer_name').textContent = d.name;
+        document.getElementById('pay_customer_username').textContent = 'Username: ' + d.username;
+        document.getElementById('pay_amount').value = d.price;
         modal('modalPayCustomer').show();
     }));
     document.querySelectorAll('.btn-quick-wa').forEach(btn => btn.addEventListener('click', function () {
-        activeWaCustomer = { ...this.dataset };
-        document.getElementById('wa_customer_id').value = this.dataset.id;
-        document.getElementById('wa_customer_name').textContent = this.dataset.name;
-        document.getElementById('wa_customer_info').textContent = 'Username: ' + this.dataset.username + ' | Tagihan: Rp ' + Number(this.dataset.price).toLocaleString('id-ID');
-        document.getElementById('wa_inp_phone').value = this.dataset.phone;
-        const code = this.dataset.status === 'isolated' ? 'isolir' : 'reminder_h3';
+        const d = this.closest('[data-id]').dataset; // data pelanggan ada di baris / kartunya
+        activeWaCustomer = { ...d };
+        document.getElementById('wa_customer_id').value = d.id;
+        document.getElementById('wa_customer_name').textContent = d.name;
+        document.getElementById('wa_customer_info').textContent = 'Username: ' + d.username + ' | Tagihan: Rp ' + Number(d.price).toLocaleString('id-ID');
+        document.getElementById('wa_inp_phone').value = d.phone;
+        const code = d.status === 'isolated' ? 'isolir' : 'reminder_h3';
         document.getElementById('wa_sel_template').value = code;
         applyQuickTemplate(code);
         modal('modalQuickWa').show();
     }));
     document.querySelectorAll('.btn-quick-wifi').forEach(btn => btn.addEventListener('click', function () {
-        document.getElementById('formQuickWifi').action = wifiUrl.replace('__ID__', this.dataset.id);
-        document.getElementById('wifi_customer_name').textContent = this.dataset.name;
-        document.getElementById('wifi_customer_sn').textContent = this.dataset.sn || '-';
-        document.getElementById('display_current_ssid').textContent = this.dataset.realSsid || '(Belum diatur)';
+        const d = this.closest('[data-id]').dataset; // data pelanggan ada di baris / kartunya
+        document.getElementById('formQuickWifi').action = wifiUrl.replace('__ID__', d.id);
+        document.getElementById('wifi_customer_name').textContent = d.name;
+        document.getElementById('wifi_customer_sn').textContent = d.sn || '-';
+        document.getElementById('display_current_ssid').textContent = d.realSsid || '(Belum diatur)';
         const cur = document.getElementById('display_current_pass');
-        cur.dataset.realPass = this.dataset.pass || '';
-        cur.textContent = this.dataset.pass || '(Belum tersimpan)';
+        cur.dataset.realPass = d.pass || '';
+        cur.textContent = d.pass || '(Belum tersimpan)';
         document.getElementById('modal_wifi_ssid').value = '';
-        document.getElementById('modal_wifi_pass').value = this.dataset.pass || '';
-        document.getElementById('checkPushWifiOnt').disabled = !this.dataset.sn;
+        document.getElementById('modal_wifi_pass').value = d.pass || '';
+        document.getElementById('checkPushWifiOnt').disabled = !d.sn;
         modal('modalQuickWifi').show();
     }));
     document.querySelectorAll('.btn-quick-portal').forEach(btn => btn.addEventListener('click', function () {
-        document.getElementById('formQuickPortal').action = portalActionUrl.replace('__ID__', this.dataset.id);
-        document.getElementById('portal_customer_name').textContent = this.dataset.name;
-        document.getElementById('portal_customer_pppoe').textContent = this.dataset.username || '-';
-        document.getElementById('modal_portal_user').value = this.dataset.portalUser || this.dataset.username || '';
+        const d = this.closest('[data-id]').dataset; // data pelanggan ada di baris / kartunya
+        document.getElementById('formQuickPortal').action = portalActionUrl.replace('__ID__', d.id);
+        document.getElementById('portal_customer_name').textContent = d.name;
+        document.getElementById('portal_customer_pppoe').textContent = d.username || '-';
+        document.getElementById('modal_portal_user').value = d.portalUser || d.username || '';
         document.getElementById('modal_portal_pass').value = '';
         const chk = document.getElementById('checkSendWaPortal');
-        document.getElementById('portal_wa_phone_info').textContent = this.dataset.phone ? 'Nomor WhatsApp: ' + this.dataset.phone : 'Pelanggan tidak memiliki nomor WhatsApp tersimpan.';
-        chk.disabled = !this.dataset.phone; chk.checked = !!this.dataset.phone;
+        document.getElementById('portal_wa_phone_info').textContent = d.phone ? 'Nomor WhatsApp: ' + d.phone : 'Pelanggan tidak memiliki nomor WhatsApp tersimpan.';
+        chk.disabled = !d.phone; chk.checked = !!d.phone;
         modal('modalQuickPortal').show();
     }));
 });

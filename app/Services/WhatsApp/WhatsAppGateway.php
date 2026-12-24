@@ -63,7 +63,7 @@ class WhatsAppGateway
             '{link_receipt}' => $data['link_receipt'] ?? '',
             '{cs_phone}' => $data['cs_phone'] ?? $this->settings->get('pppoe', 'company_phone', ''),
             '{no_invoice}' => $data['no_invoice'] ?? '',
-            '{waktu_bayar}' => $data['waktu_bayar'] ?? now()->format('d M Y, H:i').' WIB',
+            '{waktu_bayar}' => $data['waktu_bayar'] ?? now()->format('d M Y, H:i T'),
             '{nama_layanan}' => $company,
             '{company_name}' => $company,
             '{portal_username}' => $data['portal_username'] ?? ($data['pppoe_username'] ?? ''),

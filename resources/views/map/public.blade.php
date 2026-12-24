@@ -6,7 +6,7 @@
     <meta name="robots" content="noindex, nofollow">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>Peta Jaringan — {{ config('snet.name') }}</title>
-    <link rel="icon" type="image/png" href="{{ asset('snet/logo.png') }}">
+    <link rel="icon" type="image/webp" href="{{ asset('snet/logo-small.webp') }}">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
     @include('map._styles')
@@ -21,7 +21,7 @@
 </head>
 <body>
 <header class="pm-top">
-    <img src="{{ asset('snet/logo.png') }}" alt="Logo">
+    <img src="{{ asset('snet/logo-small.webp') }}" alt="Logo">
     <div class="fw-bold me-auto">{{ config('snet.name') }} — Peta Jaringan</div>
     <select class="form-select form-select-sm" id="branchSelect" style="max-width: 240px; display:none;" aria-label="Pilih cabang">
         @foreach ($routers as $r)<option value="{{ $r->id }}">{{ $r->name }}</option>@endforeach

@@ -63,7 +63,7 @@
 <aside id="sidebar">
     <div class="sidebar-brand d-flex align-items-center justify-content-between">
         <div class="d-flex align-items-center gap-2">
-            <img src="{{ asset('snet/logo.png') }}" alt="{{ config('snet.company') }}">
+            <img src="{{ asset('snet/logo-small.webp') }}" alt="{{ config('snet.company') }}">
             <div class="sidebar-brand-text" style="line-height:1.2; font-size:1.1rem; padding-top:4px;">{{ config('snet.name') }}</div>
         </div>
         <button type="button" class="sidebar-close-btn d-md-none" id="sidebar-close-btn" title="Tutup Menu"><i class="bi bi-x-lg"></i></button>

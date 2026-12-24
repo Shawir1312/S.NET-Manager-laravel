@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="APLIKASI S.NET MANAGER">
     <title>Login — {{ config('snet.name') }}</title>
-    <link rel="icon" type="image/png" href="{{ asset('snet/logo.png') }}">
+    <link rel="icon" type="image/webp" href="{{ asset('snet/logo-small.webp') }}">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
     <link rel="stylesheet" href="{{ asset('snet/app.css') }}?v={{ filemtime(public_path('snet/app.css')) }}">
@@ -32,7 +32,7 @@
 
 <main class="login-card">
     <div class="login-logo">
-        <div class="login-logo-box"><img src="{{ asset('snet/logo.png') }}" alt="{{ config('snet.company') }}"></div>
+        <div class="login-logo-box"><img src="{{ asset('snet/logo-small.webp') }}" alt="{{ config('snet.company') }}"></div>
         <h5>{{ config('snet.name') }}</h5>
         <p>{{ config('snet.company') }}</p>
     </div>

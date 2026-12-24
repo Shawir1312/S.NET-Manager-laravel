@@ -123,13 +123,13 @@ const snetLoader = (function() {
         if (immediateCard) {
             if (loaderEl) loaderEl.classList.add('active');
         } else {
-            // Micro-delay (120ms) agar klik menu instan terasa sangat cepat,
+            // Micro-delay (400ms) agar klik menu instan terasa sangat cepat,
             // dan transisi halaman dengan jeda server menampilkan card keren
             cardShowTimer = setTimeout(() => {
                 if (isActive && loaderEl) {
                     loaderEl.classList.add('active');
                 }
-            }, 120);
+            }, 400);
         }
 
         // 3. Failsafe auto-dismiss (12 detik) agar tidak pernah macet

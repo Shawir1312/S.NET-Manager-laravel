@@ -28,6 +28,10 @@ class RadiusSync
             }
             $this->forget($username);
 
+            // Disimpan juga saat suspend (Auth-Type Reject tetap menolak login) agar tidak hilang ketika diaktifkan lagi.
+            if ($password !== null && $password !== '') {
+                DB::table('radcheck')->insert(['username' => $username, 'attribute' => 'Cleartext-Password', 'op' => ':=', 'value' => $password]);
+            }
             if ($customer->status === 'suspended') {
                 DB::table('radcheck')->insert(['username' => $username, 'attribute' => 'Auth-Type', 'op' => ':=', 'value' => 'Reject']);
 
@@ -35,9 +39,6 @@ class RadiusSync
             }
 
             $group = $this->groupFor($customer);
-            if ($password !== null && $password !== '') {
-                DB::table('radcheck')->insert(['username' => $username, 'attribute' => 'Cleartext-Password', 'op' => ':=', 'value' => $password]);
-            }
             DB::table('radcheck')->insert(['username' => $username, 'attribute' => 'Simultaneous-Use', 'op' => ':=', 'value' => '1']);
             DB::table('radreply')->insert([
                 ['username' => $username, 'attribute' => 'Framed-Protocol', 'op' => ':=', 'value' => 'PPP'],

@@ -29,7 +29,7 @@ class CustomerLiveStatus
         // Cache hanya menyimpan array biasa: cache.serializable_classes = false menolak objek saat dibaca ulang.
         $rows = Cache::remember('snet.live.ppp_active', self::TTL_SECONDS, function () {
             $sessions = [];
-            foreach (Router::where('status', 'active')->get() as $router) {
+            foreach (Router::where('status', 'active')->get()->reject->knownOffline() as $router) {
                 $active = rescue(fn () => $this->mikrotik->with($router, fn (MikrotikConnection $api) => $api->comm('/ppp/active/print')), [], report: false);
                 foreach ((array) $active as $row) {
                     if (filled($row['name'] ?? null)) {
@@ -81,11 +81,12 @@ class CustomerLiveStatus
             return $out;
         });
 
+        $found = array_change_key_case($found, CASE_UPPER);
         $result = [];
         foreach ($serials as $serial) {
-            foreach ($found as $acsSn => $at) {
-                if (SerialNumber::equals($serial, (string) $acsSn)) {
-                    $result[$serial] = CarbonImmutable::createFromTimestamp($at);
+            foreach (SerialNumber::variants($serial) as $variant) {
+                if (isset($found[$variant])) {
+                    $result[$serial] = CarbonImmutable::createFromTimestamp($found[$variant]);
                 }
             }
         }

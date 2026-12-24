@@ -54,9 +54,11 @@ const ACTIVE_URL = @json(route('monitoring.active')), ACTION_URL = @json(route('
 const CSRF = document.querySelector('meta[name="csrf-token"]')?.content;
 const postJson = (url, data) => fetch(url, {method: 'POST', headers: {'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json', 'Content-Type': 'application/json'}, body: JSON.stringify(data)}).then(r => r.json());
 
+let activeBusy = false; // jangan tumpuk request bila router lambat menjawab
 function refreshActiveUsers() {
     const router = document.getElementById('filter-router')?.value || '';
     const tbody = document.querySelector('#active-users-table tbody');
+    activeBusy = true;
     fetch(`${ACTIVE_URL}?format=json&type=${ACTIVE_TYPE}&router_id=${encodeURIComponent(router)}&_t=${Date.now()}`, {headers: {'Accept': 'application/json'}})
         .then(r => r.json())
         .then(data => {
@@ -80,6 +82,7 @@ function refreshActiveUsers() {
                     <td><button class="btn btn-danger btn-sm btn-icon" title="Disconnect" onclick="disconnectUser('${escHtml(u.username)}', '${escHtml(u.radacctid)}', this, '${escHtml(u.router_id || '')}')"><i class="bi bi-x-circle"></i></button></td>
                 </tr>`).join('');
         })
+        .finally(() => { activeBusy = false; })
         .catch(() => {
             if (tbody.children.length === 0) tbody.innerHTML = `<tr><td colspan="10" class="text-center text-danger py-3"><i class="bi bi-exclamation-triangle me-2"></i>Gagal memuat data</td></tr>`;
         });
@@ -112,6 +115,6 @@ function activeAction(action, btn) {
 }
 
 refreshActiveUsers();
-setInterval(refreshActiveUsers, 4000);
+setInterval(() => { if (!activeBusy && !document.hidden) refreshActiveUsers(); }, 4000);
 </script>
 @endsection

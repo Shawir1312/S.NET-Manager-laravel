@@ -127,8 +127,11 @@ class WhatsAppAjaxController extends Controller
             }
         }
 
+        // Satu query untuk semua percakapan (daftar ini dimuat ulang tiap beberapa detik); dicocokkan dari 9 digit terakhir seperti customerFor().
+        $customers = PppoeCustomer::where('phone', '!=', '')->orderByDesc('id')->get(['id', 'full_name', 'pppoe_username', 'profile', 'monthly_price', 'due_day', 'status', 'phone'])
+            ->keyBy(fn (PppoeCustomer $c) => 'p'.substr($c->phone, -9));
         foreach ($list as &$chat) {
-            $c = $this->customerFor($chat['phone']);
+            $c = $customers['p'.substr($chat['phone'], -9)] ?? null;
             $chat['customer'] = $c ? ['id' => $c->id, 'name' => $c->full_name, 'username' => $c->pppoe_username, 'profile' => $c->profile,
                 'price' => (float) $c->monthly_price, 'due_day' => (int) $c->due_day, 'status' => $c->status] : null;
             if ($c) {

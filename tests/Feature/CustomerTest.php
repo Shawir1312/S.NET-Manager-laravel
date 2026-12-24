@@ -309,6 +309,46 @@ class CustomerTest extends TestCase
         $this->assertSame([], $this->taskNames($acs));
     }
 
+    public function test_status_is_applied_later_when_the_router_was_unreachable(): void
+    {
+        $c = PppoeCustomer::factory()->for($this->router)->isolated()->create();
+        $this->mikrotik->secrets[$c->pppoe_username] = ['name' => $c->pppoe_username, 'profile' => 'isolir'];
+        $this->mock(MikrotikConnector::class, fn ($m) => $m->shouldReceive('with')->andThrow(new MikrotikException('putus')));
+        $this->assertFalse(app(CustomerService::class)->setStatus($c, 'active'));
+        $this->artisan('snet:retry-status')->expectsOutputToContain('masih gagal: 1');
+
+        $this->app->instance(MikrotikConnector::class, $this->mikrotik);
+        $this->artisan('snet:retry-status')->expectsOutputToContain('MikroTik: 1');
+        $this->assertSame('10Mbps', $this->mikrotik->secrets[$c->pppoe_username]['profile']);
+        $this->artisan('snet:retry-status')->expectsOutputToContain('MikroTik: 0');
+    }
+
+    public function test_secret_disabled_in_mikrotik_stays_suspended_and_keeps_its_password(): void
+    {
+        $this->mikrotik->secrets = ['off@snet' => ['.id' => '*1', 'name' => 'off@snet', 'password' => 'rahasia1', 'profile' => '10Mbps', 'disabled' => 'true']];
+        $this->actingAs(User::factory()->admin()->create())->post('/customers/sync-mikrotik', ['router_id' => $this->router->id])->assertRedirect();
+        $c = PppoeCustomer::where('pppoe_username', 'off@snet')->firstOrFail();
+        $this->assertSame('suspended', $c->status);
+        $this->artisan('snet:auto-isolir')->assertSuccessful();
+        $this->assertSame('suspended', $c->fresh()->status);
+
+        app(CustomerService::class)->setStatus($c, 'active');
+        $this->assertDatabaseHas('radcheck', ['username' => 'off@snet', 'attribute' => 'Cleartext-Password', 'value' => 'rahasia1']);
+        $this->assertDatabaseMissing('radcheck', ['username' => 'off@snet', 'attribute' => 'Auth-Type']);
+    }
+
+    public function test_customer_list_is_paged_with_totals_of_all_customers_and_month_filter_on_day_31(): void
+    {
+        $this->travelTo('2026-12-31 10:00');
+        PppoeCustomer::factory()->for($this->router)->count(51)->create();
+
+        $this->actingAs($this->operator)->get('/customers?month=2026-11')->assertOk()
+            ->assertViewHas('rows', fn ($rows) => $rows->count() === 50 && $rows->total() === 51)
+            ->assertViewHas('stats', fn ($stats) => $stats['total'] === 51)
+            ->assertViewHas('month', fn ($month) => $month->format('Y-m') === '2026-11');
+        $this->actingAs($this->operator)->get('/customers?page=2&month=ngawur')->assertOk()->assertViewHas('rows', fn ($rows) => $rows->count() === 1);
+    }
+
     public function test_rename_moves_secret_and_radius_rows(): void
     {
         $c = PppoeCustomer::factory()->for($this->router)->create(['pppoe_username' => 'lama@snet']);

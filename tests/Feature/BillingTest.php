@@ -115,6 +115,18 @@ class BillingTest extends TestCase
         $this->assertSame(['reminder_h3' => 1, 'reminder_h1' => 1, 'reminder_h0' => 0], $r);
     }
 
+    public function test_reminder_before_a_due_date_early_next_month(): void
+    {
+        $c = PppoeCustomer::factory()->create(['due_day' => 1]);
+        $c->payments()->create(['amount' => 1, 'payment_method' => 'cash', 'midtrans_status' => 'paid', 'period_month' => 11, 'period_year' => 2026, 'paid_at' => now()]);
+
+        $this->assertSame(1, $this->billing()->sendReminders(CarbonImmutable::parse('2026-11-28'))['reminder_h3']);
+        Http::assertSent(fn ($r) => str_contains($r['message'] ?? '', 'Desember 2026'));
+
+        $c->payments()->create(['amount' => 1, 'payment_method' => 'cash', 'midtrans_status' => 'paid', 'period_month' => 12, 'period_year' => 2026, 'paid_at' => now()]);
+        $this->assertSame(0, $this->billing()->sendReminders(CarbonImmutable::parse('2026-11-30'))['reminder_h1'], 'bulan depan sudah lunas');
+    }
+
     public function test_receipt_requires_signature(): void
     {
         $c = PppoeCustomer::factory()->create();

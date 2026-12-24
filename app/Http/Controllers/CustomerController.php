@@ -30,6 +30,8 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
@@ -38,6 +40,8 @@ use Throwable;
 
 class CustomerController extends Controller
 {
+    private const PER_PAGE = 50;
+
     public function __construct(private readonly CustomerService $customers) {}
 
     /** Pelanggan Rumahan (tampilan S.NET): status online, ONT, pemakaian bulan terpilih & status bayar. */
@@ -45,8 +49,8 @@ class CustomerController extends Controller
     {
         Gate::authorize('operate');
         $q = trim((string) $request->query('q'));
-        $month = CarbonImmutable::createFromFormat('Y-m', (string) $request->query('month', now()->format('Y-m'))) ?: CarbonImmutable::now();
-        $month = $month->startOfMonth();
+        // Selalu tanggal 1: tanpa hari, tanggal 31 menggeser bulan 30 hari ke bulan berikutnya.
+        $month = CarbonImmutable::parse((preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', (string) $request->query('month')) ? $request->query('month') : now()->format('Y-m')).'-01');
         $routerId = $request->integer('router_id');
         $status = (string) $request->query('status');
 
@@ -95,8 +99,11 @@ class CustomerController extends Controller
             ];
         });
 
+        $page = Paginator::resolveCurrentPage();
+
         return view('customers.index', [
-            'rows' => $rows,
+            'rows' => new LengthAwarePaginator($rows->forPage($page, self::PER_PAGE), $rows->count(), self::PER_PAGE, $page, ['path' => $request->url(), 'query' => $request->query()]),
+            'customerOptions' => $customers,
             'routers' => Router::orderBy('name')->get(['id', 'name']),
             'selRouter' => $routerId ? Router::find($routerId) : null,
             'month' => $month,

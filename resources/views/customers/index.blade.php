@@ -120,7 +120,7 @@
     <div class="table-toolbar p-3 bg-white border-bottom">
         <form method="GET" class="row g-2 align-items-center m-0 w-100">
             <div class="col-12 col-lg-auto d-flex align-items-center">
-                <span class="fw-bold text-dark me-2" style="font-size: 13px;"><span class="badge bg-primary rounded-pill me-1">{{ $rows->count() }}</span> Pelanggan Rumahan</span>
+                <span class="fw-bold text-dark me-2" style="font-size: 13px;"><span class="badge bg-primary rounded-pill me-1">{{ $rows->total() }}</span> Pelanggan Rumahan</span>
             </div>
             <div class="col-6 col-lg-auto flex-grow-1">
                 <select name="router_id" class="form-select form-select-sm shadow-none w-100" style="border-radius: 8px;" onchange="this.form.submit()">
@@ -160,7 +160,7 @@
             <tbody>
             @forelse ($rows as $r)
                 @php $c = $r->c; @endphp
-                <tr @if ($c->status === 'isolated') style="background-color: var(--red-pale);" @endif>
+                <tr @include('customers._data', ['c' => $c]) @if ($c->status === 'isolated') style="background-color: var(--red-pale);" @endif>
                     <td>
                         @if ($c->status === 'isolated')<span class="sts-isolated">🔴 Isolir</span>
                         @elseif ($r->session)<span class="sts-active" title="PPPoE Dial Online ({{ $r->session->framedipaddress }})">🟢 Online</span>
@@ -174,7 +174,7 @@
                         <div class="text-muted" style="font-size:11px;"><i class="bi bi-router"></i> {{ $c->router?->name }}</div>
                         <div class="mt-1 d-flex align-items-center gap-1 flex-wrap">
                             <span class="badge bg-light text-secondary border font-mono" style="font-size:10px;" title="ID Login Portal Pelanggan"><i class="bi bi-person-lock text-primary me-1"></i>{{ $c->portal_username ?: $c->pppoe_username }}</span>
-                            <button type="button" class="btn btn-outline-secondary py-0 px-1 btn-quick-portal" style="font-size: 10px; line-height: 1.3;" @include('customers._data', ['c' => $c]) title="Lihat & Atur Password Portal"><i class="bi bi-eye-fill text-primary"></i></button>
+                            <button type="button" class="btn btn-outline-secondary py-0 px-1 btn-quick-portal" style="font-size: 10px; line-height: 1.3;" title="Lihat & Atur Password Portal"><i class="bi bi-eye-fill text-primary"></i></button>
                         </div>
                     </td>
                     <td>
@@ -191,7 +191,7 @@
                         </div>
                         <div class="mt-1 d-flex align-items-center justify-content-between pt-1 border-top border-light">
                             <div class="text-truncate" style="max-width: 130px;" title="Nama Wi-Fi: {{ $c->ont_wifi_ssid ?: '-' }}"><i class="bi bi-wifi text-primary"></i> <span class="fw-bold text-dark" style="font-size:11px;">{{ $c->ont_wifi_ssid ?: 'Belum diatur' }}</span></div>
-                            <button type="button" class="btn btn-outline-primary py-0 px-1 btn-quick-wifi" style="font-size: 10px; line-height: 1.3;" @include('customers._data', ['c' => $c]) title="Ganti Nama & Kode Wi-Fi (Push ONT)"><i class="bi bi-pencil-square"></i> Ubah</button>
+                            <button type="button" class="btn btn-outline-primary py-0 px-1 btn-quick-wifi" style="font-size: 10px; line-height: 1.3;" title="Ganti Nama & Kode Wi-Fi (Push ONT)"><i class="bi bi-pencil-square"></i> Ubah</button>
                         </div>
                     </td>
                     <td>
@@ -238,10 +238,10 @@
                     </td>
                     <td>
                         <div class="d-flex gap-1 flex-nowrap">
-                            @if ($c->phone)<button type="button" class="btn btn-sm btn-outline-success btn-icon btn-quick-wa" @include('customers._data', ['c' => $c]) title="Kirim WhatsApp Tagihan / Info"><i class="bi bi-whatsapp"></i></button>@endif
-                            <button type="button" class="btn btn-sm btn-outline-primary btn-icon btn-quick-wifi" @include('customers._data', ['c' => $c]) title="Ganti Nama & Kode Wi-Fi (Push ONT)"><i class="bi bi-wifi"></i></button>
-                            <button type="button" class="btn btn-sm btn-outline-dark btn-icon btn-quick-portal" @include('customers._data', ['c' => $c]) title="Lihat & Atur Password Portal Pelanggan"><i class="bi bi-person-lock"></i></button>
-                            <button type="button" class="btn btn-sm btn-outline-success btn-icon btn-quick-pay" @include('customers._data', ['c' => $c]) title="Catat Bayar Kasir"><i class="bi bi-cash-coin"></i></button>
+                            @if ($c->phone)<button type="button" class="btn btn-sm btn-outline-success btn-icon btn-quick-wa" title="Kirim WhatsApp Tagihan / Info"><i class="bi bi-whatsapp"></i></button>@endif
+                            <button type="button" class="btn btn-sm btn-outline-primary btn-icon btn-quick-wifi" title="Ganti Nama & Kode Wi-Fi (Push ONT)"><i class="bi bi-wifi"></i></button>
+                            <button type="button" class="btn btn-sm btn-outline-dark btn-icon btn-quick-portal" title="Lihat & Atur Password Portal Pelanggan"><i class="bi bi-person-lock"></i></button>
+                            <button type="button" class="btn btn-sm btn-outline-success btn-icon btn-quick-pay" title="Catat Bayar Kasir"><i class="bi bi-cash-coin"></i></button>
                             @if (in_array($c->status, ['active', 'isolated'], true))
                                 <form method="POST" action="{{ route('customers.status', $c) }}" class="d-inline" onsubmit="return confirm('Apakah Anda yakin ingin {{ $c->status === 'active' ? 'MENGISOLIR' : 'MEMBUKA ISOLIR' }} pelanggan {{ addslashes($c->full_name) }}?')">
                                     @csrf <input type="hidden" name="status" value="{{ $c->status === 'active' ? 'isolated' : 'active' }}">
@@ -282,7 +282,7 @@
                 $avatarBg = ['#2563EB', '#7C3AED', '#059669', '#D97706', '#DB2777', '#0891B2', '#4F46E5'][$c->id % 7];
                 $border = match (true) { $c->status === 'isolated' => 'border-danger', $r->late => 'border-warning', (bool) $r->session => 'border-success', (bool) $r->ontOnline => 'border-info', default => 'border-secondary' };
             @endphp
-            <div class="card border-0 shadow-sm rounded-4 overflow-hidden bg-white border-start border-4 {{ $border }}">
+            <div class="card border-0 shadow-sm rounded-4 overflow-hidden bg-white border-start border-4 {{ $border }}" @include('customers._data', ['c' => $c])>
                 <div class="p-3 pb-2 bg-white">
                     <div class="d-flex align-items-start justify-content-between gap-2">
                         <div class="d-flex align-items-center gap-2 min-w-0 flex-grow-1">
@@ -330,7 +330,7 @@
                                 @if ($r->ontOnline)<span class="badge bg-success-subtle text-success border border-success-subtle font-mono px-2 py-1" style="font-size: 10px;"><span class="online-dot me-1"></span>ONT Online</span>
                                 @elseif ($c->ont_sn)<span class="badge bg-secondary-subtle text-secondary border font-mono px-2 py-1" style="font-size: 10px;">ONT Offline</span>@endif
                             </div>
-                            <button type="button" class="btn btn-sm btn-primary py-1 px-2 btn-quick-wifi fw-semibold" style="font-size: 11px; border-radius: 6px;" @include('customers._data', ['c' => $c])><i class="bi bi-wifi me-1"></i>Ganti Wi-Fi</button>
+                            <button type="button" class="btn btn-sm btn-primary py-1 px-2 btn-quick-wifi fw-semibold" style="font-size: 11px; border-radius: 6px;"><i class="bi bi-wifi me-1"></i>Ganti Wi-Fi</button>
                         </div>
                         <div class="d-flex align-items-start justify-content-between flex-wrap gap-2">
                             <div class="min-w-0" style="flex: 1 1 150px;">
@@ -351,7 +351,7 @@
                             <i class="bi bi-shield-lock text-warning-emphasis"></i><span class="text-secondary fw-semibold" style="font-size: 11px;">Portal:</span>
                             <span class="badge bg-white text-dark border font-mono px-2 py-1" style="font-size: 11px;">{{ $c->portal_username ?: $c->pppoe_username }}</span>
                         </div>
-                        <button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-2 btn-quick-portal fw-semibold" style="font-size: 11px; border-radius: 6px;" @include('customers._data', ['c' => $c])><i class="bi bi-pencil-square me-1"></i>Atur</button>
+                        <button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-2 btn-quick-portal fw-semibold" style="font-size: 11px; border-radius: 6px;"><i class="bi bi-pencil-square me-1"></i>Atur</button>
                     </div>
 
                     <div class="rounded-3 p-2 mb-2 customer-usage-box">
@@ -397,12 +397,12 @@
                     <div class="pt-2 border-top">
                         <div class="d-grid gap-2 mb-2" style="grid-template-columns: 1fr 1fr 1fr;">
                             @if ($c->phone)
-                                <button type="button" class="btn btn-sm btn-outline-success fw-semibold btn-quick-wa d-flex align-items-center justify-content-center gap-1 py-2" @include('customers._data', ['c' => $c])><i class="bi bi-whatsapp"></i> <span>WA</span></button>
+                                <button type="button" class="btn btn-sm btn-outline-success fw-semibold btn-quick-wa d-flex align-items-center justify-content-center gap-1 py-2"><i class="bi bi-whatsapp"></i> <span>WA</span></button>
                             @else
                                 <button type="button" class="btn btn-sm btn-light text-muted border d-flex align-items-center justify-content-center gap-1 py-2" disabled><i class="bi bi-whatsapp"></i> <span>No WA</span></button>
                             @endif
-                            <button type="button" class="btn btn-sm btn-outline-primary fw-semibold btn-quick-pay d-flex align-items-center justify-content-center gap-1 py-2" @include('customers._data', ['c' => $c])><i class="bi bi-cash-coin"></i> <span>Bayar</span></button>
-                            <button type="button" class="btn btn-sm btn-outline-dark fw-semibold btn-quick-portal d-flex align-items-center justify-content-center gap-1 py-2" @include('customers._data', ['c' => $c])><i class="bi bi-person-lock"></i> <span>Portal</span></button>
+                            <button type="button" class="btn btn-sm btn-outline-primary fw-semibold btn-quick-pay d-flex align-items-center justify-content-center gap-1 py-2"><i class="bi bi-cash-coin"></i> <span>Bayar</span></button>
+                            <button type="button" class="btn btn-sm btn-outline-dark fw-semibold btn-quick-portal d-flex align-items-center justify-content-center gap-1 py-2"><i class="bi bi-person-lock"></i> <span>Portal</span></button>
                         </div>
                         <div class="d-flex align-items-center gap-2">
                             @if (in_array($c->status, ['active', 'isolated'], true))
@@ -429,7 +429,8 @@
         </div>
         @endif
     </div>
+    @if ($rows->hasPages())<div class="p-3 border-top">{{ $rows->links('pagination::bootstrap-5') }}</div>@endif
 </div>
 
-@include('customers._modals', ['customerOptions' => $rows->pluck('c')])
+@include('customers._modals')
 @endsection

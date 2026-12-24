@@ -11,6 +11,7 @@ use App\Services\Audit\AuditLogger;
 use App\Services\Mikrotik\MikrotikConnection;
 use App\Services\Mikrotik\MikrotikConnector;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -32,6 +33,9 @@ class VoucherService
         'mix1' => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789',
         'mix2' => 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789',
     ];
+
+    /** @var array<int, array{router: Router, users: list<string>}> voucher yang sesinya akan diputus setelah halaman terkirim */
+    private array $toKick = [];
 
     public function __construct(private readonly MikrotikConnector $mikrotik, private readonly AuditLogger $audit) {}
 
@@ -131,8 +135,18 @@ class VoucherService
     /** Voucher yang baru pertama kali login -> aktif, mulai masa berlaku, catat penjualan. */
     public function activateUsed(): int
     {
+        // Cukup voucher dengan sesi baru (mulai / diterima dari cabang sehari terakhir); mencocokkan semua voucher
+        // yang belum dipakai ke radacct sangat berat. Pemeriksaan penuh tiap 6 jam untuk sesi yang terlewat.
+        $since = now()->subDay();
+        $recent = Cache::add('snet.vouchers.full_check', true, now()->addHours(6)) ? null
+            : DB::table('radacct')->where('acctstarttime', '>=', $since)->union(DB::table('radacct')->where('synced_at', '>=', $since)->select('username'))
+                ->select('username')->pluck('username');
+
         $rows = DB::table('vouchers as v')->join('radacct as ra', 'ra.username', '=', 'v.username')
-            ->where('v.status', 'unused')->groupBy('v.id')->selectRaw('v.id, min(ra.acctstarttime) as started')->get();
+            ->where('v.status', 'unused')->when($recent, fn ($q) => $q->whereIn('v.username', $recent))
+            // Voucher yang dipulihkan (updated_at > created_at): sesi sebelum dipulihkan tidak dihitung sebagai pemakaian.
+            ->where(fn ($q) => $q->whereNull('v.updated_at')->orWhereColumn('v.updated_at', '<=', 'v.created_at')->orWhereColumn('ra.acctstarttime', '>=', 'v.updated_at'))
+            ->groupBy('v.id')->selectRaw('v.id, min(ra.acctstarttime) as started')->get();
 
         foreach ($rows as $row) {
             DB::transaction(function () use ($row) {
@@ -161,16 +175,28 @@ class VoucherService
     {
         $activated = $this->activateUsed();
 
-        foreach (Voucher::with('profile')->where('status', 'active')->whereHas('profile', fn ($q) => $q->where('duration_value', '>', 0))->cursor() as $v) {
-            $limit = self::seconds((int) $v->profile->duration_value, $v->profile->duration_unit);
-            $used = (int) DB::table('radacct')->where('username', $v->username)->sum('acctsessiontime');
-            $remaining = $limit - $used;
-            if ($remaining <= 0) {
-                $v->update(['expired_at' => now()]);
-            } else {
-                DB::table('radreply')->where('username', $v->username)->where('attribute', 'Session-Timeout')->update(['value' => (string) $remaining]);
+        Voucher::with('profile')->where('status', 'active')->whereHas('profile', fn ($q) => $q->where('duration_value', '>', 0))->chunkById(500, function ($batch) {
+            $names = $batch->pluck('username');
+            $usage = DB::table('radacct')->whereIn('username', $names)->groupBy('username')
+                ->selectRaw('username, sum(acctsessiontime) as secs, min(acctstarttime) as first')->get()
+                ->keyBy(fn ($u) => strtolower($u->username)); // pembeli boleh mengetik kode dengan huruf besar/kecil berbeda
+            $timeouts = DB::table('radreply')->whereIn('username', $names)->where('attribute', 'Session-Timeout')->pluck('value', 'username');
+            foreach ($batch as $v) {
+                $u = $usage[strtolower($v->username)] ?? null;
+                $used = (int) ($u->secs ?? 0);
+                // Voucher yang pernah dipulihkan: pemakaian sebelum dipulihkan tidak ikut dihitung.
+                $since = $v->used_at?->copy()->subMinutes(10);
+                if ($used > 0 && $since && $since->gt($u->first)) {
+                    $used = (int) DB::table('radacct')->where('username', $v->username)->where('acctstarttime', '>=', $since)->sum('acctsessiontime');
+                }
+                $remaining = self::seconds((int) $v->profile->duration_value, $v->profile->duration_unit) - $used;
+                if ($remaining <= 0) {
+                    $v->update(['expired_at' => now()]);
+                } elseif (isset($timeouts[$v->username]) && $timeouts[$v->username] !== (string) $remaining) {
+                    DB::table('radreply')->where('username', $v->username)->where('attribute', 'Session-Timeout')->update(['value' => (string) $remaining]);
+                }
             }
-        }
+        });
 
         $expired = 0;
         foreach (Voucher::where('status', 'active')->whereNotNull('expired_at')->where('expired_at', '<=', now())->cursor() as $v) {
@@ -194,11 +220,25 @@ class VoucherService
 
         // Kick dijalankan setelah halaman terkirim: router lambat / tak terjangkau (mis. VPS lewat WireGuard) tidak membuat hapus voucher menggantung.
         if ($router = $voucher->router ?? Router::where('status', 'active')->first()) {
-            defer(fn () => rescue(fn () => $this->mikrotik->with($router, function (MikrotikConnection $api) use ($voucher) {
-                foreach ($api->comm('/ip/hotspot/active/print', ['?user' => $voucher->username]) as $s) {
-                    $api->comm('/ip/hotspot/active/remove', ['.id' => $s['.id']]);
+            $this->toKick[$router->id] ??= ['router' => $router, 'users' => []];
+            $this->toKick[$router->id]['users'][] = $voucher->username;
+            defer(fn () => $this->kickRetired(), 'snet.kick-vouchers')->always();
+        }
+    }
+
+    /** Putus sesi semua voucher yang baru dihapus: satu koneksi per router, bukan satu per voucher. */
+    private function kickRetired(): void
+    {
+        [$pending, $this->toKick] = [$this->toKick, []];
+        foreach ($pending as ['router' => $router, 'users' => $users]) {
+            rescue(fn () => $this->mikrotik->with($router, function (MikrotikConnection $api) use ($users) {
+                $users = array_flip(array_map(strtolower(...), $users));
+                foreach ($api->comm('/ip/hotspot/active/print', ['.proplist' => '.id,user']) as $s) {
+                    if (isset($users[strtolower($s['user'] ?? '')])) {
+                        $api->comm('/ip/hotspot/active/remove', ['.id' => $s['.id']]);
+                    }
                 }
-            }), report: false));
+            }), report: false);
         }
     }
 }

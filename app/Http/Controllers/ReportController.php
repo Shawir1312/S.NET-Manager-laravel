@@ -23,8 +23,9 @@ class ReportController extends Controller
     /** @return array{0: CarbonImmutable, 1: CarbonImmutable} */
     private function range(Request $request): array
     {
-        $from = CarbonImmutable::parse($request->query('from', now()->startOfMonth()->toDateString()))->startOfDay();
-        $to = CarbonImmutable::parse($request->query('to', now()->toDateString()))->endOfDay();
+        $date = fn (string $key, CarbonImmutable $default) => rescue(fn () => CarbonImmutable::parse($request->query($key) ?: $default), $default, report: false);
+        $from = $date('from', CarbonImmutable::now()->startOfMonth())->startOfDay();
+        $to = $date('to', CarbonImmutable::now())->endOfDay();
 
         return [$from, $to];
     }
@@ -106,7 +107,7 @@ class ReportController extends Controller
     private function usagePeriod(Request $request): array
     {
         $mode = $request->query('mode', $request->has('from') && ! $request->has('month') ? 'range' : 'month') === 'range' ? 'range' : 'month';
-        $month = preg_match('/^\d{4}-\d{2}$/', (string) $request->query('month')) ? (string) $request->query('month') : now()->format('Y-m');
+        $month = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', (string) $request->query('month')) ? (string) $request->query('month') : now()->format('Y-m');
         $first = CarbonImmutable::parse("{$month}-01");
         [$from, $to] = $mode === 'month' ? [$first, $first->endOfMonth()] : $this->range($request);
 
@@ -135,30 +136,42 @@ class ReportController extends Controller
         $routerByIp = $routers->flatMap(fn ($r) => array_fill_keys(array_filter([$r->ip_address, explode('/', (string) $r->nas_ip)[0]]), $r->name));
 
         // Durasi di-clamp ke periode terpilih (dihitung di PHP agar portabel MySQL/SQLite).
-        $sessions = $this->usageQuery($period, $routerId)->get(['ra.username', 'ra.nasipaddress', 'ra.acctstarttime', 'ra.acctstoptime', 'ra.acctinputoctets', 'ra.acctoutputoctets']);
-        $clamp = fn ($s) => max(0, min($s->acctstoptime ? strtotime($s->acctstoptime) : time(), $period['to']->getTimestamp()) - max(strtotime((string) $s->acctstarttime), $period['from']->getTimestamp()));
-        $customers = DB::table('pppoe_customers')->whereIn('pppoe_username', $sessions->pluck('username')->unique())->get(['pppoe_username', 'full_name', 'profile', 'status'])->keyBy('pppoe_username');
+        // Dijumlahkan sambil dibaca baris demi baris: ratusan ribu sesi per bulan tidak muat di memori PHP bila diambil sekaligus.
+        $total = ['sessions' => 0, 'total_secs' => 0, 'dl' => 0, 'ul' => 0];
+        $users = $daily = [];
+        [$fromTs, $toTs] = [$period['from']->getTimestamp(), $period['to']->getTimestamp()];
+        foreach ($this->usageQuery($period, $routerId)->select(['ra.username', 'ra.nasipaddress', 'ra.acctstarttime', 'ra.acctstoptime', 'ra.acctinputoctets', 'ra.acctoutputoctets'])->cursor() as $s) {
+            $row = ['sessions' => 1, 'total_secs' => max(0, min($s->acctstoptime ? strtotime($s->acctstoptime) : time(), $toTs) - max(strtotime((string) $s->acctstarttime), $fromTs)),
+                'dl' => (int) $s->acctoutputoctets, 'ul' => (int) $s->acctinputoctets];
+            $day = substr((string) $s->acctstarttime, 0, 10);
+            $users[$s->username."\0".$s->nasipaddress] ??= ['username' => $s->username, 'nasipaddress' => $s->nasipaddress, 'sessions' => 0, 'total_secs' => 0, 'dl' => 0, 'ul' => 0];
+            $daily[$day] ??= ['dl' => 0, 'ul' => 0];
+            foreach ($row as $k => $v) {
+                $total[$k] += $v;
+                $users[$s->username."\0".$s->nasipaddress][$k] += $v;
+            }
+            $daily[$day]['dl'] += $row['dl'];
+            $daily[$day]['ul'] += $row['ul'];
+        }
+        $totalUsers = count(array_unique(array_column($users, 'username')));
+        $top = collect($users)->sortByDesc(fn ($u) => $u['dl'] + $u['ul'])->take(250)->values();
+        $customers = DB::table('pppoe_customers')->whereIn('pppoe_username', $top->pluck('username'))->get(['pppoe_username', 'full_name', 'profile', 'status'])->keyBy('pppoe_username');
+        $top = $top->map(function ($u) use ($routerByIp, $customers) {
+            $c = $customers[$u['username']] ?? null;
 
-        $top = $sessions->groupBy(fn ($s) => $s->username."\0".$s->nasipaddress)->map(function ($g) use ($clamp, $routerByIp, $customers) {
-            $f = $g->first();
-            $c = $customers[$f->username] ?? null;
-
-            return ['username' => $f->username, 'nasipaddress' => $f->nasipaddress, 'router_name' => $routerByIp[$f->nasipaddress] ?? $f->nasipaddress,
-                'sessions' => $g->count(), 'total_secs' => $g->sum($clamp), 'dl' => $g->sum('acctoutputoctets'), 'ul' => $g->sum('acctinputoctets'),
-                'total' => $g->sum('acctoutputoctets') + $g->sum('acctinputoctets'),
+            return $u + ['router_name' => $routerByIp[$u['nasipaddress']] ?? $u['nasipaddress'], 'total' => $u['dl'] + $u['ul'],
                 'customer_name' => $c?->full_name, 'customer_profile' => $c?->profile, 'customer_status' => $c?->status];
-        })->sortByDesc('total')->take(250)->values()->all();
+        })->all();
 
         $chart = ['labels' => [], 'dl' => [], 'ul' => [], 'total' => []];
         if ($period['mode'] === 'month') {
-            $daily = $sessions->groupBy(fn ($s) => substr((string) $s->acctstarttime, 0, 10));
             $gb = fn ($b) => round($b / 1073741824, 2);
             for ($d = 1; $d <= $period['first']->daysInMonth; $d++) {
-                $day = $daily[$period['first']->day($d)->toDateString()] ?? collect();
+                $day = $daily[$period['first']->day($d)->toDateString()] ?? ['dl' => 0, 'ul' => 0];
                 $chart['labels'][] = sprintf('%02d %s', $d, mb_substr(self::MONTHS_ID[$period['first']->month], 0, 3));
-                $chart['dl'][] = $gb($day->sum('acctoutputoctets'));
-                $chart['ul'][] = $gb($day->sum('acctinputoctets'));
-                $chart['total'][] = $gb($day->sum('acctoutputoctets') + $day->sum('acctinputoctets'));
+                $chart['dl'][] = $gb($day['dl']);
+                $chart['ul'][] = $gb($day['ul']);
+                $chart['total'][] = $gb($day['dl'] + $day['ul']);
             }
         }
 
@@ -174,9 +187,8 @@ class ReportController extends Controller
             'all_routers' => $routers->map->only(['id', 'name'])->all(), 'month_options' => $monthOptions,
             'prev_month' => $period['first']->subMonth()->format('Y-m'), 'next_month' => $period['first']->addMonth()->format('Y-m'),
             'selected_month_label' => $monthOptions[$period['filter_month']] ?? self::MONTHS_ID[$period['first']->month].' '.$period['first']->year,
-            'summary' => ['sessions' => $sessions->count(), 'total_users' => $sessions->pluck('username')->unique()->count(), 'total_secs' => $sessions->sum($clamp),
-                'total_dl' => $sessions->sum('acctoutputoctets'), 'total_ul' => $sessions->sum('acctinputoctets'),
-                'total_bytes' => $sessions->sum('acctoutputoctets') + $sessions->sum('acctinputoctets')],
+            'summary' => ['sessions' => $total['sessions'], 'total_users' => $totalUsers, 'total_secs' => $total['total_secs'],
+                'total_dl' => $total['dl'], 'total_ul' => $total['ul'], 'total_bytes' => $total['dl'] + $total['ul']],
             'top_users' => $top, 'max_user_bytes' => max(1, (float) ($top[0]['total'] ?? 0)),
             'chart_labels' => $chart['labels'], 'chart_dl' => $chart['dl'], 'chart_ul' => $chart['ul'], 'chart_total' => $chart['total'],
         ]);

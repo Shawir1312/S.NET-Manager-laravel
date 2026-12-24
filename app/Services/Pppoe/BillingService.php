@@ -125,12 +125,14 @@ class BillingService
             $this->reactivate($customer);
         }
         if ($sendWa && $customer->phone !== '') {
-            $this->wa->sendTemplate('payment_success', $customer->phone, $customer->toArray() + [
+            $data = $customer->toArray() + [
                 'amount' => $payment->amount, 'month_name' => self::MONTHS[$payment->period_month].' '.$payment->period_year,
                 'no_invoice' => $payment->midtrans_order_id, 'payment_method' => $payment->payment_method, 'collector_name' => $collector,
                 'link_receipt' => route('receipt.show', ['payment' => $payment->id, 'signature' => self::receiptSignature($payment)]),
-                'waktu_bayar' => $payment->paid_at?->format('d M Y, H:i').' WIB',
-            ], $customer->id);
+                'waktu_bayar' => $payment->paid_at?->format('d M Y, H:i T'),
+            ];
+            // Setelah halaman terkirim: gateway WA yang lambat tidak menahan kasir, portal, atau webhook pembayaran.
+            defer(fn () => rescue(fn () => $this->wa->sendTemplate('payment_success', $customer->phone, $data, $customer->id)))->always();
         }
     }
 
@@ -185,7 +187,7 @@ class BillingService
     }
 
     /**
-     * Pengingat WA H-3, H-1 dan hari H jatuh tempo bulan berjalan.
+     * Pengingat WA H-3, H-1 dan hari H jatuh tempo terdekat (bisa bulan depan, mis. jatuh tempo tgl 1).
      *
      * @return array{reminder_h3: int, reminder_h1: int, reminder_h0: int}
      */
@@ -200,11 +202,15 @@ class BillingService
             ->chunkById(200, function ($batch) use ($today, &$sent) {
                 foreach ($batch as $c) {
                     $due = self::dueDate($c, $today->month, $today->year);
+                    if ($due->lt($today)) {
+                        $next = $today->addMonthNoOverflow();
+                        $due = self::dueDate($c, $next->month, $next->year);
+                    }
                     $code = match ((int) $today->diffInDays($due, false)) {
                         3 => 'reminder_h3', 1 => 'reminder_h1', 0 => 'reminder_h0', default => null,
                     };
-                    if ($code && ! $this->isPaid($c, $today->month, $today->year)) {
-                        $res = $this->wa->sendTemplate($code, $c->phone, $c->toArray() + ['month_name' => self::MONTHS[$today->month].' '.$today->year, 'due_date' => $due->format('d M Y')], $c->id);
+                    if ($code && ! $this->isPaid($c, $due->month, $due->year)) {
+                        $res = $this->wa->sendTemplate($code, $c->phone, $c->toArray() + ['month_name' => self::MONTHS[$due->month].' '.$due->year, 'due_date' => $due->format('d M Y')], $c->id);
                         $sent[$code] += (int) ($res['success'] ?? false);
                     }
                 }

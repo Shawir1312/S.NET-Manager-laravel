@@ -55,6 +55,9 @@ class RouterTest extends TestCase
         $this->actingAs($admin)->getJson("/routers/{$router->id}/status")->assertOk()->assertJson(['state' => 'offline', 'online' => false]);
         $fake->offline = false;
         $fake->active = ['budi@snet'];
+        $this->assertTrue($router->fresh()->knownOffline());
+        $this->assertFalse($router->fresh()->setAttribute('last_checked_at', now()->subMinutes(3))->knownOffline(), 'pengecekan lama tidak dipercaya');
+        $this->travel(10)->seconds(); // hasil cek dipakai bersama 8 detik
         $this->actingAs(User::factory()->teknisi()->create())->getJson("/routers/{$router->id}/status")->assertOk()->assertJson(['state' => 'online', 'users' => 1]);
         $this->artisan('snet:routers-check')->expectsOutput('Router online: 1/1');
         $this->assertSame('online', $router->fresh()->connectionState());

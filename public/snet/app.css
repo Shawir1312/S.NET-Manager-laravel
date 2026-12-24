@@ -4,7 +4,6 @@
    Font: Inter (Google Fonts)
    ================================================================ */
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
 
 :root {
   --blue:         #1565C0;
@@ -997,8 +996,6 @@ table.dataTable thead th { background: var(--gray-50) !important; }
   position: fixed;
   inset: 0;
   background: rgba(15, 23, 42, 0.28);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1016,8 +1013,6 @@ table.dataTable thead th { background: var(--gray-50) !important; }
 
 .loader-card {
   background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
   border: 1px solid rgba(255, 255, 255, 0.9);
   border-radius: 22px;
   padding: 26px 36px;

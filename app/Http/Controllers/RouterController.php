@@ -13,6 +13,7 @@ use App\Services\Radius\RadiusSync;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
@@ -104,7 +105,8 @@ class RouterController extends Controller
         if (! $router->isActive()) {
             return response()->json(['state' => 'disabled', 'online' => false, 'users' => null, 'message' => 'Router dinonaktifkan di setelan']);
         }
-        $r = $health->probe($router);
+        // Banyak tab / petugas membuka dashboard bersamaan: cukup satu pengecekan ke MikroTik per 8 detik.
+        $r = Cache::remember("snet.router.{$router->id}.status", 8, fn () => $health->probe($router));
 
         return response()->json($r + [
             'state' => $r['online'] ? 'online' : 'offline',

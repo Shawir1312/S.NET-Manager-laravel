@@ -17,7 +17,7 @@ class RouterHealth
         try {
             [$identity, $users] = $this->mikrotik->with($router, fn (MikrotikConnection $api) => [
                 $api->comm('/system/identity/print')[0]['name'] ?? '?',
-                count($api->comm('/ppp/active/print')) + count($api->comm('/ip/hotspot/active/print')),
+                count($api->comm('/ppp/active/print', ['.proplist' => '.id'])) + count($api->comm('/ip/hotspot/active/print', ['.proplist' => '.id'])),
             ]);
             $this->record($router, ['is_online' => true, 'last_checked_at' => now(), 'last_seen' => now(), 'last_error' => null]);
 
