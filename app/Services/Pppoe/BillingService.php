@@ -6,8 +6,6 @@ use App\Models\PppoeCustomer;
 use App\Models\PppoePayment;
 use App\Models\User;
 use App\Services\Audit\AuditLogger;
-use App\Services\GenieACS\GenieACSService;
-use App\Services\Provisioning\ProvisioningService;
 use App\Services\Settings\SnetSettings;
 use App\Services\WhatsApp\WhatsAppGateway;
 use Carbon\CarbonImmutable;
@@ -146,11 +144,7 @@ class BillingService
     public function reactivate(PppoeCustomer $customer): void
     {
         $this->customers->setStatus($customer, 'active');
-
-        $device = $customer->ontDevice();
-        if ($device && ProvisioningService::isProduction()) {
-            rescue(fn () => GenieACSService::forDevice($device)->createTask($device->genieacs_id, ['name' => 'reboot']), report: false);
-        }
+        $this->customers->restartOnt($customer);
     }
 
     /**

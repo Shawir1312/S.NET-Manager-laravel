@@ -7,10 +7,12 @@ use App\Models\PppoeCustomer;
 use App\Models\Router;
 use App\Models\User;
 use App\Services\Audit\AuditLogger;
+use App\Services\GenieACS\GenieACSService;
 use App\Services\Mikrotik\MikrotikConnection;
 use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Mikrotik\MikrotikException;
 use App\Services\Provisioning\ProvisioningException;
+use App\Services\Provisioning\ProvisioningService;
 use App\Services\Radius\RadiusSync;
 use App\Services\Settings\SnetSettings;
 use App\Services\WhatsApp\WhatsAppGateway;
@@ -143,6 +145,10 @@ class CustomerService
 
         $notes = ["Pelanggan {$customer->full_name} diperbarui."];
         $job = $this->maybePushOnt($customer, $by, $password ?? $this->radius->passwordOf($customer->pppoe_username), $options, $notes);
+        // Push ONT yang sedang berjalan tidak boleh terpotong restart.
+        if ($job === null && $oldStatus !== 'isolated' && $customer->status === 'isolated') {
+            $this->restartOnt($customer);
+        }
 
         return ['customer' => $customer, 'notes' => $notes, 'job' => $job];
     }
@@ -205,6 +211,7 @@ class CustomerService
     /** Ubah status (active/isolated/suspended) tanpa form lengkap, mis. isolir otomatis & bayar lunas. */
     public function setStatus(PppoeCustomer $customer, string $status, string $reason = ''): bool
     {
+        $newlyIsolated = $status === 'isolated' && $customer->status !== 'isolated';
         $customer->forceFill([
             'status' => $status,
             'isolated_at' => $status === 'isolated' ? now() : null,
@@ -221,7 +228,24 @@ class CustomerService
 
         $this->audit->log('pppoe.status_changed', $customer, ['status' => $status, 'reason' => $reason, 'mikrotik' => $mikrotikOk]);
 
+        // MikroTik gagal = secret masih paket normal, restart hanya memutus internet tanpa memindah ke isolir.
+        if ($newlyIsolated && $mikrotikOk) {
+            $this->restartOnt($customer);
+        }
+
         return (bool) $mikrotikOk;
+    }
+
+    /** Restart ONT pelanggan (hanya mode produksi) agar langsung menyambung dengan profil baru. Gagal = diabaikan, sesi PPPoE sudah diputus. */
+    public function restartOnt(PppoeCustomer $customer): void
+    {
+        if ($customer->ont_sn === '' || ! ProvisioningService::isProduction()) {
+            return;
+        }
+        rescue(function () use ($customer) {
+            $device = $customer->ontDevice() ?? $this->ont->findDevice($customer);
+            GenieACSService::forDevice($device)->createTask($device->genieacs_id, ['name' => 'reboot']);
+        }, report: false);
     }
 
     /** @return array<string, mixed> */

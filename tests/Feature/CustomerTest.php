@@ -9,7 +9,9 @@ use App\Models\PppoeCustomer;
 use App\Models\Router;
 use App\Models\User;
 use App\Services\Mikrotik\MikrotikConnector;
+use App\Services\Mikrotik\MikrotikException;
 use App\Services\Pppoe\CustomerOntProvisioner;
+use App\Services\Pppoe\CustomerService;
 use Database\Seeders\OntModelSeeder;
 use Database\Seeders\TemplateSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -259,6 +261,52 @@ class CustomerTest extends TestCase
         $this->actingAs($this->operator)->post("/customers/{$c->id}/status", ['status' => 'active'])->assertRedirect();
         $this->assertSame('10Mbps', $this->mikrotik->secrets[$c->pppoe_username]['profile']);
         $this->assertNull($c->fresh()->isolated_at);
+    }
+
+    /** @return list<string> */
+    private function taskNames(StatefulGenieAcs $acs): array
+    {
+        return array_column($acs->tasks, 'name');
+    }
+
+    public function test_isolating_restarts_the_modem_once(): void
+    {
+        $acs = $this->wifiModem('WPA2');
+        $c = PppoeCustomer::factory()->for($this->router)->create(['ont_sn' => 'FHTT9D34CF80']);
+
+        $isolate = fn () => $this->actingAs($this->operator)->post("/customers/{$c->id}/status", ['status' => 'isolated'])->assertRedirect();
+        $isolate();
+        $this->assertSame(['reboot'], $this->taskNames($acs));
+
+        $isolate();
+        $this->assertSame(['reboot'], $this->taskNames($acs), 'sudah terisolir: tidak direstart lagi');
+    }
+
+    public function test_isolating_from_the_edit_form_restarts_the_modem(): void
+    {
+        $acs = $this->wifiModem('WPA2');
+        $c = PppoeCustomer::factory()->for($this->router)->create(['ont_sn' => 'FHTT9D34CF80']);
+
+        $this->actingAs($this->operator)->put("/customers/{$c->id}", $this->form(['pppoe_username' => $c->pppoe_username, 'status' => 'isolated']))->assertSessionHasNoErrors();
+
+        $this->assertSame('isolated', $c->fresh()->status);
+        $this->assertSame(['reboot'], $this->taskNames($acs));
+    }
+
+    public function test_modem_is_not_restarted_in_simulation_or_when_mikrotik_is_unreachable(): void
+    {
+        $acs = $this->wifiModem('WPA2');
+        $c = PppoeCustomer::factory()->for($this->router)->create(['ont_sn' => 'FHTT9D34CF80']);
+
+        config(['ontconfig.provisioning_mode' => 'simulation']);
+        app(CustomerService::class)->setStatus($c, 'isolated');
+
+        config(['ontconfig.provisioning_mode' => 'production']);
+        app(CustomerService::class)->setStatus($c, 'active');
+        $this->mock(MikrotikConnector::class, fn ($m) => $m->shouldReceive('with')->andThrow(new MikrotikException('putus')));
+        $this->assertFalse(app(CustomerService::class)->setStatus($c, 'isolated'));
+
+        $this->assertSame([], $this->taskNames($acs));
     }
 
     public function test_rename_moves_secret_and_radius_rows(): void
