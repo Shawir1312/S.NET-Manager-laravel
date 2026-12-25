@@ -16,6 +16,7 @@ use App\Services\Ai\WhatsAppAssistant;
 use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\ONT\OntClientService;
 use App\Services\ONT\OntLookupService;
+use App\Services\ONT\OntSpeedTest;
 use App\Services\Pppoe\OntWifiService;
 use App\Services\Settings\SnetSettings;
 use App\Services\WhatsApp\WaServiceClient;
@@ -283,6 +284,29 @@ class WhatsAppAssistantCustomerTest extends TestCase
         Cache::flush();
         $this->assertStringContainsString('belum mendukung', $call(['kode' => '5566'], $own));
         $this->assertSame([], $tools->proposals);
+    }
+
+    public function test_assistant_runs_the_speed_test_on_the_customers_own_modem(): void
+    {
+        $device = OntDevice::create(['genieacs_id' => 'X-1', 'serial_number' => 'FHTT11112222']);
+        $this->mock(OntSpeedTest::class, fn ($m) => $m->shouldReceive('download')->once()->withArgs(fn ($d) => $d->is($device))->andReturn(19.4));
+        $this->fakeAi(['tes_kecepatan', ['id' => $this->budi->id]], 'Download 19,4 Mbps.');
+        $this->assertSame('Download 19,4 Mbps.', $this->say(self::CHAT, self::PHONE, 'cek kecepatan internet saya'));
+        $this->assertStringContainsString('19.4', json_encode($this->sentToAi()[1]['messages']));
+
+        $own = ['group' => self::CHAT, 'sender' => self::PHONE, 'scope' => 'self', 'customer_ids' => [$this->budi->id]];
+        $tools = app(AssistantTools::class);
+        $this->assertSame(19.4, $tools->call('tes_kecepatan', ['id' => $this->budi->id], $own)['download_mbps'], 'hasil baru saja dipakai ulang');
+        $this->assertArrayNotHasKey('download_mbps', $tools->call('tes_kecepatan', ['id' => $this->siti->id], $own));
+        $this->assertSame(['error' => 'Tidak diizinkan di chat ini.'], $tools->call('tes_kecepatan', ['id' => $this->budi->id], ['scope' => 'check'] + $own));
+
+        // Modem gagal mengukur: alasannya dan tautan cadangan diberikan, dan percobaan dibatasi.
+        Cache::flush();
+        $this->mock(OntSpeedTest::class, fn ($m) => $m->shouldReceive('download')->times(4)->andThrow(new \RuntimeException('Modem ini tidak mendukung.')));
+        for ($i = 0; $i < 4; $i++) {
+            $this->assertSame(['error' => 'Modem ini tidak mendukung.', 'tautan_tes_dari_hp' => route('speedtest')], $tools->call('tes_kecepatan', ['id' => $this->budi->id], $own));
+        }
+        $this->assertStringContainsString('4 kali', $tools->call('tes_kecepatan', ['id' => $this->budi->id], $own)['error']);
     }
 
     public function test_speedtest_page_is_public_and_linked_by_the_assistant(): void

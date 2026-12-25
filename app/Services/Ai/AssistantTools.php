@@ -17,6 +17,7 @@ use App\Services\Network\NetworkMapData;
 use App\Services\ONT\HotspotOntSetup;
 use App\Services\ONT\OntClientService;
 use App\Services\ONT\OntLookupService;
+use App\Services\ONT\OntSpeedTest;
 use App\Services\Payment\PaymentGatewayService;
 use App\Services\Pppoe\BillingService;
 use App\Services\Pppoe\CustomerLiveStatus;
@@ -28,6 +29,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * Alat yang boleh dipakai asisten AI WhatsApp. Semua baca-saja, kecuali usulan ganti WiFi yang
@@ -42,8 +44,11 @@ class AssistantTools
     private const SCOPED_TOOLS = [
         'check' => ['cari_pelanggan', 'status_pelanggan', 'perangkat_terhubung', 'pelanggan_putus', 'semua_ont'],
         'reseller' => ['cari_ont_reseller', 'semua_ont_reseller', 'perangkat_ont_reseller', 'cek_voucher'],
-        'self' => ['status_pelanggan', 'tagihan_dan_isolir', 'perangkat_terhubung', 'usul_blokir_perangkat', 'usul_ganti_wifi'],
+        'self' => ['status_pelanggan', 'tagihan_dan_isolir', 'perangkat_terhubung', 'tes_kecepatan', 'usul_blokir_perangkat', 'usul_ganti_wifi'],
     ];
+
+    private const SPEED_TEST = ['name' => 'tes_kecepatan', 'description' => 'Ukur kecepatan download internet satu pelanggan SEKARANG, dijalankan oleh modemnya sendiri (tanpa pengaruh WiFi). Butuh ±15-60 detik.',
+        'parameters' => ['type' => 'OBJECT', 'properties' => ['id' => ['type' => 'INTEGER', 'description' => 'id pelanggan']], 'required' => ['id']]];
 
     /** @var list<array{code: string, action: string, summary: string}> usulan yang dibuat pada percakapan ini */
     public array $proposals = [];
@@ -125,6 +130,7 @@ class AssistantTools
                 'parameters' => ['type' => 'OBJECT', 'properties' => ['id' => ['type' => 'INTEGER', 'description' => 'id pelanggan dari cari_pelanggan']], 'required' => ['id']]],
             ['name' => 'akhiri_alur', 'description' => 'Panggil bila pengguna membatalkan alur tambah pelanggan, atau alur sudah tidak perlu dilanjutkan.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
+            self::SPEED_TEST,
             ['name' => 'usul_ganti_wifi', 'description' => 'Buat USULAN ganti nama dan/atau password WiFi ONT pelanggan. Tidak langsung dijalankan: menghasilkan kode konfirmasi yang harus dibalas admin. Password minimal 8 karakter.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => [
                     'id' => ['type' => 'INTEGER', 'description' => 'id pelanggan'],
@@ -162,6 +168,7 @@ class AssistantTools
                 'parameters' => ['type' => 'OBJECT', 'properties' => ['id' => ['type' => 'INTEGER', 'description' => 'id ONT dari cari_ont_reseller / semua_ont_reseller']], 'required' => ['id']]],
             ['name' => 'cek_voucher', 'description' => 'Status voucher hotspot berdasarkan kode lengkap: belum dipakai, aktif (sisa waktu), atau habis.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => ['kode' => ['type' => 'STRING', 'description' => 'kode voucher PERSIS seperti ditulis pengguna; beberapa kode dipisah spasi']], 'required' => ['kode']]],
+            self::SPEED_TEST,
             ['name' => 'usul_blokir_perangkat', 'description' => 'Siapkan blokir (atau buka blokir) SATU perangkat di modem pelanggan. Belum dijalankan sampai pelanggan membalas YA. Kode perangkat diambil dari perangkat_terhubung.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => $id + ['kode' => ['type' => 'STRING', 'description' => 'kode 4 karakter perangkat dari perangkat_terhubung'], 'buka' => ['type' => 'BOOLEAN', 'description' => 'true = buka blokir']], 'required' => ['id', 'kode']]],
             ['name' => 'usul_ganti_wifi', 'description' => 'Siapkan ganti kode/password WiFi. Belum dijalankan sampai pelanggan membalas YA.',
@@ -200,6 +207,7 @@ class AssistantTools
                 'semua_ont_reseller' => $this->allResellerOnts(),
                 'perangkat_ont_reseller' => ($d = $this->resellerOnts()->firstWhere('id', $id)) ? $this->devicesOn($d, (string) self::ontName($d), withNames: false) : ['error' => 'ONT reseller tidak ditemukan.'],
                 'cek_voucher' => ['hasil' => app(VoucherCheckReply::class)->for('cek voucher '.($args['kode'] ?? ''), 'Kode voucher belum disebut.')],
+                'tes_kecepatan' => $this->speedTest($id, limited: true),
                 'usul_blokir_perangkat' => $this->proposeBlock($id, (string) ($args['kode'] ?? ''), ! filter_var($args['buka'] ?? false, FILTER_VALIDATE_BOOL), $ctx),
                 'usul_ganti_wifi' => $this->proposeWifi($id, $args['password_baru'] ?? null, null, $ctx),
             };
@@ -232,6 +240,7 @@ class AssistantTools
             'usul_setting_hotspot' => $this->proposeHotspot((string) ($args['sn_ont'] ?? ''), (string) ($args['nama'] ?? ''), $args['template_id'] ?? null, $ctx),
             'usul_push_ont_pelanggan' => $this->proposePush((int) ($args['id'] ?? 0), $ctx),
             'lihat_password_wifi' => $this->revealWifi((int) ($args['id'] ?? 0), (string) ($args['sn_ont'] ?? ''), $ctx),
+            'tes_kecepatan' => $this->speedTest((int) ($args['id'] ?? 0), limited: false),
             'usul_ganti_wifi' => $this->proposeWifi((int) ($args['id'] ?? 0), $args['password_baru'] ?? null, $args['nama_wifi_baru'] ?? null, $ctx),
             default => ['error' => "Alat {$name} tidak dikenal."],
         };
@@ -423,6 +432,31 @@ class AssistantTools
     private static function clientCode(string $mac): string
     {
         return substr(strtoupper((string) preg_replace('/[^0-9A-Fa-f]/', '', $mac)), -4);
+    }
+
+    /** @return array<string, mixed> */
+    private function speedTest(int $id, bool $limited): array
+    {
+        $c = PppoeCustomer::find($id);
+        $link = ['tautan_tes_dari_hp' => route('speedtest')];
+        if (! $device = $c?->ontDevice()) {
+            return ['error' => $c ? 'Modem belum terdaftar di sistem.' : "Pelanggan id {$id} tidak ditemukan."] + $link;
+        }
+        $key = "ai.speedtest.{$device->id}";
+        if (($mbps = Cache::get($key)) === null) {
+            // Tes memenuhi jalur internet pelanggan selama beberapa detik.
+            if ($limited && ! RateLimiter::attempt("{$key}.attempts", 4, fn () => true, 3600)) {
+                return ['error' => 'Tes kecepatan sudah 4 kali dalam satu jam. Coba lagi nanti.'] + $link;
+            }
+            try {
+                $mbps = app(OntSpeedTest::class)->download($device);
+            } catch (\RuntimeException $e) {
+                return ['error' => $e::class === \RuntimeException::class ? $e->getMessage() : 'Server modem sedang tidak bisa dihubungi.'] + $link;
+            }
+            Cache::put($key, $mbps, 120);
+        }
+
+        return ['nama' => $c->full_name, 'download_mbps' => $mbps, 'catatan' => 'Diukur langsung oleh modem, tanpa WiFi. Bila perangkat lain sedang memakai internet, hasilnya lebih rendah dari paket. Upload tidak diukur.'] + $link;
     }
 
     /** @return array<string, mixed> */

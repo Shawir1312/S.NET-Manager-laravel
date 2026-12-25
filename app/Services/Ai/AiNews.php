@@ -20,7 +20,8 @@ class AiNews
             ."Japri nomor ini dari nomor WhatsApp yang terdaftar, lalu tulis: *siapa saja yang terhubung di wifi saya?*\n"
             ."Sebutkan perangkat yang tidak Anda kenal, lalu balas *YA*. Bila modem Anda belum mendukung, AI akan memberi tahu.\n\n"
             ."⚡ *Cek kecepatan internet*\n"
-            ."Sambungkan HP ke WiFi rumah, buka tautan ini, lalu tekan Mulai:\n{speedtest}",
+            ."Japri nomor ini, lalu tulis: *cek kecepatan internet saya*. AI mengukur lewat modem Anda dan membalas hasilnya, atau memberi tautan tes bila modemnya belum mendukung.\n"
+            .'Mau tes kecepatan WiFi dari HP? Buka: {speedtest}',
     ];
 
     public function __construct(
