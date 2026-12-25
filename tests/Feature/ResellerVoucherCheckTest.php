@@ -164,6 +164,7 @@ class ResellerVoucherCheckTest extends TestCase
 
         $mikrotik->responses = [];
         $this->assertStringContainsString('tidak dipakai siapa pun', $this->say('/ai kick voucher SNET2222'));
+        $this->assertStringContainsString('tidak dipakai siapa pun', $this->say('Putuskan SNET2222'));
     }
 
     public function test_kick_is_not_claimed_when_the_router_is_unreachable(): void
@@ -179,6 +180,7 @@ class ResellerVoucherCheckTest extends TestCase
         $mikrotik = $this->voucherInUse();
         $this->assertNull($this->say('kick saja dia'));
         $this->assertNull($this->say('keluarkan motor dulu'));
+        $this->assertNull($this->say('putus lagi internetnya'));
         $this->assertNull($this->say('kick SNET2222', '120363000000000099@g.us'));
         $this->assertStringContainsString('tidak ditemukan', $this->say('kick SNET9999'));
         $this->voucher('SNET3333', ['status' => 'expired', 'expired_at' => now()->subDay()]);

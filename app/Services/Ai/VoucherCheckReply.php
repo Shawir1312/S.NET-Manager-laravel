@@ -8,7 +8,7 @@ use App\Services\Mikrotik\MikrotikException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
-/** Perintah "cek KODE" dan "keluarkan KODE" (atau "kick KODE") di grup reseller: dijawab langsung tanpa AI (cepat & tidak memakai kuota Groq). */
+/** Perintah "cek KODE" dan "keluarkan KODE" (atau "putuskan" / "kick") di grup reseller: dijawab langsung tanpa AI (cepat & tidak memakai kuota Groq). */
 class VoucherCheckReply
 {
     public const MAX_CODES = 10;
@@ -65,7 +65,7 @@ class VoucherCheckReply
      */
     public function kickRequest(string $text): ?array
     {
-        if (! preg_match('/^(?:keluarkan|keluarin|kick|kik)\s+((?:kode\s+)?(?:voucher|vocher|vcr|vc)\s+)?([A-Za-z0-9_\-]{2,64})(?=[\s.,!]|$)/iu', trim($text), $m)) {
+        if (! preg_match('/^(?:keluarkan|keluarin|putuskan|putusin|putus|kick|kik)\s+((?:kode\s+)?(?:voucher|vocher|vcr|vc)\s+)?([A-Za-z0-9_\-]{2,64})(?=[\s.,!]|$)/iu', trim($text), $m)) {
             return null;
         }
         $voucher = Voucher::with('profile')->where('username', $m[2])->where('status', '!=', 'deleted')->first();
