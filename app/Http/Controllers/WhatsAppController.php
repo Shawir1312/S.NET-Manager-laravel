@@ -41,7 +41,7 @@ class WhatsAppController extends Controller
             'total_logs' => $totalLogs,
             'total_pages' => max(1, (int) ceil($totalLogs / 20)),
             'unread_inbox' => WaInbox::where('is_read', false)->where('is_group', false)->count(),
-            'company_name' => $settings->get('pppoe', 'company_name', config('snet.name')),
+            'company_name' => $settings->get('pppoe', 'company_name', config('snet.company')),
             'company_phone' => $settings->get('pppoe', 'company_phone', ''),
         ]);
     }

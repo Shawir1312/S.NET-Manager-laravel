@@ -10,7 +10,7 @@
 <div class="receipt mx-auto my-4 px-3">
     <div class="card shadow-sm"><div class="card-body">
         <div class="text-center mb-3">
-            <div class="fw-bold fs-5">{{ $company['company_name'] ?? config('app.name') }}</div>
+            <div class="fw-bold fs-5">{{ $company['company_name'] ?? config('snet.company') }}</div>
             <div class="small text-body-secondary">{{ $company['company_address'] ?? '' }}</div>
         </div>
         <div class="text-center mb-3"><span class="badge text-bg-success fs-6">LUNAS</span></div>

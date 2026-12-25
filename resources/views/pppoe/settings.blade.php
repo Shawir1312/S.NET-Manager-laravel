@@ -90,7 +90,7 @@
             <div class="card h-100 shadow-sm border-0">
                 <div class="card-header bg-white py-3"><h5 class="card-title text-primary mb-0 fw-bold"><i class="bi bi-building me-2"></i>Kontak &amp; Identitas Layanan</h5></div>
                 <div class="card-body">
-                    <div class="mb-3"><label class="form-label fw-bold">Nama Layanan / Perusahaan</label><input type="text" class="form-control" name="company_name" value="{{ $v('company_name', 'S.NET Internet') }}" placeholder="S.NET Internet"></div>
+                    <div class="mb-3"><label class="form-label fw-bold">Nama Layanan / Perusahaan</label><input type="text" class="form-control" name="company_name" value="{{ $v('company_name', config('snet.company')) }}" placeholder="{{ config('snet.company') }}"></div>
                     <div class="mb-3"><label class="form-label fw-bold">Nomor WhatsApp / CS Bantuan</label><input type="text" class="form-control" name="company_phone" value="{{ $v('company_phone') }}" placeholder="081234567890">
                         <div class="form-text">Ditampilkan di kwitansi, invoice WhatsApp, dan portal isolir pelanggan.</div></div>
                     <div class="mb-3"><label class="form-label fw-bold">Alamat Kantor / Keterangan</label><textarea class="form-control" name="company_address" rows="3" placeholder="Alamat kantor layanan...">{{ $v('company_address') }}</textarea></div>

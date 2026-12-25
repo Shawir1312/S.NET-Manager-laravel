@@ -212,7 +212,7 @@
 @push('scripts')
 <script>
 const waTemplatesList = @json($waTemplates);
-const companyName = @json($settings['company_name'] ?? config('snet.name'));
+const companyName = @json($settings['company_name'] ?? config('snet.company'));
 const companyPhone = @json($settings['company_phone'] ?? '');
 const portalUrl = @json(route('portal.login'));
 const wifiUrl = @json(route('customers.wifi', ['customer' => '__ID__']));

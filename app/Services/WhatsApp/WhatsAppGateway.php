@@ -52,7 +52,7 @@ class WhatsAppGateway
     public function render(string $template, array $data): string
     {
         $money = fn ($v) => 'Rp '.number_format((float) $v, 0, ',', '.');
-        $company = $data['company_name'] ?? $this->settings->get('pppoe', 'company_name', config('app.name'));
+        $company = $data['company_name'] ?? $this->settings->get('pppoe', 'company_name', config('snet.company'));
         $map = [
             '{nama}' => $data['full_name'] ?? 'Pelanggan',
             '{username}' => $data['pppoe_username'] ?? '',
