@@ -4,6 +4,7 @@ namespace App\Services\ONT;
 
 use App\Enums\JobStatus;
 use App\Enums\Vendor;
+use App\Models\OntBlockedClient;
 use App\Models\OntDevice;
 use App\Services\GenieACS\GenieACSService;
 use App\Services\GenieACS\ParameterTree;
@@ -40,7 +41,7 @@ class OntClientService
             rescue(fn () => $this->refreshFirewall($acs, $device), report: false);
         }
 
-        return $this->list($acs->getDeviceDetails($device->genieacs_id));
+        return $this->record($device, $this->list($acs->getDeviceDetails($device->genieacs_id)));
     }
 
     /** @return array{can_block: bool, clients: list<array<string, mixed>>} */
@@ -87,7 +88,7 @@ class OntClientService
                 throw $e;
             }
 
-            return $this->list($tree);
+            return $this->record($device, $this->list($tree));
         });
     }
 
@@ -103,7 +104,7 @@ class OntClientService
                 throw new RuntimeException('Modem menerima perintah, tetapi blokirnya masih terpasang.');
             }
 
-            return $this->list($tree);
+            return $this->record($device, $this->list($tree));
         });
     }
 
@@ -134,6 +135,34 @@ class OntClientService
             'can_block' => $tree->has(self::FILTER),
             'clients' => collect($clients)->sortBy(fn ($c) => [$c['active'] === false ? 1 : 0, strtolower($c['name'] ?? '~'), $c['mac']])->values()->all(),
         ];
+    }
+
+    /**
+     * Samakan catatan blokir di database dengan isi modem, dan isi nama perangkat yang sudah hilang dari LAN Host.
+     *
+     * @param  array{can_block: bool, clients: list<array<string, mixed>>}  $result
+     * @return array{can_block: bool, clients: list<array<string, mixed>>}
+     */
+    private function record(OntDevice $device, array $result): array
+    {
+        if (! $result['can_block']) {
+            return $result;
+        }
+        $rows = OntBlockedClient::where('ont_device_id', $device->id)->get()->keyBy(fn ($r) => self::norm($r->mac));
+        $blocked = [];
+        foreach ($result['clients'] as $i => $client) {
+            if (! $client['blocked']) {
+                continue;
+            }
+            $blocked[] = $norm = self::norm($client['mac']);
+            $row = $rows[$norm] ?? null;
+            $name = $result['clients'][$i]['name'] = $client['name'] ?? $row?->name;
+            OntBlockedClient::updateOrCreate(['ont_device_id' => $device->id, 'mac' => $row->mac ?? $client['mac']], ['name' => $name === null ? null : mb_substr($name, 0, 100)]
+                + ($row && ! $row->unblocked_at ? [] : ['blocked_at' => now(), 'unblocked_at' => null]));
+        }
+        $rows->filter(fn ($r, $norm) => ! $r->unblocked_at && ! in_array((string) $norm, $blocked, true))->each->update(['unblocked_at' => now()]);
+
+        return $result;
     }
 
     /** Tersambung lewat apa: nama SSID, "LAN 2", atau minimal jenisnya. */

@@ -12,7 +12,6 @@ use App\Models\User;
 use App\Services\Audit\AuditLogger;
 use App\Services\GenieACS\GenieACSService;
 use App\Services\ONT\HotspotOntSetup;
-use App\Services\ONT\OntClientService;
 use App\Services\ONT\OntLookupService;
 use App\Services\Pppoe\BillingService;
 use App\Services\Pppoe\CustomerOntProvisioner;
@@ -44,6 +43,9 @@ class WhatsAppAssistant
 
     /** Pesan cek voucher per orang per jam di grup reseller. */
     private const VOUCHER_CHECKS_PER_HOUR = 60;
+
+    /** Setuju, boleh diikuti kata pelengkap ("ya blokir saja min"). Kata lain (mis. "ya tapi ...") tetap dibaca AI. */
+    private const YES = '/^(?:ya+h?|y|iya+h?|ok|oke+|okey|okay|yes|setuju|lanjut(?:kan)?|betul|benar|boleh|siap|gas)(?:[\s,.!]+(?:ya+h?|iya+h?|ok|oke|setuju|lanjut(?:kan)?|betul|benar|blokir|ganti|jalankan|semua(?:nya)?|saja|aja|sekarang|dong|deh|pak|bu|min|admin|kak|mas|mbak|bang))*[\s,.!👍🙏]*$/iu';
 
     /** Provider AI (hanya Groq): key (terenkripsi) & model di pengaturan pppoe. */
     public const PROVIDERS = [
@@ -251,14 +253,20 @@ class WhatsAppAssistant
                 return 'Maaf, nomor WhatsApp ini belum terdaftar sebagai pelanggan '.config('snet.name').'. Silakan hubungi admin untuk mendaftarkan nomor Anda.';
             }
             $code = Cache::get(self::selfPendingKey($groupJid));
-            if ($code && preg_match('/^(ya+|iya|ok|oke|yes|setuju)[\s.!]*$/iu', $command)) {
-                return $this->confirm($groupJid, $sender, $code);
+            if ($code && preg_match(self::YES, $command)) {
+                $reply = $this->confirm($groupJid, $sender, $code);
+                // Tanpa ini AI tidak tahu perubahannya sudah dijalankan, lalu menawarkan konfirmasi yang sama lagi.
+                $this->remember($groupJid, $sender, $senderName, $command, $reply);
+
+                return $reply;
             }
             if ($code && preg_match('/^(batal|tidak|gak|nggak|jangan)[\s.!]*$/iu', $command)) {
                 Cache::forget(AssistantTools::pendingKey($groupJid, $code));
                 Cache::forget(self::selfPendingKey($groupJid));
 
-                return 'Baik, dibatalkan. Tidak ada yang diubah.';
+                $this->remember($groupJid, $sender, $senderName, $command, $reply = 'Baik, dibatalkan. Tidak ada yang diubah.');
+
+                return $reply;
             }
         }
         if ($command === '' && $image) {
@@ -306,9 +314,7 @@ class WhatsAppAssistant
             return ($e instanceof ModelBusyException ? '⏳ ' : '⚠️ Asisten AI gagal: ').$e->getMessage();
         }
         // Ingat percakapan 15 menit (teks saja, tanpa password/foto) agar alur bertahap bisa berlanjut.
-        $history[] = ['role' => 'user', 'text' => mb_substr("Dari {$senderName}: {$command}".($image ? ' [foto terlampir]' : ''), 0, 1000)];
-        $history[] = ['role' => 'model', 'text' => mb_substr($reply, 0, 1500)];
-        Cache::put(self::historyKey($groupJid, $sender), array_slice($history, -20), now()->addHours(2));
+        $this->remember($groupJid, $sender, $senderName, $command.($image ? ' [foto terlampir]' : ''), $reply);
         if ($this->tools->flowDone) {
             Cache::forget(self::flowKey($groupJid, $sender));
         } elseif ($this->tools->flowActive || $this->inFlow($groupJid, $sender)) {
@@ -321,11 +327,9 @@ class WhatsAppAssistant
         }
         if ($scope === 'self' && $p = last($this->tools->proposals)) {
             Cache::put(self::selfPendingKey($groupJid), $p['code'], now()->addMinutes(AssistantTools::PENDING_TTL_MINUTES));
-            $reply .= "\n\n🔐 *{$p['summary']}*\nBalas *YA* untuk menjalankan, atau *BATAL*.".match ($p['action']) {
-                'block_client' => ' Perangkat itu tidak bisa internet lewat modem Anda. Pastikan bukan HP yang sedang Anda pakai.',
-                'unblock_client' => '',
-                default => ' Semua perangkat akan terputus dan perlu disambungkan ulang dengan kode baru.',
-            };
+            $reply .= "\n\n🔐 *{$p['summary']}*\nBalas *YA* untuk menjalankan, atau *BATAL*.".($p['action'] === 'block_clients'
+                ? ' Pastikan bukan HP yang sedang Anda pakai.'
+                : ' Semua perangkat akan terputus dan perlu disambungkan ulang dengan kode baru.');
         }
         foreach ($scope === 'staff' ? $this->tools->proposals : [] as $p) {
             $reply .= "\n\n🔐 *Konfirmasi diperlukan*\n{$p['summary']}\nBalas: *{$this->trigger()} ya {$p['code']}* untuk menjalankan, atau *{$this->trigger()} batal {$p['code']}*. Berlaku ".AssistantTools::PENDING_TTL_MINUTES.' menit.';
@@ -333,6 +337,14 @@ class WhatsAppAssistant
         $this->audit->log('ai.whatsapp_command', null, ['group' => $groupJid, 'sender' => $sender, 'command' => $scope === 'self' ? '[japri pelanggan]' : mb_substr($command, 0, 200), 'proposals' => count($this->tools->proposals)]);
 
         return $reply;
+    }
+
+    private function remember(string $groupJid, string $sender, string $senderName, string $command, string $reply): void
+    {
+        $history = (array) Cache::get(self::historyKey($groupJid, $sender), []);
+        $history[] = ['role' => 'user', 'text' => mb_substr("Dari {$senderName}: {$command}", 0, 1000)];
+        $history[] = ['role' => 'model', 'text' => mb_substr($reply, 0, 1500)];
+        Cache::put(self::historyKey($groupJid, $sender), array_slice($history, -20), now()->addHours(2));
     }
 
     /** Percakapan dengan AI + pemanggilan alat sampai model memberi jawaban teks. */
@@ -487,7 +499,7 @@ class WhatsAppAssistant
             return "Kode {$code} tidak ditemukan atau sudah kedaluwarsa.";
         }
         $scope = $this->scope($groupJid);
-        if (in_array($scope, ['check', 'reseller'], true) || ($scope === 'self' && (! in_array($pending['action'] ?? '', ['wifi', 'block_client', 'unblock_client'], true) || ! $this->customersOf($sender)->contains('id', $pending['customer_id'])))) {
+        if (in_array($scope, ['check', 'reseller'], true) || ($scope === 'self' && (! in_array($pending['action'] ?? '', ['wifi', 'block_clients'], true) || ! $this->customersOf($sender)->contains('id', $pending['customer_id'])))) {
             return 'Perubahan tidak bisa dijalankan dari chat ini.';
         }
         $admins = $this->adminNumbers();
@@ -504,16 +516,11 @@ class WhatsAppAssistant
                 'push_ont' => $this->doPush($pending),
                 'delete_customer' => $this->doDelete($pending),
                 'payment' => $this->doPayment($pending),
-                'block_client', 'unblock_client' => $this->doBlock($pending),
+                'block_clients' => $this->doBlock($pending),
             };
         } catch (Throwable $e) {
-            $blocking = in_array($pending['action'] ?? '', ['block_client', 'unblock_client'], true);
-            // OntClientService melempar RuntimeException polos dengan penjelasan yang aman dibaca pelanggan.
-            if ($scope === 'self' && ! $e instanceof ProvisioningException && ! ($blocking && $e::class === \RuntimeException::class)) {
+            if ($scope === 'self' && ! $e instanceof ProvisioningException && ($pending['action'] ?? '') !== 'block_clients') {
                 report($e);
-                if ($blocking) {
-                    return '❌ Modem tidak dapat dihubungi, blokir belum bisa dipastikan. Pastikan modem menyala lalu coba lagi, atau hubungi admin.';
-                }
 
                 return '❌ Modem tidak dapat dihubungi, kode WiFi belum bisa dipastikan berganti. Pastikan modem menyala lalu coba lagi, atau hubungi admin.';
             }
@@ -584,19 +591,13 @@ class WhatsAppAssistant
     private function doBlock(array $p): array
     {
         $customer = PppoeCustomer::findOrFail($p['customer_id']);
-        $device = $customer->ontDevice() ?? throw new \RuntimeException('Modem Anda belum terdaftar. Hubungi admin S.NET.');
-        $block = $p['action'] === 'block_client';
-        $clients = app(OntClientService::class);
-        try {
-            $block ? $clients->block($device, $p['mac']) : $clients->unblock($device, $p['mac']);
-        } finally {
-            Cache::forget(AssistantTools::clientsKey($device));
+        $r = $this->tools->applyBlock($customer, $p['clients'], true);
+        if ($r['berhasil'] === []) {
+            throw new \RuntimeException(implode("\n", $r['gagal']));
         }
-        $this->audit->log($block ? 'ont.client_blocked' : 'ont.client_unblocked', $device, ['mac' => $p['mac'], 'wa_customer_id' => $customer->id]);
 
-        return ['message' => $block
-            ? "{$p['label']} sudah diblokir. Supaya orangnya tidak masuk lagi dengan perangkat lain, ganti juga kode WiFi Anda. Kalau salah blokir, tulis: buka blokir."
-            : "Blokir {$p['label']} sudah dibuka.", 'subject' => $customer];
+        return ['message' => implode(', ', $r['berhasil']).' sudah diblokir.'.($r['gagal'] ? "\n❌ Belum berhasil: ".implode("\n", $r['gagal']) : '')
+            ."\nSupaya orangnya tidak masuk lagi dengan perangkat lain, ganti juga kode WiFi Anda. Kalau salah blokir, tulis: buka blokir.", 'subject' => $customer];
     }
 
     /** Sama dengan form Tambah Pelanggan: MikroTik + RADIUS + push ONT (bila ada SN) + WA selamat datang (bila ada no HP). */
@@ -750,7 +751,9 @@ Keluhan internet mati/lambat: panggil status_pelanggan DAN tagihan_dan_isolir (b
 Tagihan: sebutkan bulan, nominal, dan jatuh tempo. Jangan mengarang nomor rekening, diskon, atau janji. Bila pelanggan bilang sudah bayar atau mengirim bukti: ucapkan terima kasih, katakan admin yang akan memeriksa; JANGAN menyatakan lunas kecuali data tagihan memang menunjukkan lunas.
 Pesan bertanda [melampirkan ...]: kamu tidak bisa melihat isinya; katakan admin akan memeriksanya.
 Bila pelanggan minta bicara dengan admin atau kamu tidak bisa membantu: katakan admin akan membalas di chat ini.
-Perangkat tidak dikenal: panggil perangkat_terhubung, tulis SEMUA perangkat beserta kodenya, lalu tanyakan mana yang tidak dikenal; jangan menebak perangkat siapa. Setelah pelanggan memilih, panggil usul_blokir_perangkat, satu perangkat setiap kali; untuk membuka blokir pakai daftar "diblokir". Jangan bilang sudah diblokir; sistem meminta balasan YA.
+Perangkat tidak dikenal: panggil perangkat_terhubung, tulis SEMUA perangkat beserta kodenya, lalu tanyakan mana yang tidak dikenal; jangan menebak perangkat siapa. Begitu pelanggan menyebut perangkatnya, LANGSUNG panggil usul_blokir_perangkat dengan semua kodenya sekaligus. Jangan bilang sudah diblokir sebelum ada balasan sistem.
+Siapa yang diblokir / sudah dibuka: SELALU panggil daftar_blokir lagi, jangan memakai jawaban lama. Buka blokir: ambil kodenya dari daftar_blokir lalu panggil usul_blokir_perangkat dengan buka=true; ini langsung dijalankan, sampaikan hasilnya. Perangkat yang baru dibuka muncul lagi di perangkat_terhubung setelah tersambung ke WiFi.
+Konfirmasi: sistem sendiri yang meminta balasan YA, cukup SATU kali. Jangan pernah bertanya "apakah yakin?" atau menulis "balas YA" sendiri, dan jangan mengusulkan ulang yang sudah dijawab sistem dengan ✅.
 Ganti kode: bila kode baru belum disebut, minta kode baru minimal 8 karakter. Bila WiFi miliknya lebih dari satu dan belum jelas, tanyakan yang mana. Lalu panggil usul_ganti_wifi dengan kode PERSIS seperti ditulis pelanggan. Jangan mengarang kode dan jangan bilang sudah diganti; sistem meminta balasan YA.
 TXT;
     }

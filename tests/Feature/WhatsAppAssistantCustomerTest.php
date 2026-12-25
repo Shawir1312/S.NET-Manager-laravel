@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Http\Controllers\WaInboxWebhookController;
 use App\Jobs\HandleWaAssistantMessage;
 use App\Models\GenieAcsSetting;
+use App\Models\OntBlockedClient;
 use App\Models\OntDevice;
 use App\Models\PppoeCustomer;
 use App\Models\Router;
@@ -249,17 +250,54 @@ class WhatsAppAssistantCustomerTest extends TestCase
             $m->shouldReceive('block')->once()->withArgs(fn ($d, $mac) => $d->is($device) && $mac === 'AA:BB:CC:DD:11:22')->andReturn($list);
             $m->shouldReceive('unblock')->once()->withArgs(fn ($d, $mac) => $d->is($device) && $mac === 'AA:BB:CC:DD:33:44')->andThrow(new \RuntimeException('Modem tidak menjawab.'));
         });
-        $this->fakeAi(['usul_blokir_perangkat', ['id' => $this->budi->id, 'kode' => '11:22']], 'Siap.', ['usul_blokir_perangkat', ['id' => $this->budi->id, 'kode' => '3344', 'buka' => true]], 'Siap.');
+        $this->fakeAi(['usul_blokir_perangkat', ['id' => $this->budi->id, 'kode' => '11:22']], 'Siap.', ['usul_blokir_perangkat', ['id' => $this->budi->id, 'kode' => '3344', 'buka' => true]], 'Belum bisa dibuka.');
 
         $reply = $this->say(self::CHAT, self::PHONE, 'blokir HP-Asing');
         $this->assertStringContainsString('Blokir HP-Asing (kode 1122)', $reply);
         $this->assertStringContainsString('Pastikan bukan HP yang sedang Anda pakai', $reply);
-        $this->assertStringContainsString('✅ HP-Asing (kode 1122) sudah diblokir', $this->say(self::CHAT, self::PHONE, 'ya'));
+        $this->assertStringContainsString('✅ HP-Asing (kode 1122) sudah diblokir', $this->say(self::CHAT, self::PHONE, 'Ya blokir saja min 🙏'));
         $this->assertDatabaseHas('audit_logs', ['action' => 'ont.client_blocked']);
 
-        $this->assertStringContainsString('Buka blokir tanpa nama (kode 3344)', $this->say(self::CHAT, self::PHONE, 'buka blokir'));
-        $this->assertSame('❌ Gagal: Modem tidak menjawab.', $this->say(self::CHAT, self::PHONE, 'ya'));
+        $this->assertSame('Belum bisa dibuka.', $this->say(self::CHAT, self::PHONE, 'buka blokir'), 'buka blokir tidak meminta YA');
+        $sent = $this->sentToAi();
+        $this->assertStringContainsString('sudah diblokir', json_encode($sent[2]['messages']), 'AI tahu hasil balasan YA');
+        $this->assertStringContainsString('tanpa nama (kode 3344): Modem tidak menjawab.', json_encode($sent[3]['messages']));
         $this->assertStringNotContainsString('AA:BB', json_encode($this->sentToAi()), 'MAC lengkap tidak dikirim ke AI');
+    }
+
+    public function test_several_devices_are_blocked_with_one_yes(): void
+    {
+        OntDevice::create(['genieacs_id' => 'X-1', 'serial_number' => 'FHTT11112222']);
+        $list = ['can_block' => true, 'clients' => [$this->client('AA:BB:CC:DD:11:22', 'A'), $this->client('AA:BB:CC:DD:33:44', 'B')]];
+        $this->mock(OntClientService::class, function ($m) use ($list) {
+            $m->shouldReceive('read')->andReturn($list);
+            $m->shouldReceive('block')->with(\Mockery::any(), 'AA:BB:CC:DD:11:22')->once()->andReturn($list);
+            $m->shouldReceive('block')->with(\Mockery::any(), 'AA:BB:CC:DD:33:44')->once()->andThrow(new \RuntimeException('Modem menolak.'));
+        });
+        $this->fakeAi(['usul_blokir_perangkat', ['id' => $this->budi->id, 'kode' => '1122, 3344']], 'Siap.', 'Mau diganti apa?');
+        $this->say(self::CHAT, self::PHONE, 'blokir A dan B');
+        $this->assertSame('Mau diganti apa?', $this->say(self::CHAT, self::PHONE, 'ya tapi jangan yang B'), 'bukan persetujuan');
+        $reply = $this->say(self::CHAT, self::PHONE, 'ya');
+        $this->assertStringContainsString('✅ A (kode 1122) sudah diblokir', $reply);
+        $this->assertStringContainsString('Belum berhasil: B (kode 3344): Modem menolak.', $reply);
+    }
+
+    public function test_block_list_can_be_read_again_even_when_the_modem_is_silent(): void
+    {
+        $device = OntDevice::create(['genieacs_id' => 'X-1', 'serial_number' => 'FHTT11112222']);
+        OntBlockedClient::create(['ont_device_id' => $device->id, 'mac' => 'AA:BB:CC:DD:33:44', 'name' => 'HP-Asing', 'blocked_at' => now()]);
+        OntBlockedClient::create(['ont_device_id' => $device->id, 'mac' => 'AA:BB:CC:DD:55:66', 'name' => 'HP-Lama', 'blocked_at' => now()->subDay(), 'unblocked_at' => now()]);
+        $this->mock(OntClientService::class, fn ($m) => $m->shouldReceive('read')->twice()->andReturn(
+            ['can_block' => true, 'clients' => [$this->client('AA:BB:CC:DD:33:44', 'HP-Asing', true), $this->client('AA:BB:CC:DD:55:66', 'HP-Lama')]], null));
+        $own = ['group' => self::CHAT, 'sender' => self::PHONE, 'scope' => 'self', 'customer_ids' => [$this->budi->id]];
+        foreach (['dibaca dari modem', 'catatan terakhir'] as $source) {
+            $r = app(AssistantTools::class)->call('daftar_blokir', ['id' => $this->budi->id], $own);
+            $this->assertStringContainsString($source, $r['sumber']);
+            $this->assertSame([['HP-Asing', '3344']], array_map(fn ($p) => [$p['nama'], $p['kode']], $r['sedang_diblokir']));
+            $this->assertSame([['HP-Lama', '5566']], array_map(fn ($p) => [$p['nama'], $p['kode']], $r['sudah_dibuka']));
+            Cache::flush();
+        }
+        $this->assertSame(['error' => 'Tidak diizinkan di chat ini.'], app(AssistantTools::class)->call('daftar_blokir', ['id' => $this->budi->id], ['scope' => 'check'] + $own));
     }
 
     public function test_block_is_refused_for_others_unknown_codes_and_unsupported_modems(): void
@@ -278,7 +316,8 @@ class WhatsAppAssistantCustomerTest extends TestCase
         $this->assertSame('Tidak diizinkan di chat ini.', $call(['kode' => '5566'], ['scope' => 'check'] + $own));
         $this->assertStringContainsString('terdaftar atas nomor', $call(['id' => $this->siti->id, 'kode' => '5566'], $own));
         $this->assertStringContainsString('lebih dari satu', $call(['kode' => '1122'], $own));
-        $this->assertStringContainsString('tidak ditemukan', $call(['kode' => ''], $own));
+        $this->assertStringContainsString('belum disebut', $call(['kode' => ''], $own));
+        $this->assertStringContainsString('tidak ditemukan', $call(['kode' => '5566, 9999'], $own));
         $this->assertStringContainsString('tidak sedang diblokir', $call(['kode' => '5566', 'buka' => true], $own));
         $read['can_block'] = false;
         Cache::flush();

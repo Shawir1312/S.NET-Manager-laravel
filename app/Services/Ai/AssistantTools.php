@@ -6,6 +6,7 @@ use App\Models\AiMemory;
 use App\Models\ConfigurationJob;
 use App\Models\ConfigurationTemplate;
 use App\Models\GenieAcsSetting;
+use App\Models\OntBlockedClient;
 use App\Models\OntDevice;
 use App\Models\PppoeCustomer;
 use App\Models\PppoePayment;
@@ -40,6 +41,9 @@ class AssistantTools
 {
     public const PENDING_TTL_MINUTES = 10;
 
+    /** Perangkat per satu perintah blokir; tiap perangkat butuh beberapa kali bicara dengan modem. */
+    private const MAX_BLOCKS = 5;
+
     /** Chat tiruan untuk tombol "Tanya" di halaman pengaturan; tidak ada di WhatsApp. */
     public const WEB_TEST_CHAT = 'admin-test@g.us';
 
@@ -47,7 +51,7 @@ class AssistantTools
     private const SCOPED_TOOLS = [
         'check' => ['cari_pelanggan', 'status_pelanggan', 'perangkat_terhubung', 'pelanggan_putus', 'semua_ont'],
         'reseller' => ['cari_ont_reseller', 'semua_ont_reseller', 'perangkat_ont_reseller', 'cek_voucher'],
-        'self' => ['status_pelanggan', 'tagihan_dan_isolir', 'perangkat_terhubung', 'tes_kecepatan', 'usul_blokir_perangkat', 'usul_ganti_wifi'],
+        'self' => ['status_pelanggan', 'tagihan_dan_isolir', 'perangkat_terhubung', 'tes_kecepatan', 'daftar_blokir', 'usul_blokir_perangkat', 'usul_ganti_wifi'],
     ];
 
     private const SPEED_TEST = ['name' => 'tes_kecepatan', 'description' => 'Ukur kecepatan download internet satu pelanggan SEKARANG, dijalankan oleh modemnya sendiri (tanpa pengaruh WiFi). Butuh ±15-60 detik.',
@@ -172,8 +176,10 @@ class AssistantTools
             ['name' => 'cek_voucher', 'description' => 'Status voucher hotspot berdasarkan kode lengkap: belum dipakai, aktif (sisa waktu), atau habis.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => ['kode' => ['type' => 'STRING', 'description' => 'kode voucher PERSIS seperti ditulis pengguna; beberapa kode dipisah spasi']], 'required' => ['kode']]],
             self::SPEED_TEST,
-            ['name' => 'usul_blokir_perangkat', 'description' => 'Siapkan blokir (atau buka blokir) SATU perangkat di modem pelanggan. Belum dijalankan sampai pelanggan membalas YA. Kode perangkat diambil dari perangkat_terhubung.',
-                'parameters' => ['type' => 'OBJECT', 'properties' => $id + ['kode' => ['type' => 'STRING', 'description' => 'kode 4 karakter perangkat dari perangkat_terhubung'], 'buka' => ['type' => 'BOOLEAN', 'description' => 'true = buka blokir']], 'required' => ['id', 'kode']]],
+            ['name' => 'daftar_blokir', 'description' => 'Daftar perangkat yang SEDANG diblokir di modem pelanggan, dan yang blokirnya sudah dibuka. Dibaca ulang dari modem.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => $id, 'required' => ['id']]],
+            ['name' => 'usul_blokir_perangkat', 'description' => 'Blokir atau buka blokir perangkat di modem pelanggan, boleh beberapa sekaligus. Blokir baru dijalankan setelah pelanggan membalas YA satu kali; buka blokir langsung dijalankan. Kode diambil dari perangkat_terhubung (untuk blokir) atau daftar_blokir (untuk buka blokir).',
+                'parameters' => ['type' => 'OBJECT', 'properties' => $id + ['kode' => ['type' => 'STRING', 'description' => 'kode 4 karakter; beberapa perangkat dipisah koma, mis. "1A2B, 33FF"'], 'buka' => ['type' => 'BOOLEAN', 'description' => 'true = buka blokir']], 'required' => ['id', 'kode']]],
             ['name' => 'usul_ganti_wifi', 'description' => 'Siapkan ganti kode/password WiFi. Belum dijalankan sampai pelanggan membalas YA.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => $id + ['password_baru' => ['type' => 'STRING', 'description' => 'kode/password WiFi baru PERSIS seperti ditulis pelanggan (huruf besar/kecil sama), 8-63 karakter']], 'required' => ['id', 'password_baru']]],
         ];
@@ -211,6 +217,7 @@ class AssistantTools
                 'perangkat_ont_reseller' => ($d = $this->resellerOnts()->firstWhere('id', $id)) ? $this->devicesOn($d, (string) self::ontName($d), withNames: false) : ['error' => 'ONT reseller tidak ditemukan.'],
                 'cek_voucher' => ['hasil' => app(VoucherCheckReply::class)->for('cek voucher '.($args['kode'] ?? ''), 'Kode voucher belum disebut.')],
                 'tes_kecepatan' => $this->speedTest($id, $ctx),
+                'daftar_blokir' => $this->blockList($id),
                 'usul_blokir_perangkat' => $this->proposeBlock($id, (string) ($args['kode'] ?? ''), ! filter_var($args['buka'] ?? false, FILTER_VALIDATE_BOOL), $ctx),
                 'usul_ganti_wifi' => $this->proposeWifi($id, $args['password_baru'] ?? null, null, $ctx),
             };
@@ -426,7 +433,7 @@ class AssistantTools
         return Cache::remember(self::clientsKey($device), 60, fn () => rescue(fn () => app(OntClientService::class)->read($device), null, report: false));
     }
 
-    public static function clientsKey(OntDevice $device): string
+    private static function clientsKey(OntDevice $device): string
     {
         return "ai.ont-clients.{$device->id}";
     }
@@ -480,27 +487,94 @@ class AssistantTools
     }
 
     /** @return array<string, mixed> */
-    private function proposeBlock(int $id, string $code, bool $block, array $ctx): array
+    private function blockList(int $id): array
+    {
+        if (! $device = PppoeCustomer::find($id)?->ontDevice()) {
+            return ['error' => 'Modem belum terdaftar di sistem.'];
+        }
+        $read = $this->readClients($device);
+        if ($read && ! $read['can_block']) {
+            return ['error' => 'Modem ini belum mendukung blokir perangkat.'];
+        }
+        $rows = OntBlockedClient::where('ont_device_id', $device->id)->get()->keyBy(fn ($r) => strtoupper($r->mac));
+        $row = fn (string $mac, ?string $name) => ['nama' => $name ?? 'tanpa nama', 'kode' => self::clientCode($mac)];
+        // Modem tidak menjawab: pakai catatan terakhir di database.
+        $blocked = $read ? collect($read['clients'])->where('blocked', true) : $rows->whereNull('unblocked_at')->map(fn ($r) => ['mac' => $r->mac, 'name' => $r->name]);
+
+        return [
+            'sumber' => $read ? 'dibaca dari modem' : 'catatan terakhir; modem sedang tidak menjawab',
+            'sedang_diblokir' => $blocked->take(30)->map(fn ($p) => $row($p['mac'], $p['name']) + ['sejak' => ($rows[strtoupper($p['mac'])] ?? null)?->blocked_at->format('d-m-Y H:i')])->values()->all(),
+            'sudah_dibuka' => $rows->whereNotNull('unblocked_at')->sortByDesc('unblocked_at')->take(10)->map(fn ($r) => $row($r->mac, $r->name) + ['dibuka' => $r->unblocked_at->format('d-m-Y H:i')])->values()->all(),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function proposeBlock(int $id, string $codes, bool $block, array $ctx): array
     {
         $c = PppoeCustomer::find($id);
         $device = $c?->ontDevice();
         $read = $device ? $this->readClients($device) : null;
-        $found = collect($read['clients'] ?? [])->filter(fn ($p) => self::clientCode($p['mac']) === self::clientCode($code))->values();
+        $codes = array_values(array_unique(array_filter(array_map(self::clientCode(...), preg_split('/[\s,;]+/', $codes)))));
         $error = match (true) {
             ! $device => 'Modem belum terdaftar di sistem.',
-            $read === null => 'Modem tidak menjawab, blokir belum bisa disiapkan.',
+            $read === null => 'Modem tidak menjawab, blokir belum bisa diubah.',
             ! $read['can_block'] => 'Modem ini belum mendukung blokir perangkat. Sarankan ganti kode WiFi supaya perangkat yang tidak dikenal terputus.',
-            $found->count() !== 1 => 'Perangkat dengan kode itu tidak ditemukan atau lebih dari satu. Panggil perangkat_terhubung lagi; bila tetap, arahkan ke portal pelanggan.',
-            $found[0]['blocked'] === $block => $block ? 'Perangkat itu sudah diblokir.' : 'Perangkat itu tidak sedang diblokir.',
+            $codes === [] => 'Kode perangkat belum disebut.',
+            count($codes) > self::MAX_BLOCKS => 'Maksimal '.self::MAX_BLOCKS.' perangkat sekaligus.',
             default => null,
         };
+        $targets = [];
+        foreach ($error ? [] : $codes as $code) {
+            $found = collect($read['clients'])->filter(fn ($p) => self::clientCode($p['mac']) === $code)->values();
+            if ($found->count() !== 1) {
+                return ['error' => "Perangkat dengan kode {$code} tidak ditemukan atau lebih dari satu. Baca daftarnya lagi; bila tetap, arahkan ke portal pelanggan."];
+            }
+            if ($found[0]['blocked'] !== $block) {
+                $targets[] = ['mac' => $found[0]['mac'], 'label' => ($found[0]['name'] ?? 'tanpa nama')." (kode {$code})"];
+            }
+        }
+        $error ??= $targets === [] ? ($block ? 'Perangkat itu sudah diblokir.' : 'Perangkat itu tidak sedang diblokir.') : null;
         if ($error) {
             return ['error' => $error];
         }
-        $label = ($found[0]['name'] ?? 'tanpa nama').' (kode '.self::clientCode($found[0]['mac']).')';
+        // Membuka blokir tidak memutus siapa pun, jadi tidak perlu konfirmasi lagi.
+        if (! $block) {
+            return ['sudah_dijalankan' => true] + $this->applyBlock($c, $targets, false);
+        }
 
-        return $this->propose($block ? 'block_client' : 'unblock_client', ['customer_id' => $c->id, 'mac' => $found[0]['mac'], 'label' => $label],
-            ($block ? 'Blokir' : 'Buka blokir')." {$label} di WiFi {$c->full_name}", $ctx);
+        return $this->propose('block_clients', ['customer_id' => $c->id, 'clients' => $targets], 'Blokir '.implode(', ', array_column($targets, 'label'))." di WiFi {$c->full_name}", $ctx);
+    }
+
+    /**
+     * @param  list<array{mac: string, label: string}>  $targets
+     * @return array{berhasil: list<string>, gagal: list<string>}
+     */
+    public function applyBlock(PppoeCustomer $customer, array $targets, bool $block): array
+    {
+        $device = $customer->ontDevice();
+        $clients = app(OntClientService::class);
+        $result = ['berhasil' => [], 'gagal' => []];
+        $deadline = now()->addSeconds(100); // job asisten dibatasi 180 detik
+        foreach ($targets as $t) {
+            try {
+                if (! $device || now()->gt($deadline)) {
+                    throw new \RuntimeException($device ? 'Belum sempat dijalankan karena modem lambat. Coba lagi.' : 'Modem belum terdaftar.');
+                }
+                $list = $block ? $clients->block($device, $t['mac']) : $clients->unblock($device, $t['mac']);
+                // Hasil terbaru dari modem langsung dipakai pertanyaan berikutnya.
+                Cache::put(self::clientsKey($device), $list, 60);
+                app(AuditLogger::class)->log($block ? 'ont.client_blocked' : 'ont.client_unblocked', $device, ['mac' => $t['mac'], 'wa_customer_id' => $customer->id]);
+                $result['berhasil'][] = $t['label'];
+            } catch (\Throwable $e) {
+                $device && Cache::forget(self::clientsKey($device));
+                // OntClientService melempar RuntimeException polos dengan penjelasan yang aman dibaca pelanggan.
+                $known = $e::class === \RuntimeException::class;
+                $known || report($e);
+                $result['gagal'][] = "{$t['label']}: ".($known ? $e->getMessage() : 'Modem tidak dapat dihubungi. Pastikan modem menyala lalu coba lagi.');
+            }
+        }
+
+        return $result;
     }
 
     /** @return array<string, mixed> */

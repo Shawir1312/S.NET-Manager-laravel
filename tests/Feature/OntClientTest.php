@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\Vendor;
 use App\Models\AuditLog;
+use App\Models\OntBlockedClient;
 use App\Models\OntDevice;
 use App\Models\PppoeCustomer;
 use App\Models\User;
@@ -71,7 +72,14 @@ class OntClientTest extends TestCase
         $this->block(self::HP)->assertJsonPath('success', true);
         unset($this->acs->doc['InternetGatewayDevice']['LANDevice']['1']['Hosts']['Host']['1']);
 
-        $this->getJson("/ont-monitor/{$this->device->id}/clients")->assertJsonFragment(['mac' => self::HP, 'blocked' => true]);
+        $this->getJson("/ont-monitor/{$this->device->id}/clients")->assertJsonFragment(['mac' => self::HP, 'name' => 'HP-Budi', 'blocked' => true]);
+        $row = OntBlockedClient::sole();
+        $this->assertSame([self::HP, 'HP-Budi', null], [$row->mac, $row->name, $row->unblocked_at]);
+
+        $this->block(self::HP, false)->assertJsonPath('success', true);
+        $this->assertNotNull($row->fresh()->unblocked_at);
+        $this->block(self::HP)->assertJsonPath('success', true);
+        $this->assertNull(OntBlockedClient::sole()->unblocked_at, 'diblokir lagi memakai catatan yang sama');
     }
 
     #[DataProvider('unsafeModes')]
