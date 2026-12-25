@@ -29,7 +29,7 @@ use Throwable;
 
 /**
  * Asisten AI WhatsApp dengan empat jenis chat (lihat scope()): grup admin/teknisi (semua alat), grup cek saja
- * (kondisi pelanggan rumahan, tanpa perubahan), grup reseller (hanya "cek KODE" voucher, tanpa AI), dan japri pelanggan terdaftar (dijawab otomatis: cek, tagihan, ganti kode WiFi sendiri). Data diambil lewat AssistantTools; perubahan (ganti WiFi) wajib dikonfirmasi dengan kode.
+ * (kondisi pelanggan rumahan, tanpa perubahan), grup reseller ("cek KODE" voucher tanpa AI, dan kondisi ONT reseller lewat kata pemicu), dan japri pelanggan terdaftar (dijawab otomatis: cek, tagihan, ganti kode WiFi sendiri). Data diambil lewat AssistantTools; perubahan (ganti WiFi) wajib dikonfirmasi dengan kode.
  */
 class WhatsAppAssistant
 {
@@ -88,7 +88,7 @@ class WhatsAppAssistant
         return $this->marked('ai_check_groups');
     }
 
-    /** @return list<string> JID grup reseller: hanya cek voucher dengan "cek KODE" */
+    /** @return list<string> JID grup reseller: cek voucher dan kondisi ONT reseller */
     public function resellerGroups(): array
     {
         return $this->marked('ai_reseller_groups');
@@ -174,8 +174,8 @@ class WhatsAppAssistant
     public function accepts(string $groupJid, string $text, string $sender = ''): bool
     {
         if ($this->scope($groupJid) === 'reseller') {
-            // Tidak memakai Groq, jadi tidak perlu API key. Batas per orang supaya kode tidak bisa ditebak-tebak.
-            return $this->settings->get('pppoe', 'ai_enabled') === '1' && $this->resellerReply($text) !== null
+            // Cek voucher tidak memakai Groq, jadi tidak perlu API key. Batas per orang supaya kode tidak bisa ditebak-tebak.
+            return $this->settings->get('pppoe', 'ai_enabled') === '1' && ($this->command($text) !== null || $this->resellerReply($text) !== null)
                 && RateLimiter::attempt('voucher-check:'.sha1($sender), self::VOUCHER_CHECKS_PER_HOUR, fn () => true, 3600);
         }
 
@@ -183,12 +183,12 @@ class WhatsAppAssistant
             && ($this->command($text) !== null || ($sender !== '' && $this->inFlow($groupJid, $sender)));
     }
 
-    /** Balasan grup reseller: "cek KODE" (kata pemicu boleh ikut), selain itu null. */
+    /** Balasan cek voucher tanpa AI di grup reseller: "cek KODE" (kata pemicu boleh ikut), selain itu null. */
     private function resellerReply(string $text): ?string
     {
         $command = $this->command($text);
 
-        return $this->vouchers->for($command ?? $text) ?? ($command !== null ? VoucherCheckReply::help() : null);
+        return $this->vouchers->for($command ?? $text, $this->help('reseller'), toAi: $command !== null && $this->enabled());
     }
 
     /** Alur tambah pelanggan sedang berjalan untuk pengirim ini (balasan boleh tanpa kata pemicu, 10 menit). */
@@ -227,9 +227,12 @@ class WhatsAppAssistant
         // Selama alur tambah pelanggan berjalan, balasan pengirim yang sama tidak perlu diawali kata pemicu.
         $scope = $this->scope($groupJid);
         if ($scope === 'reseller') {
-            $this->audit->log('ai.voucher_checked', null, ['group' => $groupJid, 'sender' => $sender, 'command' => mb_substr($text, 0, 200)]);
+            $reply = $this->resellerReply($text);
+            if ($reply !== null || ! $this->enabled()) {
+                $this->audit->log('ai.voucher_checked', null, ['group' => $groupJid, 'sender' => $sender, 'command' => mb_substr($text, 0, 200)]);
 
-            return $this->resellerReply($text) ?? VoucherCheckReply::help();
+                return $reply ?? $this->help($scope);
+            }
         }
         $command = $this->command($text) ?? ($scope === 'self' || $this->inFlow($groupJid, $sender) ? trim($text) : '');
         if ($scope !== 'staff') {
@@ -473,7 +476,7 @@ class WhatsAppAssistant
             return "Kode {$code} tidak ditemukan atau sudah kedaluwarsa.";
         }
         $scope = $this->scope($groupJid);
-        if ($scope === 'check' || ($scope === 'self' && (($pending['action'] ?? '') !== 'wifi' || ! $this->customersOf($sender)->contains('id', $pending['customer_id'])))) {
+        if (in_array($scope, ['check', 'reseller'], true) || ($scope === 'self' && (($pending['action'] ?? '') !== 'wifi' || ! $this->customersOf($sender)->contains('id', $pending['customer_id'])))) {
             return 'Perubahan tidak bisa dijalankan dari chat ini.';
         }
         $admins = $this->adminNumbers();
@@ -628,6 +631,10 @@ class WhatsAppAssistant
         if ($scope === 'check') {
             return "🤖 *AI S.NET*\nSaya asisten AI dari ".config('snet.name')." untuk mengecek kondisi pelanggan rumahan, datanya langsung dari sistem S.NET:\n• {$t} cek budi (internet & modem hidup atau putus)\n• {$t} cek semua ONT\n• {$t} siapa saja yang putus?\n• {$t} berapa perangkat yang terhubung di wifi budi?\n\nGanti kode WiFi tidak bisa dari grup. Pelanggan silakan japri nomor ini dari nomor WhatsApp yang terdaftar, contoh: *ganti kode wifi*";
         }
+        if ($scope === 'reseller') {
+            return "🤖 *AI S.NET*\nSaya asisten AI dari ".config('snet.name')." untuk reseller.\n\n🎫 *Cek voucher*: ketik *cek* lalu kodenya (maksimal ".VoucherCheckReply::MAX_CODES." kode)\n• cek SNET4821\n• cek SNET4821 SNET4822"
+                .($this->enabled() ? "\n\n📡 *Cek ONT reseller*: awali dengan *{$t}*\n• {$t} cek ont warung ani\n• {$t} ont reseller mana saja yang mati?\n• {$t} berapa perangkat yang terhubung di ont warung ani?" : '');
+        }
         if ($scope === 'self') {
             return "🤖 *AI S.NET*\nSaya asisten AI dari ".config('snet.name').". Langsung tulis saja kebutuhan Anda, misalnya:\n• internet saya kenapa mati?\n• berapa tagihan saya?\n• apakah saya terisolir?\n• berapa perangkat yang terhubung?\n• ganti kode wifi jadi (kode baru, minimal 8 karakter)\n\nUntuk urusan lain, admin akan membalas di chat ini.";
         }
@@ -666,6 +673,9 @@ class WhatsAppAssistant
     /** Prompt grup cek saja & japri pelanggan. Memori admin tidak disertakan karena bisa berisi info internal. */
     private function limitedPrompt(array $ctx): string
     {
+        if ($ctx['scope'] === 'reseller') {
+            return $this->resellerPrompt();
+        }
         $check = $ctx['scope'] === 'check';
         $common = 'Kamu adalah *AI S.NET*, asisten AI WhatsApp resmi milik '.config('snet.company').' yang terpasang di aplikasi '.config('snet.name').".\n"
             .'Bila ditanya siapa/apa kamu, siapa pembuatmu, atau bisa apa: perkenalkan dirimu sebagai AI S.NET, bukan manusia, lalu jelaskan dengan detail tanpa memanggil alat: '
@@ -701,6 +711,20 @@ Tagihan: sebutkan bulan, nominal, dan jatuh tempo. Jangan mengarang nomor rekeni
 Pesan bertanda [melampirkan ...]: kamu tidak bisa melihat isinya; katakan admin akan memeriksanya.
 Bila pelanggan minta bicara dengan admin atau kamu tidak bisa membantu: katakan admin akan membalas di chat ini.
 Ganti kode: bila kode baru belum disebut, minta kode baru minimal 8 karakter. Bila WiFi miliknya lebih dari satu dan belum jelas, tanyakan yang mana. Lalu panggil usul_ganti_wifi dengan kode PERSIS seperti ditulis pelanggan. Jangan mengarang kode dan jangan bilang sudah diganti; sistem meminta balasan YA.
+TXT;
+    }
+
+    private function resellerPrompt(): string
+    {
+        return 'Kamu adalah *AI S.NET*, asisten AI WhatsApp resmi milik '.config('snet.company').' yang terpasang di aplikasi '.config('snet.name').", untuk grup RESELLER voucher hotspot.\n"
+            ."Bila ditanya siapa kamu atau bisa apa: perkenalkan diri sebagai AI S.NET, bukan manusia, lalu jelaskan tanpa memanggil alat: cek voucher (ketik \"cek KODE\"), dan cek ONT/modem reseller (awali {$this->trigger()}): menyala atau mati, kekuatan sinyal, dan jumlah perangkat yang terhubung.\n".<<<'TXT'
+Jawab dalam Bahasa Indonesia yang ramah, singkat, dan mudah dimengerti orang awam. Pakai format WhatsApp (*tebal*, daftar dengan •). Jangan pakai tabel. Selalu ambil data lewat alat, jangan mengarang. Jangan menyebut id ONT.
+• Satu ONT: cari_ont_reseller dengan nama reseller/tempatnya. Bila hasilnya beberapa kandidat atau skor < 100, tanyakan yang dimaksud.
+• "Cek semua ONT" / "ONT mana yang mati": semua_ont_reseller. Tulis ringkasan jumlahnya dulu, lalu yang mati/bermasalah beserta penjelasannya, lalu yang normal satu baris per ONT. Bila ditampilkan < total_ont, sebutkan sisanya.
+• "Berapa yang terhubung": perangkat_ont_reseller (jumlah perangkat seperti HP, laptop, TV; bukan jumlah orang pasti).
+• Voucher: cek_voucher, sampaikan hasilnya apa adanya. Jangan pernah menyebut atau menebak kode voucher lain.
+Arti kondisi: ONT mati → listrik padam, adaptor rusak, atau kabel fiber putus: minta cek lampu modem & colokannya, matikan 1 menit lalu nyalakan; bila lampu LOS merah, hubungi admin. "belum bisa dipastikan" → server modem sedang tidak terbaca, bukan berarti mati. rx_dbm normal -15 sampai -25; lebih buruk dari -27 (mis. -28, -30) → sinyal fiber lemah, perlu dicek teknisi. ONT menyala & sinyal baik tetapi internet bermasalah → hubungi admin.
+Kamu HANYA bisa mengecek. Permintaan melihat/ganti password WiFi, setting ONT, membuat voucher, tagihan/setoran, atau data pelanggan rumahan: tolak dengan sopan dan arahkan ke admin.
 TXT;
     }
 

@@ -5,12 +5,18 @@ namespace Tests\Feature;
 use App\Http\Controllers\WaInboxWebhookController;
 use App\Jobs\HandleWaAssistantMessage;
 use App\Models\HotspotProfile;
+use App\Models\OntDevice;
+use App\Models\PppoeCustomer;
 use App\Models\Router;
 use App\Models\User;
 use App\Models\Voucher;
+use App\Services\Ai\AssistantTools;
+use App\Services\Ai\GroqClient;
 use App\Services\Ai\WhatsAppAssistant;
+use App\Services\ONT\OntClientService;
 use App\Services\Settings\SnetSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -122,12 +128,88 @@ class ResellerVoucherCheckTest extends TestCase
     #[TestWith(['/ai ya 1234'])]
     public function test_anything_else_only_shows_how_to_check(string $text): void
     {
-        $this->assertStringContainsString('Ketik *cek* lalu kode', $this->say($text));
+        $this->assertStringContainsString('ketik *cek* lalu kodenya', $this->say($text));
+    }
+
+    private function enableAi(array ...$messages): void
+    {
+        app(SnetSettings::class)->put('pppoe', ['ai_groq_key' => 'gsk_TESTKEY', 'ai_groq_model' => 'openai/gpt-oss-120b']);
+        $seq = Http::sequence();
+        foreach ($messages as $m) {
+            $seq->push(['choices' => [['message' => ['role' => 'assistant'] + $m]]]);
+        }
+        Http::fake([GroqClient::BASE.'/chat/completions' => $seq]);
+    }
+
+    private function ont(string $sn, ?string $name, int $minutes = 1, string $rx = '-20'): OntDevice
+    {
+        return OntDevice::create(['genieacs_id' => "X-{$sn}", 'serial_number' => $sn, 'last_inform_at' => now()->subMinutes($minutes), 'parameters_snapshot' => array_filter(['rx' => $rx, 'acs_tag' => $name])]);
+    }
+
+    public function test_ai_answers_questions_about_reseller_onts_with_the_trigger(): void
+    {
+        $this->ont('FHTT00000001', 'Warung Ani 1234');
+        $this->enableAi(
+            ['content' => null, 'tool_calls' => [['id' => 'c1', 'type' => 'function', 'function' => ['name' => 'cari_ont_reseller', 'arguments' => '{"kata_kunci":"warung ani"}']]]],
+            ['content' => 'ONT Warung Ani menyala.'],
+        );
+
+        $this->assertNull($this->say('cek ont warung ani 1234'), 'tanpa kata pemicu dibiarkan');
+        $this->assertSame('ONT Warung Ani menyala.', $this->say('/ai cek ont warung ani 1234'));
+        $sent = Http::recorded()->map(fn ($r) => $r[0]->data())->all();
+        $this->assertSame(['cari_ont_reseller', 'semua_ont_reseller', 'perangkat_ont_reseller', 'cek_voucher'], array_column(array_column($sent[0]['tools'], 'function'), 'name'));
+        $this->assertStringContainsString('menyala', json_encode($sent[1]['messages']));
+        $this->assertStringContainsString('cek ont', $this->say('/ai bantuan'));
+    }
+
+    public function test_voucher_code_never_goes_to_ai_and_changes_cannot_be_confirmed(): void
+    {
+        $this->voucher('SNET1111');
+        $this->enableAi();
+
+        $this->assertStringContainsString('Belum dipakai', $this->say('/ai cek SNET1111'));
+        $this->assertStringContainsString('Tidak ditemukan', $this->say('/ai cek voucher SNET1112'));
+        Http::assertNothingSent();
+        Cache::put(AssistantTools::pendingKey(self::RESELLER, '1234'), ['action' => 'delete_customer', 'customer_id' => 1], 60);
+        $this->assertStringContainsString('tidak bisa dijalankan', $this->say('/ai ya 1234'));
+    }
+
+    public function test_reseller_tools_hide_home_customers_and_everything_else(): void
+    {
+        $ani = $this->ont('FHTT00000001', 'Warung Ani');
+        $this->ont('FHTT00000002', 'Kios Beni', 600);
+        $this->ont('FHTT00000003', null);
+        $home = $this->ont('FHTT00000004', 'Budi Santoso');
+        PppoeCustomer::factory()->for(Router::factory())->create(['full_name' => 'Budi Santoso', 'ont_sn' => 'FHTT00000004']);
+        $this->mock(OntClientService::class, fn ($m) => $m->shouldReceive('read')->once()->andReturn(['can_block' => true, 'clients' => [
+            ['mac' => 'AA:BB:CC:DD:EE:FF', 'name' => 'HP-Pembeli', 'ip' => '10.0.0.2', 'via' => 'WiFi', 'active' => true, 'blocked' => false],
+        ]]));
+        $ctx = ['group' => self::RESELLER, 'sender' => '1', 'scope' => 'reseller'];
+        $tools = app(AssistantTools::class);
+
+        $all = $tools->call('semua_ont_reseller', [], $ctx);
+        $this->assertSame([2, 1], [$all['total_ont'], $all['ont_belum_diberi_nama']]);
+        $this->assertSame([['Kios Beni', 'mati'], ['Warung Ani', 'menyala']], array_map(fn ($o) => [$o['nama'], $o['modem']], $all['ont']));
+        $this->assertStringNotContainsString('FHTT', json_encode($all));
+        $this->assertSame([], $tools->call('cari_ont_reseller', ['kata_kunci' => 'budi santoso'], $ctx)['ont']);
+        $this->assertSame([], $tools->call('cari_ont_reseller', ['kata_kunci' => 'FHTT00000004'], $ctx)['ont']);
+        $this->assertSame('belum diberi nama', $tools->call('cari_ont_reseller', ['kata_kunci' => 'FHTT00000003'], $ctx)['ont'][0]['nama']);
+
+        $devices = $tools->call('perangkat_ont_reseller', ['id' => $ani->id], $ctx);
+        $this->assertSame(['Warung Ani', 1], [$devices['nama'], $devices['jumlah_perangkat']]);
+        $this->assertArrayNotHasKey('perangkat', $devices);
+        $this->assertArrayHasKey('error', $tools->call('perangkat_ont_reseller', ['id' => $home->id], $ctx));
+
+        foreach (AssistantTools::declarations() as $tool) {
+            $this->assertSame(['error' => 'Tidak diizinkan di chat ini.'], $tools->call($tool['name'], ['id' => 1], $ctx), $tool['name']);
+        }
     }
 
     public function test_letters_only_code_with_a_typo_is_answered_when_the_word_voucher_is_used(): void
     {
         $this->voucher('abcdef');
+        $this->voucher('sn-2345');
+        $this->assertStringContainsString('Belum dipakai', $this->say('cek sn-2345'), 'awalan mirip kata ONT tetap voucher');
 
         $this->assertStringContainsString('Belum dipakai', $this->say('cek abcdef'));
         $this->assertStringContainsString('Tidak ditemukan', $this->say('cek voucher abcdeg'));

@@ -38,9 +38,10 @@ class AssistantTools
 {
     public const PENDING_TTL_MINUTES = 10;
 
-    /** Alat per jenis chat selain grup admin/teknisi: 'check' = grup cek saja, 'self' = japri pelanggan. Ditegakkan di call(), bukan hanya di prompt. */
+    /** Alat per jenis chat selain grup admin/teknisi: 'check' = grup cek saja, 'reseller' = grup reseller, 'self' = japri pelanggan. Ditegakkan di call(), bukan hanya di prompt. */
     private const SCOPED_TOOLS = [
         'check' => ['cari_pelanggan', 'status_pelanggan', 'perangkat_terhubung', 'pelanggan_putus', 'semua_ont'],
+        'reseller' => ['cari_ont_reseller', 'semua_ont_reseller', 'perangkat_ont_reseller', 'cek_voucher'],
         'self' => ['status_pelanggan', 'tagihan_dan_isolir', 'perangkat_terhubung', 'usul_ganti_wifi'],
     ];
 
@@ -153,6 +154,14 @@ class AssistantTools
                 'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
             ['name' => 'semua_ont', 'description' => 'Cek SEMUA ONT/modem pelanggan rumahan sekaligus: jumlah menyala/mati/sinyal lemah, lalu kondisi tiap modem (menyala atau mati, terakhir terlihat, kekuatan sinyal, internet online atau putus) per pelanggan.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
+            ['name' => 'cari_ont_reseller', 'description' => 'Cari ONT/modem hotspot milik reseller berdasarkan nama reseller/tempat, nama WiFi, atau SN (tahan salah ketik). Maksimal 5, beserta id dan kondisinya: menyala/mati, terakhir terlihat, kekuatan sinyal.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => ['kata_kunci' => ['type' => 'STRING', 'description' => 'nama reseller / tempat / nama WiFi / SN']], 'required' => ['kata_kunci']]],
+            ['name' => 'semua_ont_reseller', 'description' => 'Cek SEMUA ONT/modem reseller sekaligus: jumlah menyala/mati/sinyal lemah, lalu kondisi tiap ONT, yang bermasalah lebih dulu.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass]],
+            ['name' => 'perangkat_ont_reseller', 'description' => 'Jumlah perangkat (HP, laptop, TV) yang sedang tersambung ke satu ONT reseller, dibaca langsung dari modem.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => ['id' => ['type' => 'INTEGER', 'description' => 'id ONT dari cari_ont_reseller / semua_ont_reseller']], 'required' => ['id']]],
+            ['name' => 'cek_voucher', 'description' => 'Status voucher hotspot berdasarkan kode lengkap: belum dipakai, aktif (sisa waktu), atau habis.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => ['kode' => ['type' => 'STRING', 'description' => 'kode voucher PERSIS seperti ditulis pengguna; beberapa kode dipisah spasi']], 'required' => ['kode']]],
             ['name' => 'usul_ganti_wifi', 'description' => 'Siapkan ganti kode/password WiFi. Belum dijalankan sampai pelanggan membalas YA.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => $id + ['password_baru' => ['type' => 'STRING', 'description' => 'kode/password WiFi baru PERSIS seperti ditulis pelanggan (huruf besar/kecil sama), 8-63 karakter']], 'required' => ['id', 'password_baru']]],
         ];
@@ -185,6 +194,10 @@ class AssistantTools
                 'perangkat_terhubung' => $this->connectedDevices($id, withNames: $scope === 'self'),
                 'pelanggan_putus' => $this->offlineCustomers(),
                 'semua_ont' => $this->customerOnts(),
+                'cari_ont_reseller' => $this->searchResellerOnt((string) ($args['kata_kunci'] ?? '')),
+                'semua_ont_reseller' => $this->allResellerOnts(),
+                'perangkat_ont_reseller' => ($d = $this->resellerOnts()->firstWhere('id', $id)) ? $this->devicesOn($d, (string) self::ontName($d), withNames: false) : ['error' => 'ONT reseller tidak ditemukan.'],
+                'cek_voucher' => ['hasil' => app(VoucherCheckReply::class)->for('cek voucher '.($args['kode'] ?? ''), 'Kode voucher belum disebut.')],
                 'usul_ganti_wifi' => $this->proposeWifi($id, $args['password_baru'] ?? null, null, $ctx),
             };
         }
@@ -365,6 +378,13 @@ class AssistantTools
         if (! $device) {
             return ['error' => $c ? "Modem {$c->full_name} belum terdaftar di sistem." : "Pelanggan id {$id} tidak ditemukan."];
         }
+
+        return $this->devicesOn($device, $c->full_name, $withNames);
+    }
+
+    /** @return array<string, mixed> */
+    private function devicesOn(OntDevice $device, string $name, bool $withNames): array
+    {
         // Membaca modem butuh belasan detik; pertanyaan beruntun di grup memakai hasil semenit terakhir.
         $clients = Cache::remember("ai.clients.{$device->id}", 60, fn () => rescue(fn () => app(OntClientService::class)->read($device)['clients'], null, report: false));
         if ($clients === null) {
@@ -373,7 +393,7 @@ class AssistantTools
         $on = collect($clients)->filter(fn ($p) => $p['active'] !== false && ! $p['blocked']);
         $wifi = $on->filter(fn ($p) => str_starts_with((string) $p['via'], 'WiFi'))->count();
 
-        return ['nama' => $c->full_name, 'jumlah_perangkat' => $on->count(), 'lewat_wifi' => $wifi, 'lewat_kabel_atau_lainnya' => $on->count() - $wifi]
+        return ['nama' => $name, 'jumlah_perangkat' => $on->count(), 'lewat_wifi' => $wifi, 'lewat_kabel_atau_lainnya' => $on->count() - $wifi]
             + ($withNames ? ['perangkat' => $on->take(30)->map(fn ($p) => ['nama' => $p['name'] ?? 'tanpa nama', 'lewat' => $p['via']])->values()->all()] : []);
     }
 
@@ -425,26 +445,17 @@ class AssistantTools
     private function customerOnts(): array
     {
         $this->freshOnts();
-        // freshOnts() gagal (data > 5 menit) = server modem tidak bisa dibaca: data lamanya jangan disebut "mati".
-        $stale = GenieAcsSetting::where('is_active', true)->pluck('id')
-            ->filter(fn ($id) => (int) Cache::get(OntLookupService::syncKey($id)) < now()->subMinutes(6)->getTimestamp())->all();
+        $stale = $this->staleServers();
         $devices = OntDevice::get(['id', 'serial_number', 'last_inform_at', 'parameters_snapshot', 'genie_acs_setting_id'])->keyBy(fn ($d) => strtoupper((string) $d->serial_number));
         $online = $this->onlineUsernames();
         $customers = PppoeCustomer::with('router')->orderBy('full_name')->get();
 
         $rows = $customers->filter(fn ($c) => (string) $c->ont_sn !== '')->map(function (PppoeCustomer $c) use ($devices, $online, $stale) {
             $d = collect(SerialNumber::variants($c->ont_sn))->map(fn ($sn) => $devices[strtoupper($sn)] ?? null)->first(fn ($d) => $d !== null);
-            $rx = $d?->parameters_snapshot['rx'] ?? null;
 
             return [
                 'nama' => $c->full_name, 'cabang' => $c->router?->name,
-                'modem' => match (true) {
-                    $d === null => 'belum pernah terhubung ke sistem',
-                    in_array($d->genie_acs_setting_id, $stale, true) => 'belum bisa dipastikan',
-                    default => $d->informedRecently() ? 'menyala' : 'mati',
-                },
-                'terakhir_terlihat' => $d?->last_inform_at?->diffForHumans(),
-                'rx_dbm' => $rx, 'sinyal' => is_numeric($rx) ? ((float) $rx < -27 ? 'lemah' : 'baik') : null,
+            ] + self::ontCondition($d, $stale) + [
                 'internet' => match (true) {
                     $online->has($c->pppoe_username) => 'online',
                     $c->status !== 'active' => 'dibatasi/nonaktif',
@@ -465,6 +476,109 @@ class AssistantTools
             // shortcut: 60 ONT per jawaban (batas token AI), jadikan per cabang bila pelanggan rumahan jauh lebih banyak.
             'ditampilkan' => min(60, $rows->count()), 'ont' => $sorted->take(60)->map(fn ($r) => array_filter($r, fn ($v) => $v !== null))->values()->all(),
         ];
+    }
+
+    /** @return list<int> server modem yang tidak bisa dibaca (freshOnts() gagal, data > 5 menit): data lamanya jangan disebut "mati" */
+    private function staleServers(): array
+    {
+        return GenieAcsSetting::where('is_active', true)->pluck('id')
+            ->filter(fn ($id) => (int) Cache::get(OntLookupService::syncKey($id)) < now()->subMinutes(6)->getTimestamp())->values()->all();
+    }
+
+    /**
+     * @param  list<int>  $stale
+     * @return array{modem: string, terakhir_terlihat: ?string, rx_dbm: mixed, sinyal: ?string}
+     */
+    private static function ontCondition(?OntDevice $d, array $stale): array
+    {
+        $rx = $d?->parameters_snapshot['rx'] ?? null;
+
+        return [
+            'modem' => match (true) {
+                $d === null => 'belum pernah terhubung ke sistem',
+                in_array($d->genie_acs_setting_id, $stale, true) => 'belum bisa dipastikan',
+                default => $d->informedRecently() ? 'menyala' : 'mati',
+            },
+            'terakhir_terlihat' => $d?->last_inform_at?->diffForHumans(),
+            'rx_dbm' => $rx, 'sinyal' => is_numeric($rx) ? ((float) $rx < -27 ? 'lemah' : 'baik') : null,
+        ];
+    }
+
+    /** Nama pemilik yang ditempel saat setting ONT hotspot. */
+    private static function ontName(OntDevice $d): ?string
+    {
+        $snap = (array) $d->parameters_snapshot;
+
+        return ($snap['acs_tag'] ?? null) ?: (((array) ($snap['tags'] ?? []))[0] ?? null);
+    }
+
+    /**
+     * ONT yang bukan milik pelanggan rumahan. Pelanggan rumahan tidak boleh terlihat dari grup reseller.
+     *
+     * @return Collection<int, OntDevice>
+     */
+    private function resellerOnts(): Collection
+    {
+        $home = PppoeCustomer::whereNotNull('ont_sn')->where('ont_sn', '!=', '')->pluck('ont_sn')
+            ->flatMap(fn ($sn) => array_map('strtoupper', SerialNumber::variants($sn)))->flip();
+
+        return OntDevice::with('genieAcsSetting:id,name')->get()->reject(fn (OntDevice $d) => $home->has(strtoupper((string) $d->serial_number)))->values();
+    }
+
+    /** @return array<string, mixed> */
+    private function searchResellerOnt(string $q): array
+    {
+        $q = trim($q);
+        if (mb_strlen($q) < 2) {
+            return ['error' => 'Kata kunci terlalu pendek.'];
+        }
+        $this->freshOnts();
+        $stale = $this->staleServers();
+        $sn = array_map('strtoupper', SerialNumber::variants($q));
+        $found = $this->resellerOnts()->map(function (OntDevice $d) use ($q, $sn) {
+            // ONT tanpa nama bisa jadi modem rumah yang belum didaftarkan: hanya ketemu lewat SN lengkap.
+            $name = self::ontName($d);
+
+            return ['d' => $d, 'skor' => match (true) {
+                in_array(strtoupper((string) $d->serial_number), $sn, true) => 100,
+                $name === null => 0,
+                default => max(self::similarity($q, $name), self::similarity($q, $d->parameters_snapshot['ssid_24'] ?? null)),
+            }];
+        })->filter(fn ($m) => $m['skor'] >= self::MIN_SCORE)->sortByDesc('skor')->take(5)->values();
+
+        return ['ont' => $found->map(fn ($m) => $this->resellerRow($m['d'], $stale) + ['skor' => $m['skor']])->all()]
+            + ($found->isEmpty() ? ['catatan' => 'Tidak ada ONT reseller dengan nama itu. Minta nama reseller/tempat atau SN yang tertulis di modem; bila tetap tidak ada, hubungi admin.'] : $this->confirmNote($found->pluck('skor')->all()));
+    }
+
+    /** @return array<string, mixed> */
+    private function allResellerOnts(): array
+    {
+        $this->freshOnts();
+        $stale = $this->staleServers();
+        [$named, $unnamed] = $this->resellerOnts()->partition(fn (OntDevice $d) => self::ontName($d) !== null);
+        $rows = $named->sortBy(fn (OntDevice $d) => mb_strtolower((string) self::ontName($d)))->map(fn (OntDevice $d) => $this->resellerRow($d, $stale));
+        $sorted = $rows->sortBy(fn ($r) => match (true) {
+            $r['modem'] !== 'menyala' => 0,
+            ($r['sinyal'] ?? null) === 'lemah' => 1,
+            default => 2,
+        });
+
+        return [
+            'total_ont' => $rows->count(), 'per_kondisi_modem' => $rows->countBy('modem')->all(), 'sinyal_lemah' => $rows->where('sinyal', 'lemah')->count(),
+            'ont_belum_diberi_nama' => $unnamed->count(),
+            // shortcut: 60 ONT per jawaban (batas token AI), jadikan per cabang bila ONT reseller jauh lebih banyak.
+            'ditampilkan' => min(60, $rows->count()), 'ont' => $sorted->take(60)->values()->all(),
+        ];
+    }
+
+    /**
+     * @param  list<int>  $stale
+     * @return array<string, mixed>
+     */
+    private function resellerRow(OntDevice $d, array $stale): array
+    {
+        return array_filter(['id' => $d->id, 'nama' => self::ontName($d) ?? 'belum diberi nama', 'server' => $d->genieAcsSetting?->name, 'nama_wifi' => $d->parameters_snapshot['ssid_24'] ?? null]
+            + self::ontCondition($d, $stale), fn ($v) => $v !== null && $v !== '');
     }
 
     /** @return Collection<string, int> username yang sesi PPPoE-nya aktif (MikroTik + RADIUS) sebagai kunci */

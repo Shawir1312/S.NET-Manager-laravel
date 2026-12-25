@@ -10,32 +10,40 @@ use Illuminate\Support\Facades\DB;
 /** Balasan "cek KODE" di grup reseller: dibaca langsung dari database, tanpa AI (cepat & tidak memakai kuota Groq). */
 class VoucherCheckReply
 {
-    private const MAX_CODES = 10;
+    public const MAX_CODES = 10;
 
-    /** Balasan untuk pesan ini, atau null bila bukan perintah cek voucher (obrolan biasa seperti "cek dulu ya" dibiarkan). */
-    public function for(string $text): ?string
+    /**
+     * Balasan untuk pesan ini, atau null bila bukan perintah cek voucher (obrolan biasa seperti "cek dulu ya" dibiarkan).
+     *
+     * @param  string  $help  balasan bila kodenya belum disebut
+     * @param  bool  $toAi  pesan diawali kata pemicu: bila tidak ada voucher yang cocok, serahkan ke AI
+     */
+    public function for(string $text, string $help, bool $toAi = false): ?string
     {
+        if (preg_match('/^cek\s+(semua\s+)?(ont|onu|modem|wi-?fi|sn)(?=\s|$)/iu', trim($text))) {
+            return null;
+        }
         if (! preg_match('/^cek\b(\s+(?:kode\s+)?(?:voucher|vocher|vcr|vc)\b)?[\s:]*(.*)$/isu', trim($text), $m)) {
             return null;
         }
         preg_match_all('/[A-Za-z0-9_\-]{2,64}/', $m[2], $found);
         $codes = collect($found[0])->unique(fn (string $c) => strtolower($c))->values();
         if ($codes->isEmpty()) {
-            return trim($m[2]) === '' ? self::help() : null;
+            return trim($m[2]) === '' ? $help : null;
         }
         $vouchers = Voucher::with(['profile', 'router:id,name'])->whereIn('username', $codes->take(100))->where('status', '!=', 'deleted')->limit(self::MAX_CODES)->get();
         $known = $vouchers->map(fn (Voucher $v) => strtolower($v->username));
         // Kata biasa di sekitar kode ("dong", "kak") tidak dilaporkan; yang mirip kode memuat angka.
         $missing = $codes->reject(fn (string $c) => $known->contains(strtolower($c)));
         $likely = $missing->filter(fn (string $c) => strlen($c) >= 4 && preg_match('/\d/', $c));
-        if ($vouchers->isEmpty() && $likely->isEmpty()) {
+        if ($vouchers->isEmpty() && ($likely->isEmpty() || $toAi)) {
             if ($m[1] === '') {
                 return null;
             }
-            if ($missing->count() > 1) {
-                return self::help(); // mis. "cek voucher dong min"
+            if ($likely->isEmpty() && $missing->count() > 1) {
+                return $help; // mis. "cek voucher dong min"
             }
-            $likely = $missing;
+            $likely = $likely->isEmpty() ? $missing : $likely;
         }
         $reply = $vouchers->map(fn (Voucher $v) => $this->describe($v));
         if ($codes->count() > self::MAX_CODES) {
@@ -45,11 +53,6 @@ class VoucherCheckReply
         }
 
         return $reply->implode("\n\n");
-    }
-
-    public static function help(): string
-    {
-        return '🎫 *Cek voucher '.config('snet.name')."*\nKetik *cek* lalu kode vouchernya, contoh:\n• cek SNET4821\n• cek SNET4821 SNET4822 (maksimal ".self::MAX_CODES.' kode)';
     }
 
     private function describe(Voucher $v): string
