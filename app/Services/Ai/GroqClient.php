@@ -3,6 +3,7 @@
 namespace App\Services\Ai;
 
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
 use RuntimeException;
@@ -32,8 +33,7 @@ class GroqClient implements LlmClient
         // Ada foto: model teks biasa menolak konten gambar → pakai model Groq yang bisa membaca gambar (vision).
         // Bila model gambar tidak ada / gagal, lanjut tanpa foto agar AI tetap menjawab (mis. minta SN diketik).
         try {
-            $vision = self::isVisionModel($this->model) ? $this->model : self::visionModel($this->models());
-            if ($vision) {
+            if ($vision = $this->visionModelId()) {
                 return $this->send($system, $contents, $functions, $vision);
             }
         } catch (ModelBusyException|ModelUnavailableException|RuntimeException $e) {
@@ -41,6 +41,25 @@ class GroqClient implements LlmClient
         }
 
         return $this->send($system, self::withoutImages($contents), $functions, $this->model);
+    }
+
+    /**
+     * Baca satu foto dan kembalikan jawaban teksnya. Berbeda dengan generate(): tidak pernah lanjut tanpa foto, supaya isinya tidak dikarang.
+     *
+     * @param  array{mime: string, data: string}  $image
+     */
+    public function readImage(string $prompt, array $image): string
+    {
+        $vision = $this->visionModelId() ?? throw new RuntimeException('Tidak ada model Groq yang bisa membaca gambar untuk key ini.');
+        $reply = $this->send($prompt, [['role' => 'user', 'parts' => [['inlineData' => ['mimeType' => $image['mime'], 'data' => $image['data']]], ['text' => 'Baca foto ini.']]]], [], $vision);
+
+        return implode("\n", array_column($reply['parts'], 'text'));
+    }
+
+    private function visionModelId(): ?string
+    {
+        return self::isVisionModel($this->model) ? $this->model
+            : Cache::remember('ai.groq-vision.'.sha1($this->apiKey), 3600, fn () => self::visionModel($this->models()));
     }
 
     /**
@@ -135,14 +154,14 @@ class GroqClient implements LlmClient
 
     public static function isVisionModel(string $model): bool
     {
-        return (bool) preg_match('/(llama-4|scout|maverick|vision|-vl|gemma-3)/i', $model);
+        return (bool) preg_match('/(llama-4|scout|maverick|vision|-vl|gemma-3|qwen3\.(?:[89]|\d{2})|muse-spark)/i', $model);
     }
 
-    /** Model vision Groq yang tersedia untuk key ini (Llama 4 Scout/Maverick didahulukan). */
+    /** Model vision Groq yang tersedia untuk key ini. Qwen 3.8 didahulukan: pengganti Llama 4 Scout yang ditutup Groq 17-07-2026. */
     public static function visionModel(array $models): ?string
     {
         $vision = array_values(array_filter($models, [self::class, 'isVisionModel']));
-        usort($vision, fn ($a, $b) => (int) str_contains($b, 'scout') <=> (int) str_contains($a, 'scout'));
+        usort($vision, fn ($a, $b) => (int) str_contains($b, 'qwen') <=> (int) str_contains($a, 'qwen'));
 
         return $vision[0] ?? null;
     }

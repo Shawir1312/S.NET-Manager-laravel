@@ -33,7 +33,10 @@ class HandleWaAssistantMessage implements ShouldBeEncrypted, ShouldQueue
 
     public function handle(WhatsAppAssistant $assistant, WaServiceClient $wa): void
     {
-        $wa->call('POST', '/api/typing', ['jid' => $this->groupJid, 'state' => 'composing', 'seconds' => 150], 5);
+        // Foto tanpa keterangan di grup reseller belum tentu voucher: jangan tampak mengetik lalu diam.
+        if (! $this->hasImage || trim($this->text) !== '') {
+            $wa->call('POST', '/api/typing', ['jid' => $this->groupJid, 'state' => 'composing', 'seconds' => 150], 5);
+        }
         try {
             // Foto (mis. label/barcode ONT) diunduh dari wa-service lalu dikirim ke AI untuk dibaca.
             $media = $this->hasImage && $this->messageId !== '' ? $wa->call('POST', '/api/media', ['message_id' => $this->messageId], 30) : [];
@@ -48,6 +51,11 @@ class HandleWaAssistantMessage implements ShouldBeEncrypted, ShouldQueue
             $wa->call('POST', '/api/typing', ['jid' => $this->groupJid, 'state' => 'paused'], 5);
 
             throw $e;
+        }
+        if ($reply === '') {
+            $wa->call('POST', '/api/typing', ['jid' => $this->groupJid, 'state' => 'paused'], 5);
+
+            return;
         }
         $wa->call('POST', '/api/send', array_filter([
             // Japri dikirim ke nomornya supaya balasan tercatat di percakapan WhatsApp Web yang sama.

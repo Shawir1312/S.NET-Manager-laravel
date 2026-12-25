@@ -24,12 +24,13 @@ use App\Services\WhatsApp\WaServiceClient;
 use App\Services\WhatsApp\WhatsAppGateway;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Throwable;
 
 /**
  * Asisten AI WhatsApp dengan empat jenis chat (lihat scope()): grup admin/teknisi (semua alat), grup cek saja
- * (kondisi pelanggan rumahan, tanpa perubahan), grup reseller ("cek KODE" / "keluarkan KODE" voucher tanpa AI, dan kondisi ONT reseller lewat kata pemicu), dan japri pelanggan terdaftar (dijawab otomatis: cek, tagihan, blokir perangkat, lihat & ganti kode WiFi sendiri). Data diambil lewat AssistantTools; perubahan (ganti WiFi) wajib dikonfirmasi dengan kode.
+ * (kondisi pelanggan rumahan, tanpa perubahan), grup reseller ("cek KODE" / "keluarkan KODE" voucher tanpa AI, foto voucher, dan kondisi ONT reseller lewat kata pemicu), dan japri pelanggan terdaftar (dijawab otomatis: cek, tagihan, blokir perangkat, lihat & ganti kode WiFi sendiri). Data diambil lewat AssistantTools; perubahan (ganti WiFi) wajib dikonfirmasi dengan kode.
  */
 class WhatsAppAssistant
 {
@@ -43,6 +44,9 @@ class WhatsAppAssistant
 
     /** Pesan cek voucher per orang per jam di grup reseller. */
     private const VOUCHER_CHECKS_PER_HOUR = 60;
+
+    /** Foto per orang per hari: kuota gambar Groq kecil (±100 per hari untuk semua grup). */
+    private const VOUCHER_PHOTOS_PER_DAY = 30;
 
     /** Setuju, boleh diikuti kata pelengkap ("ya blokir saja min"). Kata lain (mis. "ya tapi ...") tetap dibaca AI. */
     private const YES = '/^(?:ya+h?|y|iya+h?|ok|oke+|okey|okay|yes|setuju|lanjut(?:kan)?|betul|benar|boleh|siap|gas)(?:[\s,.!]+(?:ya+h?|iya+h?|ok|oke|setuju|lanjut(?:kan)?|betul|benar|blokir|ganti|jalankan|semua(?:nya)?|saja|aja|sekarang|dong|deh|pak|bu|min|admin|kak|mas|mbak|bang))*[\s,.!👍🙏]*$/iu';
@@ -58,6 +62,7 @@ class WhatsAppAssistant
         private readonly OntWifiService $wifi,
         private readonly AuditLogger $audit,
         private readonly VoucherCheckReply $vouchers,
+        private readonly VoucherPhotoReader $photos,
     ) {}
 
     public function enabled(): bool
@@ -174,11 +179,11 @@ class WhatsAppAssistant
     }
 
     /** Pesan grup ini untuk asisten? (grup ditandai + diawali pemicu). Grup lain selalu diabaikan. */
-    public function accepts(string $groupJid, string $text, string $sender = ''): bool
+    public function accepts(string $groupJid, string $text, string $sender = '', bool $hasImage = false): bool
     {
         if ($this->scope($groupJid) === 'reseller') {
             // Cek voucher tidak memakai Groq, jadi tidak perlu API key. Batas per orang supaya kode tidak bisa ditebak-tebak.
-            return $this->settings->get('pppoe', 'ai_enabled') === '1' && ($this->command($text) !== null || $this->vouchers->kickRequest($text) !== null || $this->resellerReply($text) !== null)
+            return $this->settings->get('pppoe', 'ai_enabled') === '1' && (($hasImage && $this->enabled()) || $this->command($text) !== null || $this->vouchers->kickRequest($text) !== null || $this->resellerReply($text) !== null)
                 && RateLimiter::attempt('voucher-check:'.sha1($sender), self::VOUCHER_CHECKS_PER_HOUR, fn () => true, 3600);
         }
 
@@ -192,6 +197,24 @@ class WhatsAppAssistant
         $command = $this->command($text);
 
         return $this->vouchers->for($command ?? $text, $this->help('reseller'), toAi: $command !== null && $this->enabled());
+    }
+
+    /** @return string|null null bila bukan foto voucher, atau sudah diberi tahu bahwa foto sedang tidak bisa dibaca */
+    private function voucherPhoto(array $image, string $groupJid, string $sender): ?string
+    {
+        try {
+            if (! RateLimiter::attempt('voucher-photo:'.sha1($sender), self::VOUCHER_PHOTOS_PER_DAY, fn () => true, 86400)) {
+                throw new \RuntimeException('Batas foto harian pengirim tercapai.');
+            }
+
+            return $this->photos->reply($image, $this->client($this->provider()));
+        } catch (\RuntimeException $e) {
+            Log::warning('Foto voucher tidak bisa dibaca', ['error' => $e->getMessage()]);
+
+            // Belum tentu foto voucher, jadi cukup diberi tahu sekali per jam.
+            return RateLimiter::attempt('voucher-photo-notice:'.sha1($groupJid), 1, fn () => true, 3600)
+                ? '📷 Foto belum bisa dibaca sekarang. Untuk cek voucher, ketik: *cek KODE*' : null;
+        }
     }
 
     /** Alur tambah pelanggan sedang berjalan untuk pengirim ini (balasan boleh tanpa kata pemicu, 10 menit). */
@@ -237,6 +260,18 @@ class WhatsAppAssistant
                 return $reply;
             }
             $reply = $this->resellerReply($text);
+            // Kode yang diketik di keterangan foto lebih pasti daripada fotonya.
+            if ($image && ($reply === null || $reply === $this->help($scope))) {
+                $photo = $this->voucherPhoto($image, $groupJid, $sender);
+                if ($photo !== null) {
+                    $this->audit->log('ai.voucher_checked', null, ['group' => $groupJid, 'sender' => $sender, 'command' => '[foto voucher]']);
+
+                    return $photo;
+                }
+            }
+            if ($reply === null && $this->command($text) === null) {
+                return ''; // foto biasa di grup: jangan dibalas
+            }
             if ($reply !== null || ! $this->enabled()) {
                 $this->audit->log('ai.voucher_checked', null, ['group' => $groupJid, 'sender' => $sender, 'command' => mb_substr($text, 0, 200)]);
 
@@ -430,7 +465,7 @@ class WhatsAppAssistant
         return $this->settings->get('pppoe', $p['model'], $p['default']);
     }
 
-    private function client(string $provider, ?string $model = null): LlmClient
+    private function client(string $provider, ?string $model = null): GroqClient
     {
         $key = (string) $this->settings->secret('pppoe', self::PROVIDERS[$provider]['key']);
         $model ??= $this->model($provider);
@@ -670,7 +705,7 @@ class WhatsAppAssistant
             return "🤖 *AI S.NET*\nSaya asisten AI dari ".config('snet.name')." untuk mengecek kondisi pelanggan rumahan, datanya langsung dari sistem S.NET:\n• {$t} cek budi (internet & modem hidup atau putus)\n• {$t} cek semua ONT\n• {$t} siapa saja yang putus?\n• {$t} berapa perangkat yang terhubung di wifi budi?\n\nCek kecepatan internet: ".route('speedtest')."\n\nGanti kode WiFi dan blokir perangkat tidak bisa dari grup. Pelanggan silakan japri nomor ini dari nomor WhatsApp yang terdaftar, contoh: *ganti kode wifi*";
         }
         if ($scope === 'reseller') {
-            return "🤖 *AI S.NET*\nSaya asisten AI dari ".config('snet.name')." untuk reseller.\n\n🎫 *Cek voucher*: ketik *cek* lalu kodenya (maksimal ".VoucherCheckReply::MAX_CODES." kode)\n• cek SNET4821\n• cek SNET4821 SNET4822\n\n🚪 *Keluarkan yang sedang memakai*: bila voucher sedang online padahal pembeli merasa belum memakai\n• keluarkan SNET4821 (bisa juga: putuskan / kick)"
+            return "🤖 *AI S.NET*\nSaya asisten AI dari ".config('snet.name')." untuk reseller.\n\n🎫 *Cek voucher*: ketik *cek* lalu kodenya (maksimal ".VoucherCheckReply::MAX_CODES." kode)\n• cek SNET4821\n• cek SNET4821 SNET4822\n• atau kirim foto vouchernya ke grup ini\n\n🚪 *Keluarkan yang sedang memakai*: bila voucher sedang online padahal pembeli merasa belum memakai\n• keluarkan SNET4821 (bisa juga: putuskan / kick)"
                 .($this->enabled() ? "\n\n📡 *Cek ONT reseller*: awali dengan *{$t}*\n• {$t} cek ont warung ani\n• {$t} ont reseller mana saja yang mati?\n• {$t} berapa perangkat yang terhubung di ont warung ani?" : '');
         }
         if ($scope === 'self') {
@@ -763,7 +798,7 @@ TXT;
     private function resellerPrompt(): string
     {
         return 'Kamu adalah *AI S.NET*, asisten AI WhatsApp resmi milik '.config('snet.company').' yang terpasang di aplikasi '.config('snet.name').", untuk grup RESELLER voucher hotspot.\n"
-            ."Bila ditanya siapa kamu atau bisa apa: perkenalkan diri sebagai AI S.NET, bukan manusia, lalu jelaskan tanpa memanggil alat: cek voucher (ketik \"cek KODE\"), mengeluarkan perangkat yang memakai voucher (ketik \"keluarkan KODE\"), dan cek ONT/modem reseller (awali {$this->trigger()}): menyala atau mati, kekuatan sinyal, dan jumlah perangkat yang terhubung.\n".<<<'TXT'
+            ."Bila ditanya siapa kamu atau bisa apa: perkenalkan diri sebagai AI S.NET, bukan manusia, lalu jelaskan tanpa memanggil alat: cek voucher (ketik \"cek KODE\" atau kirim foto vouchernya), mengeluarkan perangkat yang memakai voucher (ketik \"keluarkan KODE\"), dan cek ONT/modem reseller (awali {$this->trigger()}): menyala atau mati, kekuatan sinyal, dan jumlah perangkat yang terhubung.\n".<<<'TXT'
 Jawab dalam Bahasa Indonesia yang ramah, singkat, dan mudah dimengerti orang awam. Pakai format WhatsApp (*tebal*, daftar dengan •). Jangan pakai tabel. Selalu ambil data lewat alat, jangan mengarang. Jangan menyebut id ONT.
 • Satu ONT: cari_ont_reseller dengan nama reseller/tempatnya. Bila hasilnya beberapa kandidat atau skor < 100, tanyakan yang dimaksud.
 • "Cek semua ONT" / "ONT mana yang mati": semua_ont_reseller. Tulis ringkasan jumlahnya dulu, lalu yang mati/bermasalah beserta penjelasannya, lalu yang normal satu baris per ONT. Bila ditampilkan < total_ont, sebutkan sisanya.

@@ -10,17 +10,20 @@ use App\Models\PppoeCustomer;
 use App\Models\Router;
 use App\Models\User;
 use App\Models\Voucher;
+use App\Services\Ai\AiNews;
 use App\Services\Ai\AssistantTools;
 use App\Services\Ai\GroqClient;
 use App\Services\Ai\WhatsAppAssistant;
 use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\ONT\OntClientService;
 use App\Services\Settings\SnetSettings;
+use App\Services\WhatsApp\WaServiceClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\FakeMikrotik;
 use Tests\TestCase;
@@ -270,6 +273,87 @@ class ResellerVoucherCheckTest extends TestCase
 
         $this->assertStringContainsString('Belum dipakai', $this->say('cek abcdef'));
         $this->assertStringContainsString('Tidak ditemukan', $this->say('cek voucher abcdeg'));
+    }
+
+    /** Kirim foto ke grup reseller; null = tidak diproses, '' = diproses tetapi tidak dibalas. */
+    private function photo(string $caption = '', array $codes = []): ?string
+    {
+        $assistant = app(WhatsAppAssistant::class);
+
+        return $assistant->accepts(self::RESELLER, $caption, '6281', true)
+            ? $assistant->handle(self::RESELLER, '6281', 'Reseller', $caption, ['mime' => 'image/jpeg', 'data' => 'AAA', 'codes' => $codes]) : null;
+    }
+
+    /** @param  string|int  ...$answers  jawaban model gambar, atau kode status HTTP */
+    private function fakeVision(string|int ...$answers): void
+    {
+        Sleep::fake();
+        app(SnetSettings::class)->put('pppoe', ['ai_groq_key' => 'gsk_TESTKEY', 'ai_groq_model' => 'openai/gpt-oss-120b']);
+        $seq = Http::sequence();
+        foreach ($answers as $a) {
+            is_int($a) ? $seq->push(['error' => ['message' => 'batas']], $a) : $seq->push(['choices' => [['message' => ['role' => 'assistant', 'content' => $a]]]]);
+        }
+        Http::fake([GroqClient::BASE.'/models' => Http::response(['data' => [['id' => 'openai/gpt-oss-120b'], ['id' => 'qwen/qwen3.8-27b']]]), GroqClient::BASE.'/chat/completions' => $seq]);
+    }
+
+    public function test_voucher_photo_is_read_and_answered_from_the_database(): void
+    {
+        $this->assertNull($this->photo(), 'tanpa API key foto diabaikan');
+        $this->voucher('f2bygkas');
+        $this->voucher('SNET5555');
+        $this->fakeVision('{"voucher": true, "kode": ["f2bygkas"]}', "```json\n{\"voucher\": true, \"kode\": [\"fzbygka5\", \"zzzz9999\"]}\n```", '{"voucher": true, "kode": []}', '{"voucher": false, "kode": []}');
+
+        $reply = $this->photo();
+        $this->assertStringContainsString('🎫 *f2bygkas*', $reply);
+        $this->assertStringContainsString('Belum dipakai', $reply);
+        $sent = Http::recorded()->map(fn ($r) => $r[0])->last();
+        $this->assertSame('qwen/qwen3.8-27b', $sent['model']);
+        $this->assertStringContainsString('image_url', $sent->body());
+
+        $reply = $this->photo('cek');
+        $this->assertStringContainsString('yang paling mirip di sistem *f2bygkas*', $reply);
+        $this->assertStringContainsString('Terbaca *zzzz9999*, tetapi tidak ada', $reply);
+        $this->assertStringContainsString('belum terbaca jelas', $this->photo());
+        $this->assertSame('', $this->photo('barang baru datang'), 'foto biasa tidak dibalas');
+
+        // Kode di keterangan atau QR sudah pasti: Groq tidak dipakai (urutan jawaban palsu sudah habis).
+        $this->assertStringContainsString('SNET5555', $this->photo('cek SNET5555'));
+        $this->assertStringContainsString('SNET5555', $this->photo('', [['format' => 'QR', 'text' => 'http://wifi.snet/login?username=SNET5555&password=x']]));
+    }
+
+    public function test_ambiguous_photo_code_is_not_guessed(): void
+    {
+        $this->voucher('ab25cd');
+        $this->voucher('abz5cd');
+        $this->fakeVision('{"voucher": true, "kode": ["abzscd"]}');
+        $reply = $this->photo();
+        $this->assertStringContainsString('tidak ada di sistem', $reply);
+        $this->assertStringNotContainsString('ab25cd', $reply);
+    }
+
+    public function test_unreadable_photos_are_reported_once_an_hour(): void
+    {
+        $this->fakeVision(429, 429, 429, 429, 429, 429);
+        $this->assertStringContainsString('Foto belum bisa dibaca', $this->photo());
+        $this->assertSame('', $this->photo());
+    }
+
+    public function test_ordinary_photo_sends_nothing_to_the_group(): void
+    {
+        $this->fakeVision('{"voucher": false}');
+        Http::fake(['*/api/media' => Http::response(['success' => true, 'base64' => 'AAA']), '*/api/*' => Http::response(['success' => true])]);
+        (new HandleWaAssistantMessage(self::RESELLER, '6281', 'A', '', 'M1', '', true))->handle(app(WhatsAppAssistant::class), app(WaServiceClient::class));
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/api/send') || ($r['state'] ?? '') === 'composing');
+    }
+
+    public function test_news_reaches_every_reseller_group_once(): void
+    {
+        app(SnetSettings::class)->put('pppoe', ['ai_groq_key' => 'gsk_TESTKEY', 'ai_self_service' => '0', 'ai_news_sent' => json_encode([self::RESELLER => '2099-01-01'])]);
+        Http::fake(['*/api/send' => Http::response(['success' => true])]);
+        $this->assertSame([2, 0], [app(AiNews::class)->send(), app(AiNews::class)->send()]);
+        $sent = Http::recorded()->map(fn ($r) => $r[0]);
+        $this->assertSame([self::RESELLER, self::RESELLER_2], $sent->pluck('phone')->all());
+        $this->assertStringContainsString('foto', $sent[0]['message']);
     }
 
     public function test_guessing_codes_is_limited_per_person(): void

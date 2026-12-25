@@ -149,7 +149,7 @@ Artisan::command('snet:mikrotik-check {router? : id router (kosong = semua)}', f
 
 Artisan::command('snet:ai-news', function (AiNews $news) {
     $this->info('Pengumuman pembaruan AI terkirim ke '.$news->send().' grup.');
-})->purpose('Umumkan kemampuan baru asisten AI ke grup pelanggan rumahan (sekali per grup)');
+})->purpose('Umumkan kemampuan baru asisten AI ke grup pelanggan rumahan dan reseller (sekali per grup)');
 
 Schedule::command('snet:ai-news')->everyTenMinutes()->between('8:00', '20:00')->withoutOverlapping();
 
