@@ -597,6 +597,6 @@ $err = fn (string $k) => isset($errors[$k]) ? '<div class="invalid-feedback">'.h
 <?php } ?>
     </div>
 </div>
-<p class="text-center text-white-50 small mt-3">S.NET MANAGER · PT Network Inovation Solutions</p>
+<p class="text-center text-white-50 small mt-3">S.NET MANAGER · PT NETWORK INOVATIF SOLUTIONS</p>
 </body>
 </html>
