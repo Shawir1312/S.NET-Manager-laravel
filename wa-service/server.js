@@ -10,6 +10,8 @@ const qrcode = require('qrcode');
 const pino = require('pino');
 const fs = require('fs');
 const path = require('path');
+const http = require('http');
+const https = require('https');
 const Baileys = require('@whiskeysockets/baileys');
 const {
     default: makeWASocket,
@@ -564,21 +566,28 @@ async function notifyWebhook(msgData) {
     const webhookUrl = gatewayConfig.webhook_url || process.env.WEBHOOK_URL || 'http://127.0.0.1/webhooks/wa-inbox';
 
     try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 6000);
-
-        await fetch(webhookUrl, {
-            method: 'POST',
-            // Token rahasia dari setup-server.sh (WEBHOOK_TOKEN); Host mengikuti URL webhook (bukan domain lama).
-            headers: {
-                'Content-Type': 'application/json',
-                'X-Webhook-Token': process.env.WEBHOOK_TOKEN || ''
-            },
-            body: JSON.stringify(msgData),
-            signal: controller.signal
+        const url = new URL(webhookUrl);
+        const body = JSON.stringify(msgData);
+        // Bukan fetch: fetch mengabaikan header Host, padahal lewat 127.0.0.1 nginx memilih situs dari Host (WEBHOOK_HOST).
+        const status = await new Promise((resolve, reject) => {
+            const req = (url.protocol === 'https:' ? https : http).request(url, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Content-Length': Buffer.byteLength(body),
+                    'X-Webhook-Token': process.env.WEBHOOK_TOKEN || '',
+                    ...(url.hostname === '127.0.0.1' && process.env.WEBHOOK_HOST ? { Host: process.env.WEBHOOK_HOST } : {})
+                },
+                signal: AbortSignal.timeout(6000)
+            }, (res) => {
+                res.resume();
+                res.on('end', () => resolve(res.statusCode));
+                res.on('error', reject);
+            });
+            req.on('error', reject);
+            req.end(body);
         });
-
-        clearTimeout(timeout);
+        if (status >= 300) console.warn(`>>> [WA-GATEWAY] Webhook ditolak aplikasi: HTTP ${status}`);
     } catch (err) {
         console.warn('>>> [WA-GATEWAY] Webhook error (non-fatal):', err?.message);
     }

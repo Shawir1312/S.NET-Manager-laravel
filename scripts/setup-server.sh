@@ -289,13 +289,30 @@ wa_deps_stale() {
     [ ! -d "$dir/node_modules/@whiskeysockets" ] || [ ! -f "$dir/node_modules/.package-lock.json" ] || [ "$dir/package.json" -nt "$dir/node_modules/.package-lock.json" ]
 }
 
+app_env() { grep -E "^$1=" "$APP_DIR/.env" 2>/dev/null | cut -d= -f2- | tr -d '"'"'"; }
+
+# Token webhook = sha256(APP_KEY + "wa-webhook"), sama dengan WaInboxWebhookController::token().
+wa_token() { printf '%s' "$(app_env APP_KEY)wa-webhook" | sha256sum | cut -d' ' -f1; }
+
+# Alamat webhook untuk wa-service: "URL HOST". Aplikasinya di server yang sama, jadi lewat 127.0.0.1 supaya pesan tidak memutar
+# (dan bisa tertahan) di Cloudflare. Hanya bila aplikasi ini memang yang menjawab di sana (422 = isi kosong ditolak webhook).
+wa_webhook() {
+    local url host; url="$(app_env APP_URL)"; url="${url%/}"
+    host="${url#*://}"; host="${host%%/*}"
+    if [ -n "$host" ] && [ "$(curl -s -o /dev/null -m 5 -w '%{http_code}' -X POST -H "Host: $host" -H 'Accept: application/json' -H "X-Webhook-Token: $(wa_token)" http://127.0.0.1/webhooks/wa-inbox)" = 422 ]; then
+        echo "http://127.0.0.1/webhooks/wa-inbox $host"
+    else
+        echo "${url:-http://127.0.0.1}/webhooks/wa-inbox"
+    fi
+}
+
 step_whatsapp() {
     if ! command -v node >/dev/null || [ "$(node -v | tr -dc 0-9 | cut -c1-2)" -lt 18 ]; then
         info "Memasang Node.js 20…"
         curl -fsSL https://deb.nodesource.com/setup_20.x | bash - >/dev/null 2>&1
         apt_install nodejs
     fi
-    local dir="$APP_DIR/wa-service" url
+    local dir="$APP_DIR/wa-service" url host
     [ -f "$dir/server.js" ] || die "Folder wa-service tidak ditemukan."
     # Pasang ulang paket bila belum ada atau package.json lebih baru dari instalasi terakhir (paket baru, mis. zxing-wasm).
     if wa_deps_stale; then
@@ -304,11 +321,7 @@ step_whatsapp() {
         mkdir -p "$APP_DIR/storage/app/npm-home" && chown "$WEB_USER":"$WEB_USER" "$APP_DIR/storage/app/npm-home"
         (cd "$dir" && sudo -u "$WEB_USER" env HOME="$APP_DIR/storage/app/npm-home" npm install --omit=dev --no-audit --no-fund >/dev/null 2>&1 && touch node_modules/.package-lock.json) || die "npm install gagal di $dir"
     fi
-    url="$(grep -E '^APP_URL=' "$APP_DIR/.env" 2>/dev/null | cut -d= -f2- | tr -d '"'"'")"
-    # Token webhook = sha256(APP_KEY + "wa-webhook"), sama dengan WaInboxWebhookController::token().
-    local appkey token
-    appkey="$(grep -E '^APP_KEY=' "$APP_DIR/.env" 2>/dev/null | cut -d= -f2- | tr -d '"'"'")"
-    token="$(printf '%s' "${appkey}wa-webhook" | sha256sum | cut -d' ' -f1)"
+    read -r url host <<<"$(wa_webhook)"
     cat > /etc/systemd/system/snet-wa.service <<EOF
 [Unit]
 Description=S.NET WhatsApp Gateway (Baileys)
@@ -323,8 +336,9 @@ Restart=always
 RestartSec=5
 Environment=PORT=3000
 Environment=NODE_ENV=production
-Environment=WEBHOOK_URL=${url:-http://127.0.0.1}/webhooks/wa-inbox
-Environment=WEBHOOK_TOKEN=$token
+Environment=WEBHOOK_URL=$url
+Environment=WEBHOOK_HOST=$host
+Environment=WEBHOOK_TOKEN=$(wa_token)
 [Install]
 WantedBy=multi-user.target
 EOF
@@ -463,8 +477,10 @@ step_post_update() {
     fi
     step_opcache
     if [ -f /etc/systemd/system/snet-wa.service ]; then
-        # Unit lama tanpa WEBHOOK_TOKEN -> tulis ulang lewat step_whatsapp sekali.
-        if changed wa-service/package.json wa-service/package-lock.json || ! grep -q WEBHOOK_TOKEN /etc/systemd/system/snet-wa.service || wa_deps_stale; then step_whatsapp
+        # Unit lama tanpa WEBHOOK_TOKEN, atau domain (APP_URL) berganti -> tulis ulang lewat step_whatsapp.
+        local url host; read -r url host <<<"$(wa_webhook)"
+        if changed wa-service/package.json wa-service/package-lock.json || ! grep -q WEBHOOK_TOKEN /etc/systemd/system/snet-wa.service \
+            || ! grep -qxF "Environment=WEBHOOK_URL=$url" /etc/systemd/system/snet-wa.service || ! grep -qxF "Environment=WEBHOOK_HOST=$host" /etc/systemd/system/snet-wa.service || wa_deps_stale; then step_whatsapp
         elif changed wa-service; then systemctl restart snet-wa && ok "Layanan WhatsApp direstart."; fi
     fi
     if changed scripts/setup-server.sh || [ ! -x /usr/local/bin/s ]; then
