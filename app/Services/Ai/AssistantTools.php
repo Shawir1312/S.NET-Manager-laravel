@@ -42,10 +42,10 @@ class AssistantTools
     private const SCOPED_TOOLS = [
         'check' => ['cari_pelanggan', 'status_pelanggan', 'perangkat_terhubung', 'pelanggan_putus', 'semua_ont'],
         'reseller' => ['cari_ont_reseller', 'semua_ont_reseller', 'perangkat_ont_reseller', 'cek_voucher'],
-        'self' => ['status_pelanggan', 'tagihan_dan_isolir', 'perangkat_terhubung', 'usul_ganti_wifi'],
+        'self' => ['status_pelanggan', 'tagihan_dan_isolir', 'perangkat_terhubung', 'usul_blokir_perangkat', 'usul_ganti_wifi'],
     ];
 
-    /** @var list<array{code: string, summary: string}> usulan yang dibuat pada percakapan ini */
+    /** @var list<array{code: string, action: string, summary: string}> usulan yang dibuat pada percakapan ini */
     public array $proposals = [];
 
     /** @var list<array{customer_id: int, name: string, ssid: ?string, password: string}> password WiFi yang ditempel sistem ke balasan (tidak pernah dikirim ke AI) */
@@ -162,6 +162,8 @@ class AssistantTools
                 'parameters' => ['type' => 'OBJECT', 'properties' => ['id' => ['type' => 'INTEGER', 'description' => 'id ONT dari cari_ont_reseller / semua_ont_reseller']], 'required' => ['id']]],
             ['name' => 'cek_voucher', 'description' => 'Status voucher hotspot berdasarkan kode lengkap: belum dipakai, aktif (sisa waktu), atau habis.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => ['kode' => ['type' => 'STRING', 'description' => 'kode voucher PERSIS seperti ditulis pengguna; beberapa kode dipisah spasi']], 'required' => ['kode']]],
+            ['name' => 'usul_blokir_perangkat', 'description' => 'Siapkan blokir (atau buka blokir) SATU perangkat di modem pelanggan. Belum dijalankan sampai pelanggan membalas YA. Kode perangkat diambil dari perangkat_terhubung.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => $id + ['kode' => ['type' => 'STRING', 'description' => 'kode 4 karakter perangkat dari perangkat_terhubung'], 'buka' => ['type' => 'BOOLEAN', 'description' => 'true = buka blokir']], 'required' => ['id', 'kode']]],
             ['name' => 'usul_ganti_wifi', 'description' => 'Siapkan ganti kode/password WiFi. Belum dijalankan sampai pelanggan membalas YA.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => $id + ['password_baru' => ['type' => 'STRING', 'description' => 'kode/password WiFi baru PERSIS seperti ditulis pelanggan (huruf besar/kecil sama), 8-63 karakter']], 'required' => ['id', 'password_baru']]],
         ];
@@ -198,6 +200,7 @@ class AssistantTools
                 'semua_ont_reseller' => $this->allResellerOnts(),
                 'perangkat_ont_reseller' => ($d = $this->resellerOnts()->firstWhere('id', $id)) ? $this->devicesOn($d, (string) self::ontName($d), withNames: false) : ['error' => 'ONT reseller tidak ditemukan.'],
                 'cek_voucher' => ['hasil' => app(VoucherCheckReply::class)->for('cek voucher '.($args['kode'] ?? ''), 'Kode voucher belum disebut.')],
+                'usul_blokir_perangkat' => $this->proposeBlock($id, (string) ($args['kode'] ?? ''), ! filter_var($args['buka'] ?? false, FILTER_VALIDATE_BOOL), $ctx),
                 'usul_ganti_wifi' => $this->proposeWifi($id, $args['password_baru'] ?? null, null, $ctx),
             };
         }
@@ -385,16 +388,65 @@ class AssistantTools
     /** @return array<string, mixed> */
     private function devicesOn(OntDevice $device, string $name, bool $withNames): array
     {
-        // Membaca modem butuh belasan detik; pertanyaan beruntun di grup memakai hasil semenit terakhir.
-        $clients = Cache::remember("ai.clients.{$device->id}", 60, fn () => rescue(fn () => app(OntClientService::class)->read($device)['clients'], null, report: false));
-        if ($clients === null) {
+        $read = $this->readClients($device);
+        if ($read === null) {
             return ['error' => 'Modem tidak menjawab (mati, kabel putus, atau server modem sedang tidak terhubung), jumlah perangkat tidak bisa dibaca.'];
         }
-        $on = collect($clients)->filter(fn ($p) => $p['active'] !== false && ! $p['blocked']);
+        $row = fn (array $p) => ['nama' => $p['name'] ?? 'tanpa nama', 'kode' => self::clientCode($p['mac']), 'lewat' => $p['via']];
+        $on = collect($read['clients'])->filter(fn ($p) => $p['active'] !== false && ! $p['blocked']);
         $wifi = $on->filter(fn ($p) => str_starts_with((string) $p['via'], 'WiFi'))->count();
 
         return ['nama' => $name, 'jumlah_perangkat' => $on->count(), 'lewat_wifi' => $wifi, 'lewat_kabel_atau_lainnya' => $on->count() - $wifi]
-            + ($withNames ? ['perangkat' => $on->take(30)->map(fn ($p) => ['nama' => $p['name'] ?? 'tanpa nama', 'lewat' => $p['via']])->values()->all()] : []);
+            + ($withNames ? [
+                'perangkat' => $on->take(30)->map($row)->values()->all(),
+                'diblokir' => collect($read['clients'])->where('blocked', true)->take(30)->map($row)->values()->all(),
+                'modem_mendukung_blokir' => $read['can_block'],
+            ] : []);
+    }
+
+    /**
+     * Membaca modem butuh belasan detik; pertanyaan beruntun memakai hasil semenit terakhir.
+     *
+     * @return array{can_block: bool, clients: list<array<string, mixed>>}|null null = modem tidak menjawab
+     */
+    private function readClients(OntDevice $device): ?array
+    {
+        return Cache::remember(self::clientsKey($device), 60, fn () => rescue(fn () => app(OntClientService::class)->read($device), null, report: false));
+    }
+
+    public static function clientsKey(OntDevice $device): string
+    {
+        return "ai.ont-clients.{$device->id}";
+    }
+
+    /** Penanda perangkat untuk AI & pelanggan: 4 karakter terakhir MAC (MAC lengkap tidak dikirim ke AI). */
+    private static function clientCode(string $mac): string
+    {
+        return substr(strtoupper((string) preg_replace('/[^0-9A-Fa-f]/', '', $mac)), -4);
+    }
+
+    /** @return array<string, mixed> */
+    private function proposeBlock(int $id, string $code, bool $block, array $ctx): array
+    {
+        $c = PppoeCustomer::find($id);
+        $device = $c?->ontDevice();
+        $read = $device ? $this->readClients($device) : null;
+        $found = collect($read['clients'] ?? [])->filter(fn ($p) => self::clientCode($p['mac']) === self::clientCode($code))->values();
+        $error = match (true) {
+            ! $device => 'Modem belum terdaftar di sistem.',
+            $read === null => 'Modem tidak menjawab, blokir belum bisa disiapkan.',
+            ! $read['can_block'] => 'Modem ini belum mendukung blokir perangkat. Sarankan ganti kode WiFi supaya perangkat yang tidak dikenal terputus.',
+            $found->count() !== 1 => 'Perangkat dengan kode itu tidak ditemukan atau lebih dari satu. Panggil perangkat_terhubung lagi; bila tetap, arahkan ke portal pelanggan.',
+            $found[0]['blocked'] === $block => $block ? 'Perangkat itu sudah diblokir.' : 'Perangkat itu tidak sedang diblokir.',
+            default => null,
+        };
+        if ($error) {
+            return ['error' => $error];
+        }
+        $label = ($found[0]['name'] ?? 'tanpa nama').' (kode '.self::clientCode($found[0]['mac']).')';
+
+        return $this->propose($block ? 'block_client' : 'unblock_client', ['customer_id' => $c->id, 'mac' => $found[0]['mac'], 'label' => $label],
+            ($block ? 'Blokir' : 'Buka blokir')." {$label} di WiFi {$c->full_name}", $ctx);
     }
 
     /** @return array<string, mixed> */
@@ -769,7 +821,7 @@ class AssistantTools
             $code = (string) random_int(1000, 9999);
         } while (Cache::has(self::pendingKey($ctx['group'], $code)));
         Cache::put(self::pendingKey($ctx['group'], $code), ['action' => $action, 'requested_by' => $ctx['sender']] + $payload, now()->addMinutes(self::PENDING_TTL_MINUTES));
-        $this->proposals[] = ['code' => $code, 'summary' => $summary];
+        $this->proposals[] = ['code' => $code, 'action' => $action, 'summary' => $summary];
 
         // Ringkasan japri memuat kode WiFi lengkap, jadi tidak ikut dikirim ke AI.
         return ['usulan_dibuat' => true] + (($ctx['scope'] ?? 'staff') === 'staff' ? ['ringkasan' => $summary] : [])

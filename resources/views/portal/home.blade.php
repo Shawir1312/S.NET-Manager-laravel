@@ -105,6 +105,7 @@
                 <div class="speed-card speed-card-dl"><div class="speed-card-header">⬇️ Download</div><div class="speed-val-box"><span class="speed-num" id="dl">0</span> <span class="speed-unit" id="dlu">kbps</span></div></div>
                 <div class="speed-card speed-card-ul"><div class="speed-card-header">⬆️ Upload</div><div class="speed-val-box"><span class="speed-num" id="ul">0</span> <span class="speed-unit" id="ulu">kbps</span></div></div>
             </div>
+            <a href="{{ route('speedtest') }}" class="btn btn-o btn-full" style="margin-top:12px;box-sizing:border-box">⚡ Cek Kecepatan Internet</a>
         </div>
     </div>
 </div>

@@ -9,6 +9,7 @@ use App\Models\OntDevice;
 use App\Models\PppoeCustomer;
 use App\Models\Router;
 use App\Models\User;
+use App\Services\Ai\AiNews;
 use App\Services\Ai\AssistantTools;
 use App\Services\Ai\GroqClient;
 use App\Services\Ai\WhatsAppAssistant;
@@ -187,7 +188,8 @@ class WhatsAppAssistantCustomerTest extends TestCase
         $this->assertSame(['nama' => 'Budi Santoso', 'jumlah_perangkat' => 2, 'lewat_wifi' => 1, 'lewat_kabel_atau_lainnya' => 1], $group);
         // Pemiliknya melihat nama perangkat (hasil semenit terakhir dipakai ulang), tetap tanpa MAC/IP.
         $own = app(AssistantTools::class)->call('perangkat_terhubung', $args, ['group' => self::CHAT, 'sender' => self::PHONE, 'scope' => 'self', 'customer_ids' => [$this->budi->id]]);
-        $this->assertSame(['nama' => 'HP-Budi', 'lewat' => 'WiFi RUMAH'], $own['perangkat'][0]);
+        $this->assertSame(['nama' => 'HP-Budi', 'kode' => 'EEFF', 'lewat' => 'WiFi RUMAH'], $own['perangkat'][0]);
+        $this->assertCount(1, $own['diblokir']);
         $this->assertStringNotContainsString('AA:BB', json_encode($own));
     }
 
@@ -229,6 +231,87 @@ class WhatsAppAssistantCustomerTest extends TestCase
         PppoeCustomer::factory()->for($this->router)->create(['phone' => self::PHONE]);
         $this->mock(OntWifiService::class, fn ($m) => $m->shouldNotReceive('change'));
         $this->assertStringContainsString('tidak bisa dijalankan', $this->say(self::CHAT, self::PHONE, 'ya'));
+    }
+
+    /** @return array<string, mixed> */
+    private function client(string $mac, ?string $name, bool $blocked = false): array
+    {
+        return ['mac' => $mac, 'name' => $name, 'ip' => null, 'via' => 'WiFi RUMAH', 'active' => ! $blocked, 'blocked' => $blocked];
+    }
+
+    public function test_customer_blocks_unknown_device_on_own_modem_after_yes(): void
+    {
+        $device = OntDevice::create(['genieacs_id' => 'X-1', 'serial_number' => 'FHTT11112222']);
+        $list = ['can_block' => true, 'clients' => [$this->client('AA:BB:CC:DD:11:22', 'HP-Asing'), $this->client('AA:BB:CC:DD:33:44', null, true)]];
+        $this->mock(OntClientService::class, function ($m) use ($list, $device) {
+            $m->shouldReceive('read')->andReturn($list);
+            $m->shouldReceive('block')->once()->withArgs(fn ($d, $mac) => $d->is($device) && $mac === 'AA:BB:CC:DD:11:22')->andReturn($list);
+            $m->shouldReceive('unblock')->once()->withArgs(fn ($d, $mac) => $d->is($device) && $mac === 'AA:BB:CC:DD:33:44')->andThrow(new \RuntimeException('Modem tidak menjawab.'));
+        });
+        $this->fakeAi(['usul_blokir_perangkat', ['id' => $this->budi->id, 'kode' => '11:22']], 'Siap.', ['usul_blokir_perangkat', ['id' => $this->budi->id, 'kode' => '3344', 'buka' => true]], 'Siap.');
+
+        $reply = $this->say(self::CHAT, self::PHONE, 'blokir HP-Asing');
+        $this->assertStringContainsString('Blokir HP-Asing (kode 1122)', $reply);
+        $this->assertStringContainsString('Pastikan bukan HP yang sedang Anda pakai', $reply);
+        $this->assertStringContainsString('✅ HP-Asing (kode 1122) sudah diblokir', $this->say(self::CHAT, self::PHONE, 'ya'));
+        $this->assertDatabaseHas('audit_logs', ['action' => 'ont.client_blocked']);
+
+        $this->assertStringContainsString('Buka blokir tanpa nama (kode 3344)', $this->say(self::CHAT, self::PHONE, 'buka blokir'));
+        $this->assertSame('❌ Gagal: Modem tidak menjawab.', $this->say(self::CHAT, self::PHONE, 'ya'));
+        $this->assertStringNotContainsString('AA:BB', json_encode($this->sentToAi()), 'MAC lengkap tidak dikirim ke AI');
+    }
+
+    public function test_block_is_refused_for_others_unknown_codes_and_unsupported_modems(): void
+    {
+        OntDevice::create(['genieacs_id' => 'X-1', 'serial_number' => 'FHTT11112222']);
+        $read = ['can_block' => true, 'clients' => [$this->client('AA:BB:CC:DD:11:22', 'A'), $this->client('AA:BB:CC:EE:11:22', 'B'), $this->client('AA:BB:CC:EE:55:66', 'C')]];
+        $this->mock(OntClientService::class, function ($m) use (&$read) {
+            $m->shouldReceive('read')->andReturnUsing(function () use (&$read) {
+                return $read;
+            });
+        });
+        $tools = app(AssistantTools::class);
+        $own = ['group' => self::CHAT, 'sender' => self::PHONE, 'scope' => 'self', 'customer_ids' => [$this->budi->id]];
+        $call = fn (array $args, array $ctx) => $tools->call('usul_blokir_perangkat', $args + ['id' => $this->budi->id], $ctx)['error'] ?? null;
+
+        $this->assertSame('Tidak diizinkan di chat ini.', $call(['kode' => '5566'], ['scope' => 'check'] + $own));
+        $this->assertStringContainsString('terdaftar atas nomor', $call(['id' => $this->siti->id, 'kode' => '5566'], $own));
+        $this->assertStringContainsString('lebih dari satu', $call(['kode' => '1122'], $own));
+        $this->assertStringContainsString('tidak ditemukan', $call(['kode' => ''], $own));
+        $this->assertStringContainsString('tidak sedang diblokir', $call(['kode' => '5566', 'buka' => true], $own));
+        $read['can_block'] = false;
+        Cache::flush();
+        $this->assertStringContainsString('belum mendukung', $call(['kode' => '5566'], $own));
+        $this->assertSame([], $tools->proposals);
+    }
+
+    public function test_speedtest_page_is_public_and_linked_by_the_assistant(): void
+    {
+        $this->get('/speedtest')->assertOk()->assertSee('Cek Kecepatan');
+        $this->fakeAi('ok', 'ok');
+        $this->say(self::CHECK, '6281', '/ai speedtest');
+        $this->say(self::CHAT, self::PHONE, 'speedtest');
+        foreach ($this->sentToAi() as $sent) {
+            $this->assertStringContainsString(route('speedtest'), $sent['messages'][0]['content']);
+        }
+    }
+
+    public function test_ai_news_is_sent_once_to_check_groups_only(): void
+    {
+        $up = false;
+        Http::fake(['*/api/send' => function () use (&$up) {
+            return $up ? Http::response(['success' => true]) : Http::response(['success' => false, 'message' => 'WhatsApp belum terhubung'], 503);
+        }]);
+        for ($i = 0; $i < 5; $i++) {
+            $this->assertSame(0, app(AiNews::class)->send(), 'WA terputus: dicoba lagi nanti');
+        }
+        $up = true;
+        $this->assertSame([1, 0], [app(AiNews::class)->send(), app(AiNews::class)->send()]);
+        Http::assertSent(fn (Request $r) => $r['phone'] === self::CHECK && str_contains($r['message'], route('speedtest')) && ! str_contains($r['message'], '{'));
+        Http::assertNotSent(fn (Request $r) => $r['phone'] === self::STAFF);
+
+        app(SnetSettings::class)->put('pppoe', ['ai_news_sent' => '[]', 'ai_self_service' => '0']);
+        $this->assertSame(0, app(AiNews::class)->send(), 'japri dimatikan');
     }
 
     private function assertQueued(bool $expected, array $data, string $why, bool $token = true): void

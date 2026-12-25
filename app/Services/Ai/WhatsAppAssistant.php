@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\Audit\AuditLogger;
 use App\Services\GenieACS\GenieACSService;
 use App\Services\ONT\HotspotOntSetup;
+use App\Services\ONT\OntClientService;
 use App\Services\ONT\OntLookupService;
 use App\Services\Pppoe\BillingService;
 use App\Services\Pppoe\CustomerOntProvisioner;
@@ -29,7 +30,7 @@ use Throwable;
 
 /**
  * Asisten AI WhatsApp dengan empat jenis chat (lihat scope()): grup admin/teknisi (semua alat), grup cek saja
- * (kondisi pelanggan rumahan, tanpa perubahan), grup reseller ("cek KODE" / "keluarkan KODE" voucher tanpa AI, dan kondisi ONT reseller lewat kata pemicu), dan japri pelanggan terdaftar (dijawab otomatis: cek, tagihan, ganti kode WiFi sendiri). Data diambil lewat AssistantTools; perubahan (ganti WiFi) wajib dikonfirmasi dengan kode.
+ * (kondisi pelanggan rumahan, tanpa perubahan), grup reseller ("cek KODE" / "keluarkan KODE" voucher tanpa AI, dan kondisi ONT reseller lewat kata pemicu), dan japri pelanggan terdaftar (dijawab otomatis: cek, tagihan, blokir perangkat & ganti kode WiFi sendiri). Data diambil lewat AssistantTools; perubahan (ganti WiFi) wajib dikonfirmasi dengan kode.
  */
 class WhatsAppAssistant
 {
@@ -257,7 +258,7 @@ class WhatsAppAssistant
                 Cache::forget(AssistantTools::pendingKey($groupJid, $code));
                 Cache::forget(self::selfPendingKey($groupJid));
 
-                return 'Baik, kode WiFi tidak jadi diganti.';
+                return 'Baik, dibatalkan. Tidak ada yang diubah.';
             }
         }
         if ($command === '' && $image) {
@@ -320,7 +321,11 @@ class WhatsAppAssistant
         }
         if ($scope === 'self' && $p = last($this->tools->proposals)) {
             Cache::put(self::selfPendingKey($groupJid), $p['code'], now()->addMinutes(AssistantTools::PENDING_TTL_MINUTES));
-            $reply .= "\n\n🔐 *{$p['summary']}*\nBalas *YA* untuk mengganti, atau *BATAL*. Semua perangkat akan terputus dan perlu disambungkan ulang dengan kode baru.";
+            $reply .= "\n\n🔐 *{$p['summary']}*\nBalas *YA* untuk menjalankan, atau *BATAL*.".match ($p['action']) {
+                'block_client' => ' Perangkat itu tidak bisa internet lewat modem Anda. Pastikan bukan HP yang sedang Anda pakai.',
+                'unblock_client' => '',
+                default => ' Semua perangkat akan terputus dan perlu disambungkan ulang dengan kode baru.',
+            };
         }
         foreach ($scope === 'staff' ? $this->tools->proposals : [] as $p) {
             $reply .= "\n\n🔐 *Konfirmasi diperlukan*\n{$p['summary']}\nBalas: *{$this->trigger()} ya {$p['code']}* untuk menjalankan, atau *{$this->trigger()} batal {$p['code']}*. Berlaku ".AssistantTools::PENDING_TTL_MINUTES.' menit.';
@@ -482,7 +487,7 @@ class WhatsAppAssistant
             return "Kode {$code} tidak ditemukan atau sudah kedaluwarsa.";
         }
         $scope = $this->scope($groupJid);
-        if (in_array($scope, ['check', 'reseller'], true) || ($scope === 'self' && (($pending['action'] ?? '') !== 'wifi' || ! $this->customersOf($sender)->contains('id', $pending['customer_id'])))) {
+        if (in_array($scope, ['check', 'reseller'], true) || ($scope === 'self' && (! in_array($pending['action'] ?? '', ['wifi', 'block_client', 'unblock_client'], true) || ! $this->customersOf($sender)->contains('id', $pending['customer_id'])))) {
             return 'Perubahan tidak bisa dijalankan dari chat ini.';
         }
         $admins = $this->adminNumbers();
@@ -499,10 +504,16 @@ class WhatsAppAssistant
                 'push_ont' => $this->doPush($pending),
                 'delete_customer' => $this->doDelete($pending),
                 'payment' => $this->doPayment($pending),
+                'block_client', 'unblock_client' => $this->doBlock($pending),
             };
         } catch (Throwable $e) {
-            if ($scope === 'self' && ! $e instanceof ProvisioningException) {
+            $blocking = in_array($pending['action'] ?? '', ['block_client', 'unblock_client'], true);
+            // OntClientService melempar RuntimeException polos dengan penjelasan yang aman dibaca pelanggan.
+            if ($scope === 'self' && ! $e instanceof ProvisioningException && ! ($blocking && $e::class === \RuntimeException::class)) {
                 report($e);
+                if ($blocking) {
+                    return '❌ Modem tidak dapat dihubungi, blokir belum bisa dipastikan. Pastikan modem menyala lalu coba lagi, atau hubungi admin.';
+                }
 
                 return '❌ Modem tidak dapat dihubungi, kode WiFi belum bisa dipastikan berganti. Pastikan modem menyala lalu coba lagi, atau hubungi admin.';
             }
@@ -567,6 +578,25 @@ class WhatsAppAssistant
         $this->audit->log('ai.wifi_changed', $customer, ['ssid' => $p['ssid'], 'password_changed' => $p['password'] !== null]);
 
         return ['message' => "{$customer->full_name}: {$msg}", 'subject' => $customer];
+    }
+
+    /** Sama dengan tombol Blokir di portal pelanggan. */
+    private function doBlock(array $p): array
+    {
+        $customer = PppoeCustomer::findOrFail($p['customer_id']);
+        $device = $customer->ontDevice() ?? throw new \RuntimeException('Modem Anda belum terdaftar. Hubungi admin S.NET.');
+        $block = $p['action'] === 'block_client';
+        $clients = app(OntClientService::class);
+        try {
+            $block ? $clients->block($device, $p['mac']) : $clients->unblock($device, $p['mac']);
+        } finally {
+            Cache::forget(AssistantTools::clientsKey($device));
+        }
+        $this->audit->log($block ? 'ont.client_blocked' : 'ont.client_unblocked', $device, ['mac' => $p['mac'], 'wa_customer_id' => $customer->id]);
+
+        return ['message' => $block
+            ? "{$p['label']} sudah diblokir. Supaya orangnya tidak masuk lagi dengan perangkat lain, ganti juga kode WiFi Anda. Kalau salah blokir, tulis: buka blokir."
+            : "Blokir {$p['label']} sudah dibuka.", 'subject' => $customer];
     }
 
     /** Sama dengan form Tambah Pelanggan: MikroTik + RADIUS + push ONT (bila ada SN) + WA selamat datang (bila ada no HP). */
@@ -635,14 +665,14 @@ class WhatsAppAssistant
     {
         $t = $this->trigger();
         if ($scope === 'check') {
-            return "🤖 *AI S.NET*\nSaya asisten AI dari ".config('snet.name')." untuk mengecek kondisi pelanggan rumahan, datanya langsung dari sistem S.NET:\n• {$t} cek budi (internet & modem hidup atau putus)\n• {$t} cek semua ONT\n• {$t} siapa saja yang putus?\n• {$t} berapa perangkat yang terhubung di wifi budi?\n\nGanti kode WiFi tidak bisa dari grup. Pelanggan silakan japri nomor ini dari nomor WhatsApp yang terdaftar, contoh: *ganti kode wifi*";
+            return "🤖 *AI S.NET*\nSaya asisten AI dari ".config('snet.name')." untuk mengecek kondisi pelanggan rumahan, datanya langsung dari sistem S.NET:\n• {$t} cek budi (internet & modem hidup atau putus)\n• {$t} cek semua ONT\n• {$t} siapa saja yang putus?\n• {$t} berapa perangkat yang terhubung di wifi budi?\n\nCek kecepatan internet: ".route('speedtest')."\n\nGanti kode WiFi dan blokir perangkat tidak bisa dari grup. Pelanggan silakan japri nomor ini dari nomor WhatsApp yang terdaftar, contoh: *ganti kode wifi*";
         }
         if ($scope === 'reseller') {
             return "🤖 *AI S.NET*\nSaya asisten AI dari ".config('snet.name')." untuk reseller.\n\n🎫 *Cek voucher*: ketik *cek* lalu kodenya (maksimal ".VoucherCheckReply::MAX_CODES." kode)\n• cek SNET4821\n• cek SNET4821 SNET4822\n\n🚪 *Keluarkan yang sedang memakai*: bila voucher sedang online padahal pembeli merasa belum memakai\n• keluarkan SNET4821 (bisa juga: putuskan / kick)"
                 .($this->enabled() ? "\n\n📡 *Cek ONT reseller*: awali dengan *{$t}*\n• {$t} cek ont warung ani\n• {$t} ont reseller mana saja yang mati?\n• {$t} berapa perangkat yang terhubung di ont warung ani?" : '');
         }
         if ($scope === 'self') {
-            return "🤖 *AI S.NET*\nSaya asisten AI dari ".config('snet.name').". Langsung tulis saja kebutuhan Anda, misalnya:\n• internet saya kenapa mati?\n• berapa tagihan saya?\n• apakah saya terisolir?\n• berapa perangkat yang terhubung?\n• ganti kode wifi jadi (kode baru, minimal 8 karakter)\n\nUntuk urusan lain, admin akan membalas di chat ini.";
+            return "🤖 *AI S.NET*\nSaya asisten AI dari ".config('snet.name').". Langsung tulis saja kebutuhan Anda, misalnya:\n• internet saya kenapa mati?\n• berapa tagihan saya?\n• apakah saya terisolir?\n• siapa saja yang terhubung di wifi saya?\n• blokir perangkat yang tidak dikenal\n• cek kecepatan internet\n• ganti kode wifi jadi (kode baru, minimal 8 karakter)\n\nUntuk urusan lain, admin akan membalas di chat ini.";
         }
 
         return "🤖 *Asisten AI S.NET*\nSaya bot AI dari ".config('snet.name')." untuk memantau jaringan & pelanggan S.NET.\n\nContoh perintah:\n• {$t} cek pelanggan budi\n• {$t} kenapa wifi siti mati?\n• {$t} ringkasan jaringan hari ini\n• {$t} ganti password wifi budi jadi rahasia123\n• {$t} cek error sistem\n• {$t} tambah pelanggan (lalu kirim SN / foto barcode ONT, ikuti pertanyaannya)\n• {$t} hapus pelanggan budi\n• {$t} setting hotspot ONT HWTC… nama Warung Ani\n• {$t} cari warung makmur (cari di pelanggan, ONT, SSID, tag, voucher)\n• {$t} tagihan budi / bayar tagihan budi bulan ini 150rb\n• {$t} laporan tagihan bulan ini\n• {$t} cek voucher SNET4821\n• {$t} ingat: paket 20M namanya PROFIL-RUMAHAN\n\nSemua perubahan (WiFi, pelanggan baru, setting ONT, hapus, pembayaran) minta konfirmasi kode dulu. Ketik *batal* untuk berhenti di tengah alur.";
@@ -687,9 +717,10 @@ class WhatsAppAssistant
             .'Bila ditanya siapa/apa kamu, siapa pembuatmu, atau bisa apa: perkenalkan dirimu sebagai AI S.NET, bukan manusia, lalu jelaskan dengan detail tanpa memanggil alat: '
             .'(1) siapa kamu dan untuk apa kamu dibuat; (2) dari mana datamu: langsung dari sistem S.NET (modem/ONT pelanggan dan router cabang); (3) kemampuanmu satu per satu dengan contoh kalimatnya: '
             .($check
-                ? "cek satu pelanggan (internet hidup/putus, modem menyala/mati, kekuatan sinyal), cek semua ONT pelanggan rumahan sekaligus, daftar pelanggan yang putus, dan jumlah perangkat yang terhubung ke WiFi. Contoh di grup diawali {$this->trigger()}; "
-                : 'cek kondisi internet & modem miliknya, status isolir dan tagihan, jumlah perangkat yang terhubung, dan ganti kode WiFi miliknya sendiri; ')
-            .'(4) batasanmu: '.($check ? 'di grup hanya mengecek, ganti kode WiFi lewat japri dari nomor yang terdaftar; ' : 'hanya WiFi yang terdaftar di nomor ini; ')."data pribadi pelanggan tidak dibagikan, dan urusan lain ke admin.\n".<<<'TXT'
+                ? "cek satu pelanggan (internet hidup/putus, modem menyala/mati, kekuatan sinyal), cek semua ONT pelanggan rumahan sekaligus, daftar pelanggan yang putus, jumlah perangkat yang terhubung ke WiFi, dan tautan cek kecepatan internet. Contoh di grup diawali {$this->trigger()}; "
+                : 'cek kondisi internet & modem miliknya, status isolir dan tagihan, perangkat yang terhubung, blokir perangkat yang tidak dikenal, cek kecepatan internet, dan ganti kode WiFi miliknya sendiri; ')
+            .'(4) batasanmu: '.($check ? 'di grup hanya mengecek, ganti kode WiFi dan blokir perangkat lewat japri dari nomor yang terdaftar; ' : 'hanya WiFi yang terdaftar di nomor ini; ')."data pribadi pelanggan tidak dibagikan, dan urusan lain ke admin.\n"
+            .'Cek kecepatan / speedtest: kamu tidak bisa mengukurnya sendiri. Beri tautan '.route('speedtest')." dan jelaskan: sambungkan HP ke WiFi rumah (bukan data seluler), dekat modem, lalu tekan Mulai.\n".<<<'TXT'
 Jawab dalam Bahasa Indonesia yang ramah dan mudah dimengerti orang awam. Jelaskan hasil pengecekan secara detail: kondisi internet, modem, sinyal, sejak kapan, kemungkinan penyebab, dan langkah yang bisa dicoba. Pakai format WhatsApp (*tebal*, daftar dengan •). Jangan pakai tabel.
 Selalu ambil data lewat alat, jangan mengarang. Jangan menyebut id pelanggan.
 Arti kondisi:
@@ -704,18 +735,19 @@ TXT;
         if ($check) {
             return $common.<<<'TXT'
 Ini grup PELANGGAN RUMAHAN dan kamu HANYA bisa mengecek kondisi. Untuk satu pelanggan: cari_pelanggan lalu status_pelanggan. Untuk "siapa yang putus/off": pelanggan_putus. Untuk "cek semua ONT/modem/pelanggan": semua_ont, tulis ringkasan jumlahnya dulu lalu SEMUA ONT yang dikembalikan, dikelompokkan: mati/bermasalah (dengan penjelasan), lalu yang normal satu baris per pelanggan; bila ditampilkan < total_ont, sebutkan sisanya. Bila ada beberapa kandidat nama, tanyakan yang dimaksud.
-Bila diminta ganti kode/nama WiFi, melihat password, tagihan, nomor HP, alamat, atau perubahan apa pun: jelaskan tidak bisa dari grup. Untuk ganti kode WiFi, pelanggan harus japri nomor WhatsApp ini dari nomor yang terdaftar di S.NET; begitu juga tagihan dan status isolir (hanya untuk pemiliknya); urusan lain hubungi admin.
+Bila diminta ganti kode/nama WiFi, blokir perangkat, melihat password, tagihan, nomor HP, alamat, atau perubahan apa pun: jelaskan tidak bisa dari grup. Untuk ganti kode WiFi atau blokir perangkat, pelanggan harus japri nomor WhatsApp ini dari nomor yang terdaftar di S.NET; begitu juga tagihan dan status isolir (hanya untuk pemiliknya); urusan lain hubungi admin.
 TXT;
         }
 
         return $common."Ini chat pribadi pelanggan terdaftar. WiFi miliknya (hanya ini yang boleh kamu urus):\n"
             .PppoeCustomer::whereKey($ctx['customer_ids'])->orderBy('id')->get()->map(fn ($c) => "• id {$c->id}: {$c->full_name}".($c->ont_wifi_ssid ? ", nama WiFi \"{$c->ont_wifi_ssid}\"" : ''))->implode("\n")."\n".<<<'TXT'
-Yang bisa kamu lakukan: cek kondisi internet, status isolir & tagihan, jumlah perangkat terhubung, dan ganti KODE/password WiFi. Ganti nama WiFi, melihat kode lama, dan lainnya: arahkan ke admin.
+Yang bisa kamu lakukan: cek kondisi internet, status isolir & tagihan, perangkat terhubung, blokir / buka blokir perangkat, dan ganti KODE/password WiFi. Ganti nama WiFi, melihat kode lama, dan lainnya: arahkan ke admin.
 Kamu membalas otomatis semua pesan pelanggan ini. Untuk salam, terima kasih, atau obrolan ringan: balas ramah satu kalimat tanpa memanggil alat; perkenalkan diri singkat bila percakapan baru dimulai.
 Keluhan internet mati/lambat: panggil status_pelanggan DAN tagihan_dan_isolir, lalu jelaskan penyebab yang paling mungkin. Bila terisolir: jelaskan sejak kapan, sebabnya, total yang harus dibayar, dan cara bayarnya.
 Tagihan: sebutkan bulan, nominal, dan jatuh tempo. Jangan mengarang nomor rekening, diskon, atau janji. Bila pelanggan bilang sudah bayar atau mengirim bukti: ucapkan terima kasih, katakan admin yang akan memeriksa; JANGAN menyatakan lunas kecuali data tagihan memang menunjukkan lunas.
 Pesan bertanda [melampirkan ...]: kamu tidak bisa melihat isinya; katakan admin akan memeriksanya.
 Bila pelanggan minta bicara dengan admin atau kamu tidak bisa membantu: katakan admin akan membalas di chat ini.
+Perangkat tidak dikenal: panggil perangkat_terhubung, tulis SEMUA perangkat beserta kodenya, lalu tanyakan mana yang tidak dikenal; jangan menebak perangkat siapa. Setelah pelanggan memilih, panggil usul_blokir_perangkat, satu perangkat setiap kali; untuk membuka blokir pakai daftar "diblokir". Jangan bilang sudah diblokir; sistem meminta balasan YA.
 Ganti kode: bila kode baru belum disebut, minta kode baru minimal 8 karakter. Bila WiFi miliknya lebih dari satu dan belum jelas, tanyakan yang mana. Lalu panggil usul_ganti_wifi dengan kode PERSIS seperti ditulis pelanggan. Jangan mengarang kode dan jangan bilang sudah diganti; sistem meminta balasan YA.
 TXT;
     }

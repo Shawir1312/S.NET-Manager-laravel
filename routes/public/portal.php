@@ -28,5 +28,6 @@ Route::prefix('portal')->name('portal.')->group(function () {
 
 Route::get('/isolir', [PublicController::class, 'isolir'])->name('isolir');
 Route::post('/isolir/pay', [PublicController::class, 'isolirPay'])->middleware('throttle:10,1,isolir-pay')->name('isolir.pay');
+Route::view('/speedtest', 'portal.speedtest')->name('speedtest');
 Route::get('/voucher', [PublicController::class, 'voucher'])->middleware('throttle:30,1,voucher-check')->name('voucher.check');
 Route::post('/webhooks/payment', PaymentWebhookController::class)->middleware('throttle:120,1,webhooks-payment')->name('webhooks.payment');

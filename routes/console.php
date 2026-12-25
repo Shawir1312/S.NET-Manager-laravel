@@ -2,6 +2,7 @@
 
 use App\Models\GenieAcsSetting;
 use App\Models\Router;
+use App\Services\Ai\AiNews;
 use App\Services\GenieACS\Exceptions\GenieACSException;
 use App\Services\GenieACS\GenieACSService;
 use App\Services\Hotspot\VoucherService;
@@ -145,6 +146,12 @@ Artisan::command('snet:mikrotik-check {router? : id router (kosong = semua)}', f
         $api->disconnect();
     }
 })->purpose('Diagnosa API MikroTik: login, versi, hak akses, dan jumlah profil/sesi yang terbaca');
+
+Artisan::command('snet:ai-news', function (AiNews $news) {
+    $this->info('Pengumuman pembaruan AI terkirim ke '.$news->send().' grup.');
+})->purpose('Umumkan kemampuan baru asisten AI ke grup pelanggan rumahan (sekali per grup)');
+
+Schedule::command('snet:ai-news')->everyTenMinutes()->between('8:00', '20:00')->withoutOverlapping();
 
 Artisan::command('snet:backup', function (BackupService $backups) {
     $this->info('Backup dibuat: '.$backups->create());
