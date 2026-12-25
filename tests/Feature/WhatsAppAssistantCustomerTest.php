@@ -210,6 +210,33 @@ class WhatsAppAssistantCustomerTest extends TestCase
         $this->assertStringNotContainsString('KodeBaru123', json_encode(DB::table('audit_logs')->get()));
     }
 
+    public function test_customer_sees_own_wifi_code_without_it_reaching_ai_or_audit(): void
+    {
+        $this->budi->forceFill(['ont_wifi_ssid' => 'RUMAH-BUDI', 'ont_wifi_pass' => 'rahasiaBudi9'])->save();
+        $this->siti->forceFill(['ont_wifi_pass' => 'rahasiaSiti9'])->save();
+        $this->fakeAi(['lihat_password_wifi', ['id' => $this->budi->id]], 'Ini kodenya.', ['lihat_password_wifi', ['id' => $this->siti->id]], 'Tidak bisa.');
+
+        $reply = $this->say(self::CHAT, self::PHONE, 'min lupa kode wifi saya');
+        $this->assertStringContainsString("Nama WiFi: RUMAH-BUDI\nPassword: rahasiaBudi9", $reply);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'ai.wifi_password_shown']);
+        $this->assertSame('Tidak bisa.', $this->say(self::CHAT, self::PHONE, 'kode wifi siti apa'), 'milik orang lain');
+
+        $this->assertStringNotContainsString('rahasia', json_encode($this->sentToAi()), 'termasuk di ingatan percakapan');
+        $this->assertStringNotContainsString('rahasia', json_encode(DB::table('audit_logs')->get()));
+    }
+
+    public function test_wifi_code_read_from_the_modem_only_shows_the_customers_own_ssid(): void
+    {
+        $this->budi->forceFill(['ont_wifi_ssid' => 'RUMAH-BUDI', 'ont_wifi_pass' => null])->save();
+        $acs = GenieAcsSetting::create(['nbi_url' => 'http://acs.test:7557', 'is_active' => true]);
+        OntDevice::create(['genieacs_id' => 'X-1', 'serial_number' => 'FHTT11112222', 'genie_acs_setting_id' => $acs->id]);
+        $wlan = fn (string $ssid, string $pass) => ['SSID' => ['_value' => $ssid], 'PreSharedKey' => ['1' => ['KeyPassphrase' => ['_value' => $pass]]]];
+        Http::fake(['acs.test*' => Http::response([['_id' => 'X-1', 'InternetGatewayDevice' => ['LANDevice' => ['1' => ['WLANConfiguration' => ['1' => $wlan('RUMAH-BUDI', 'kodeModem12'), '2' => $wlan('TEKNISI', 'jangantampil')]]]]]])]);
+        $tools = app(AssistantTools::class);
+        $tools->call('lihat_password_wifi', ['id' => $this->budi->id], ['group' => self::CHAT, 'sender' => self::PHONE, 'scope' => 'self', 'customer_ids' => [$this->budi->id], 'can_reveal' => true]);
+        $this->assertSame(['kodeModem12'], array_column($tools->reveals, 'password'));
+    }
+
     public function test_customer_cannot_touch_other_customers_wifi(): void
     {
         $this->fakeAi(['usul_ganti_wifi', ['id' => $this->siti->id, 'password_baru' => 'kodebaru123']], 'Hanya WiFi Anda sendiri.');

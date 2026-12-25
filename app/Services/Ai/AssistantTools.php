@@ -51,7 +51,7 @@ class AssistantTools
     private const SCOPED_TOOLS = [
         'check' => ['cari_pelanggan', 'status_pelanggan', 'perangkat_terhubung', 'pelanggan_putus', 'semua_ont'],
         'reseller' => ['cari_ont_reseller', 'semua_ont_reseller', 'perangkat_ont_reseller', 'cek_voucher'],
-        'self' => ['status_pelanggan', 'tagihan_dan_isolir', 'perangkat_terhubung', 'tes_kecepatan', 'daftar_blokir', 'usul_blokir_perangkat', 'usul_ganti_wifi'],
+        'self' => ['status_pelanggan', 'tagihan_dan_isolir', 'perangkat_terhubung', 'tes_kecepatan', 'daftar_blokir', 'usul_blokir_perangkat', 'lihat_password_wifi', 'usul_ganti_wifi'],
     ];
 
     private const SPEED_TEST = ['name' => 'tes_kecepatan', 'description' => 'Ukur kecepatan download internet satu pelanggan SEKARANG, dijalankan oleh modemnya sendiri (tanpa pengaruh WiFi). Butuh ±15-60 detik.',
@@ -180,6 +180,8 @@ class AssistantTools
                 'parameters' => ['type' => 'OBJECT', 'properties' => $id, 'required' => ['id']]],
             ['name' => 'usul_blokir_perangkat', 'description' => 'Blokir atau buka blokir perangkat di modem pelanggan, boleh beberapa sekaligus. Blokir baru dijalankan setelah pelanggan membalas YA satu kali; buka blokir langsung dijalankan. Kode diambil dari perangkat_terhubung (untuk blokir) atau daftar_blokir (untuk buka blokir).',
                 'parameters' => ['type' => 'OBJECT', 'properties' => $id + ['kode' => ['type' => 'STRING', 'description' => 'kode 4 karakter; beberapa perangkat dipisah koma, mis. "1A2B, 33FF"'], 'buka' => ['type' => 'BOOLEAN', 'description' => 'true = buka blokir']], 'required' => ['id', 'kode']]],
+            ['name' => 'lihat_password_wifi', 'description' => 'Tampilkan nama & kode/password WiFi milik pelanggan ini. Kodenya TIDAK dikirim ke kamu; sistem menempelkannya di akhir balasanmu.',
+                'parameters' => ['type' => 'OBJECT', 'properties' => $id, 'required' => ['id']]],
             ['name' => 'usul_ganti_wifi', 'description' => 'Siapkan ganti kode/password WiFi. Belum dijalankan sampai pelanggan membalas YA.',
                 'parameters' => ['type' => 'OBJECT', 'properties' => $id + ['password_baru' => ['type' => 'STRING', 'description' => 'kode/password WiFi baru PERSIS seperti ditulis pelanggan (huruf besar/kecil sama), 8-63 karakter']], 'required' => ['id', 'password_baru']]],
         ];
@@ -219,6 +221,7 @@ class AssistantTools
                 'tes_kecepatan' => $this->speedTest($id, $ctx),
                 'daftar_blokir' => $this->blockList($id),
                 'usul_blokir_perangkat' => $this->proposeBlock($id, (string) ($args['kode'] ?? ''), ! filter_var($args['buka'] ?? false, FILTER_VALIDATE_BOOL), $ctx),
+                'lihat_password_wifi' => $this->revealWifi($id, '', $ctx),
                 'usul_ganti_wifi' => $this->proposeWifi($id, $args['password_baru'] ?? null, null, $ctx),
             };
         }
@@ -1372,6 +1375,10 @@ class AssistantTools
         }
         if ($wifi === []) {
             return ['error' => "ONT {$device->serial_number} tidak mengirim password WiFi ke GenieACS (sebagian model menyembunyikannya). Ganti password lewat usul_ganti_wifi bila perlu."];
+        }
+        // Pelanggan cukup melihat WiFi rumahnya, bukan SSID lain di modem yang sama (mis. milik teknisi).
+        if (($ctx['scope'] ?? 'staff') === 'self' && $own = array_values(array_filter($wifi, fn ($w) => $w['ssid'] === $c?->ont_wifi_ssid))) {
+            $wifi = $own;
         }
         $snap = (array) $device->parameters_snapshot;
         $name = $c?->full_name ?? ($snap['acs_tag'] ?? (($snap['tags'] ?? [])[0] ?? null)) ?? $device->serial_number;

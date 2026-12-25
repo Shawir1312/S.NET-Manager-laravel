@@ -22,6 +22,8 @@ class AiNews
             ."⚡ *Cek kecepatan internet*\n"
             ."Japri nomor ini, lalu tulis: *cek kecepatan internet saya*. AI mengukur lewat modem Anda dan membalas hasilnya, atau memberi tautan tes bila modemnya belum mendukung.\n"
             .'Mau hasil Speedtest by Ookla lengkap dari HP? Buka: {speedtest}',
+        '2026-12-26' => "🔑 *Lupa kode WiFi?*\n"
+            .'Japri nomor ini dari nomor WhatsApp yang terdaftar, lalu tulis: *apa kode wifi saya?*',
     ];
 
     public function __construct(
@@ -41,8 +43,8 @@ class AiNews
         $latest = array_key_last(self::NEWS);
         $count = 0;
         foreach (array_diff($this->assistant->checkGroups(), $this->assistant->resellerGroups()) as $group) {
-            // Grup yang baru ditandai cukup menerima kabar terakhir.
-            $news = isset($sent[$group]) ? array_filter(self::NEWS, fn ($id) => $id > $sent[$group], ARRAY_FILTER_USE_KEY) : [$latest => self::NEWS[$latest]];
+            // Grup yang baru ditandai cukup menerima beberapa kabar terakhir.
+            $news = isset($sent[$group]) ? array_filter(self::NEWS, fn ($id) => $id > $sent[$group], ARRAY_FILTER_USE_KEY) : array_slice(self::NEWS, -3, preserve_keys: true);
             $unanswered = "ai-news:{$latest}:".sha1($group);
             if ($news === [] || RateLimiter::tooManyAttempts($unanswered, 3)) {
                 continue;

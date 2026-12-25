@@ -74,7 +74,7 @@
                     <input class="form-check-input" type="checkbox" role="switch" name="ai_self_service" value="1" id="aiSelf" @checked(old('ai_self_service', $s['ai_self_service'] ?? '1') === '1')>
                     <label class="form-check-label fw-semibold" for="aiSelf">Balas otomatis japri dari pelanggan terdaftar</label>
                 </div>
-                <div class="form-text">Pelanggan yang nomor HP-nya terdaftar langsung dijawab AI tanpa kata pemicu: kondisi internet, status isolir, tagihan, perangkat terhubung, blokir perangkat, dan ganti kode WiFi, hanya untuk akunnya sendiri. Bila Anda membalas pelanggan itu sendiri (dari HP atau halaman ini), AI diam 30 menit di chat itu. Nomor yang tidak terdaftar tetap Anda jawab sendiri.</div>
+                <div class="form-text">Pelanggan yang nomor HP-nya terdaftar langsung dijawab AI tanpa kata pemicu: kondisi internet, status isolir, tagihan, perangkat terhubung, blokir perangkat, melihat dan mengganti kode WiFi, hanya untuk akunnya sendiri. Bila Anda membalas pelanggan itu sendiri (dari HP atau halaman ini), AI diam 30 menit di chat itu. Nomor yang tidak terdaftar tetap Anda jawab sendiri.</div>
 
                 <label class="form-label fw-semibold mt-3" for="aiOokla">ID server Ookla untuk tes kecepatan</label>
                 <input class="form-control font-monospace" id="aiOokla" name="ai_ookla_server" inputmode="numeric" maxlength="7" value="{{ old('ai_ookla_server', $s['ai_ookla_server'] ?? '') }}" placeholder="{{ \App\Services\ONT\OntSpeedTest::DEFAULT_OOKLA_SERVER }}">
