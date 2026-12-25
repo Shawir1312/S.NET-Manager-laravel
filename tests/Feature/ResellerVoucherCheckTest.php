@@ -151,11 +151,11 @@ class ResellerVoucherCheckTest extends TestCase
     public function test_reseller_kicks_the_device_using_a_voucher(): void
     {
         $mikrotik = $this->voucherInUse();
-        $this->assertStringContainsString('*kick SNET2222*', $this->say('cek SNET2222'));
+        $this->assertStringContainsString('*keluarkan SNET2222*', $this->say('cek SNET2222'));
         $this->assertTrue(app(WhatsAppAssistant::class)->accepts(self::RESELLER, 'kick SNET2222', '6281'));
         $this->assertSame([], $mikrotik->commands, 'memeriksa pesan tidak boleh mengeluarkan siapa pun');
 
-        $this->assertStringContainsString('sudah dikeluarkan', $this->say('Kick SNET2222 dong kak'));
+        $this->assertStringContainsString('sudah dikeluarkan', $this->say('Keluarkan SNET2222 dong kak'));
         $removed = array_values(array_filter($mikrotik->commands, fn ($c) => str_ends_with($c[0], '/remove')));
         $this->assertSame([['/ip/hotspot/cookie/remove', ['.id' => '*7']], ['/ip/hotspot/active/remove', ['.id' => '*1']]], $removed);
         $this->assertSame(0, DB::table('radacct')->whereNull('acctstoptime')->count());
@@ -178,6 +178,7 @@ class ResellerVoucherCheckTest extends TestCase
     {
         $mikrotik = $this->voucherInUse();
         $this->assertNull($this->say('kick saja dia'));
+        $this->assertNull($this->say('keluarkan motor dulu'));
         $this->assertNull($this->say('kick SNET2222', '120363000000000099@g.us'));
         $this->assertStringContainsString('tidak ditemukan', $this->say('kick SNET9999'));
         $this->voucher('SNET3333', ['status' => 'expired', 'expired_at' => now()->subDay()]);

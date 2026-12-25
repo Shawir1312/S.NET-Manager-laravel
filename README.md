@@ -72,7 +72,7 @@ Aplikasi manajemen ISP / RT-RW Net berbasis web untuk jaringan **S.NET**: pelang
   - Lihat password WiFi (khusus admin), cek tagihan & voucher.
   - Memori/skill yang bisa diajari admin.
   - Grup **Cek saja** (mis. Pelanggan Rumahan): hanya melihat siapa yang putus, kondisi semua ONT pelanggan rumahan, dan jumlah perangkat terhubung.
-  - Grup **Reseller** (boleh banyak grup): ketik `cek KODE` untuk melihat status, masa berlaku, dan sisa waktu voucher (langsung dari database, tanpa AI), `kick KODE` untuk mengeluarkan perangkat yang sedang memakainya, atau tanya kondisi ONT reseller dengan kata pemicu.
+  - Grup **Reseller** (boleh banyak grup): ketik `cek KODE` untuk melihat status, masa berlaku, dan sisa waktu voucher (langsung dari database, tanpa AI), `keluarkan KODE` (atau `kick KODE`) untuk mengeluarkan perangkat yang sedang memakainya, atau tanya kondisi ONT reseller dengan kata pemicu.
   - Japri pelanggan terdaftar dijawab otomatis: kondisi internet, status isolir, tagihan, dan ganti kode WiFi miliknya sendiri (dikonfirmasi dengan membalas YA). AI diam 30 menit bila admin membalas sendiri.
 
 ### Server redundan

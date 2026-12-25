@@ -8,7 +8,7 @@ use App\Services\Mikrotik\MikrotikException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
-/** Perintah "cek KODE" dan "kick KODE" di grup reseller: dijawab langsung tanpa AI (cepat & tidak memakai kuota Groq). */
+/** Perintah "cek KODE" dan "keluarkan KODE" (atau "kick KODE") di grup reseller: dijawab langsung tanpa AI (cepat & tidak memakai kuota Groq). */
 class VoucherCheckReply
 {
     public const MAX_CODES = 10;
@@ -65,7 +65,7 @@ class VoucherCheckReply
      */
     public function kickRequest(string $text): ?array
     {
-        if (! preg_match('/^(?:kick|kik|keluarkan)\s+((?:kode\s+)?(?:voucher|vocher|vcr|vc)\s+)?([A-Za-z0-9_\-]{2,64})(?=[\s.,!]|$)/iu', trim($text), $m)) {
+        if (! preg_match('/^(?:keluarkan|keluarin|kick|kik)\s+((?:kode\s+)?(?:voucher|vocher|vcr|vc)\s+)?([A-Za-z0-9_\-]{2,64})(?=[\s.,!]|$)/iu', trim($text), $m)) {
             return null;
         }
         $voucher = Voucher::with('profile')->where('username', $m[2])->where('status', '!=', 'deleted')->first();
@@ -140,7 +140,7 @@ class VoucherCheckReply
             $lines[] = "Cabang: {$v->router->name}";
         }
         if ($online && ! self::expired($v)) {
-            $lines[] = "_Pembeli merasa belum memakai? Ketik:_ *kick {$v->username}*";
+            $lines[] = "_Pembeli merasa belum memakai? Ketik:_ *keluarkan {$v->username}*";
         }
 
         return implode("\n", $lines);
