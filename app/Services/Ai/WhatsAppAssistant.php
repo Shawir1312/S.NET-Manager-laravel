@@ -29,7 +29,7 @@ use Throwable;
 
 /**
  * Asisten AI WhatsApp dengan empat jenis chat (lihat scope()): grup admin/teknisi (semua alat), grup cek saja
- * (kondisi pelanggan rumahan, tanpa perubahan), grup reseller ("cek KODE" voucher tanpa AI, dan kondisi ONT reseller lewat kata pemicu), dan japri pelanggan terdaftar (dijawab otomatis: cek, tagihan, ganti kode WiFi sendiri). Data diambil lewat AssistantTools; perubahan (ganti WiFi) wajib dikonfirmasi dengan kode.
+ * (kondisi pelanggan rumahan, tanpa perubahan), grup reseller ("cek KODE" / "kick KODE" voucher tanpa AI, dan kondisi ONT reseller lewat kata pemicu), dan japri pelanggan terdaftar (dijawab otomatis: cek, tagihan, ganti kode WiFi sendiri). Data diambil lewat AssistantTools; perubahan (ganti WiFi) wajib dikonfirmasi dengan kode.
  */
 class WhatsAppAssistant
 {
@@ -175,7 +175,7 @@ class WhatsAppAssistant
     {
         if ($this->scope($groupJid) === 'reseller') {
             // Cek voucher tidak memakai Groq, jadi tidak perlu API key. Batas per orang supaya kode tidak bisa ditebak-tebak.
-            return $this->settings->get('pppoe', 'ai_enabled') === '1' && ($this->command($text) !== null || $this->resellerReply($text) !== null)
+            return $this->settings->get('pppoe', 'ai_enabled') === '1' && ($this->command($text) !== null || $this->vouchers->kickRequest($text) !== null || $this->resellerReply($text) !== null)
                 && RateLimiter::attempt('voucher-check:'.sha1($sender), self::VOUCHER_CHECKS_PER_HOUR, fn () => true, 3600);
         }
 
@@ -227,6 +227,12 @@ class WhatsAppAssistant
         // Selama alur tambah pelanggan berjalan, balasan pengirim yang sama tidak perlu diawali kata pemicu.
         $scope = $this->scope($groupJid);
         if ($scope === 'reseller') {
+            if ($kick = $this->vouchers->kickRequest($this->command($text) ?? $text)) {
+                $reply = $this->vouchers->kick($kick);
+                $this->audit->log('ai.voucher_kicked', $kick['voucher'], ['group' => $groupJid, 'sender' => $sender, 'code' => $kick['code'], 'result' => mb_substr($reply, 0, 200)]);
+
+                return $reply;
+            }
             $reply = $this->resellerReply($text);
             if ($reply !== null || ! $this->enabled()) {
                 $this->audit->log('ai.voucher_checked', null, ['group' => $groupJid, 'sender' => $sender, 'command' => mb_substr($text, 0, 200)]);
@@ -632,7 +638,7 @@ class WhatsAppAssistant
             return "🤖 *AI S.NET*\nSaya asisten AI dari ".config('snet.name')." untuk mengecek kondisi pelanggan rumahan, datanya langsung dari sistem S.NET:\n• {$t} cek budi (internet & modem hidup atau putus)\n• {$t} cek semua ONT\n• {$t} siapa saja yang putus?\n• {$t} berapa perangkat yang terhubung di wifi budi?\n\nGanti kode WiFi tidak bisa dari grup. Pelanggan silakan japri nomor ini dari nomor WhatsApp yang terdaftar, contoh: *ganti kode wifi*";
         }
         if ($scope === 'reseller') {
-            return "🤖 *AI S.NET*\nSaya asisten AI dari ".config('snet.name')." untuk reseller.\n\n🎫 *Cek voucher*: ketik *cek* lalu kodenya (maksimal ".VoucherCheckReply::MAX_CODES." kode)\n• cek SNET4821\n• cek SNET4821 SNET4822"
+            return "🤖 *AI S.NET*\nSaya asisten AI dari ".config('snet.name')." untuk reseller.\n\n🎫 *Cek voucher*: ketik *cek* lalu kodenya (maksimal ".VoucherCheckReply::MAX_CODES." kode)\n• cek SNET4821\n• cek SNET4821 SNET4822\n\n🚪 *Keluarkan yang sedang memakai*: bila voucher sedang online padahal pembeli merasa belum memakai\n• kick SNET4821"
                 .($this->enabled() ? "\n\n📡 *Cek ONT reseller*: awali dengan *{$t}*\n• {$t} cek ont warung ani\n• {$t} ont reseller mana saja yang mati?\n• {$t} berapa perangkat yang terhubung di ont warung ani?" : '');
         }
         if ($scope === 'self') {
@@ -717,13 +723,14 @@ TXT;
     private function resellerPrompt(): string
     {
         return 'Kamu adalah *AI S.NET*, asisten AI WhatsApp resmi milik '.config('snet.company').' yang terpasang di aplikasi '.config('snet.name').", untuk grup RESELLER voucher hotspot.\n"
-            ."Bila ditanya siapa kamu atau bisa apa: perkenalkan diri sebagai AI S.NET, bukan manusia, lalu jelaskan tanpa memanggil alat: cek voucher (ketik \"cek KODE\"), dan cek ONT/modem reseller (awali {$this->trigger()}): menyala atau mati, kekuatan sinyal, dan jumlah perangkat yang terhubung.\n".<<<'TXT'
+            ."Bila ditanya siapa kamu atau bisa apa: perkenalkan diri sebagai AI S.NET, bukan manusia, lalu jelaskan tanpa memanggil alat: cek voucher (ketik \"cek KODE\"), mengeluarkan perangkat yang memakai voucher (ketik \"kick KODE\"), dan cek ONT/modem reseller (awali {$this->trigger()}): menyala atau mati, kekuatan sinyal, dan jumlah perangkat yang terhubung.\n".<<<'TXT'
 Jawab dalam Bahasa Indonesia yang ramah, singkat, dan mudah dimengerti orang awam. Pakai format WhatsApp (*tebal*, daftar dengan •). Jangan pakai tabel. Selalu ambil data lewat alat, jangan mengarang. Jangan menyebut id ONT.
 • Satu ONT: cari_ont_reseller dengan nama reseller/tempatnya. Bila hasilnya beberapa kandidat atau skor < 100, tanyakan yang dimaksud.
 • "Cek semua ONT" / "ONT mana yang mati": semua_ont_reseller. Tulis ringkasan jumlahnya dulu, lalu yang mati/bermasalah beserta penjelasannya, lalu yang normal satu baris per ONT. Bila ditampilkan < total_ont, sebutkan sisanya.
 • "Berapa yang terhubung": perangkat_ont_reseller (jumlah perangkat seperti HP, laptop, TV; bukan jumlah orang pasti).
 • Voucher: cek_voucher, sampaikan hasilnya apa adanya. Jangan pernah menyebut atau menebak kode voucher lain.
 Arti kondisi: ONT mati → listrik padam, adaptor rusak, atau kabel fiber putus: minta cek lampu modem & colokannya, matikan 1 menit lalu nyalakan; bila lampu LOS merah, hubungi admin. "belum bisa dipastikan" → server modem sedang tidak terbaca, bukan berarti mati. rx_dbm normal -15 sampai -25; lebih buruk dari -27 (mis. -28, -30) → sinyal fiber lemah, perlu dicek teknisi. ONT menyala & sinyal baik tetapi internet bermasalah → hubungi admin.
+Voucher sedang online padahal pembeli merasa belum memakai: suruh reseller mengetik "kick KODE" (sistem yang menjalankan, bukan kamu; jangan bilang sudah dikeluarkan).
 Kamu HANYA bisa mengecek. Permintaan melihat/ganti password WiFi, setting ONT, membuat voucher, tagihan/setoran, atau data pelanggan rumahan: tolak dengan sopan dan arahkan ke admin.
 TXT;
     }

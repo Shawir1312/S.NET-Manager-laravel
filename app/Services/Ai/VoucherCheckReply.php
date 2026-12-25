@@ -4,10 +4,11 @@ namespace App\Services\Ai;
 
 use App\Models\Voucher;
 use App\Services\Hotspot\VoucherService;
+use App\Services\Mikrotik\MikrotikException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
-/** Balasan "cek KODE" di grup reseller: dibaca langsung dari database, tanpa AI (cepat & tidak memakai kuota Groq). */
+/** Perintah "cek KODE" dan "kick KODE" di grup reseller: dijawab langsung tanpa AI (cepat & tidak memakai kuota Groq). */
 class VoucherCheckReply
 {
     public const MAX_CODES = 10;
@@ -55,16 +56,63 @@ class VoucherCheckReply
         return $reply->implode("\n\n");
     }
 
+    public function __construct(private readonly VoucherService $service) {}
+
+    /**
+     * Pesan ini perintah kick voucher? Hanya memeriksa, tidak mengeluarkan siapa pun.
+     *
+     * @return array{code: string, voucher: ?Voucher}|null null untuk obrolan biasa seperti "kick saja dia"
+     */
+    public function kickRequest(string $text): ?array
+    {
+        if (! preg_match('/^(?:kick|kik|keluarkan)\s+((?:kode\s+)?(?:voucher|vocher|vcr|vc)\s+)?([A-Za-z0-9_\-]{2,64})(?=[\s.,!]|$)/iu', trim($text), $m)) {
+            return null;
+        }
+        $voucher = Voucher::with('profile')->where('username', $m[2])->where('status', '!=', 'deleted')->first();
+
+        return $voucher || $m[1] !== '' || (strlen($m[2]) >= 4 && preg_match('/\d/', $m[2])) ? ['code' => $m[2], 'voucher' => $voucher] : null;
+    }
+
+    /** @param  array{code: string, voucher: ?Voucher}  $request  hasil kickRequest() */
+    public function kick(array $request): string
+    {
+        $v = $request['voucher'];
+        if (! $v) {
+            return "❓ Voucher *{$request['code']}* tidak ditemukan atau sudah dihapus. Periksa lagi penulisan kodenya.";
+        }
+        if (self::expired($v)) {
+            return "❌ Voucher *{$v->username}* sudah habis masa berlakunya, tidak ada yang perlu dikeluarkan.";
+        }
+        try {
+            $kicked = $this->service->kick($v);
+        } catch (MikrotikException $e) {
+            report($e);
+
+            return "⚠️ Voucher *{$v->username}* belum bisa dikeluarkan karena router cabang tidak dapat dihubungi. Coba lagi sebentar lagi atau hubungi admin.";
+        }
+        if (! $kicked) {
+            return "ℹ️ Voucher *{$v->username}* sedang tidak dipakai siapa pun. Pembeli bisa langsung login.";
+        }
+
+        return "✅ Perangkat yang memakai voucher *{$v->username}* sudah dikeluarkan. Pembeli silakan login sekarang."
+            .($v->expired_at ? "\nMasa berlaku tidak diulang, tetap sampai ".self::date($v->expired_at).'.' : '')
+            ."\nBila dipakai orang lain lagi, berarti kodenya sudah diketahui orang: minta admin mengganti vouchernya.";
+    }
+
+    private static function expired(Voucher $v): bool
+    {
+        return $v->status === 'expired' || (bool) $v->expired_at?->isPast();
+    }
+
     private function describe(Voucher $v): string
     {
         $p = $v->profile;
         $online = DB::table('radacct')->where('username', $v->username)->whereNull('acctstoptime')
             // Voucher yang dipulihkan: sesi lama tidak dihitung.
             ->when($v->used_at, fn ($q) => $q->where('acctstarttime', '>=', $v->used_at->copy()->subMinutes(10)))->exists();
-        $expired = $v->status === 'expired' || $v->expired_at?->isPast();
         $lines = ["🎫 *{$v->username}*", 'Paket: '.($p->display_name ?: $p->name).((float) $p->price > 0 ? ' ('.format_price((float) $p->price).')' : '')];
 
-        if ($expired) {
+        if (self::expired($v)) {
             $lines[] = 'Status: ❌ *Habis*';
             if ($v->used_at) {
                 $lines[] = 'Mulai dipakai: '.self::date($v->used_at);
@@ -90,6 +138,9 @@ class VoucherCheckReply
         }
         if ($v->router) {
             $lines[] = "Cabang: {$v->router->name}";
+        }
+        if ($online && ! self::expired($v)) {
+            $lines[] = "_Pembeli merasa belum memakai? Ketik:_ *kick {$v->username}*";
         }
 
         return implode("\n", $lines);

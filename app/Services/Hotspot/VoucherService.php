@@ -10,6 +10,7 @@ use App\Models\Voucher;
 use App\Services\Audit\AuditLogger;
 use App\Services\Mikrotik\MikrotikConnection;
 use App\Services\Mikrotik\MikrotikConnector;
+use App\Services\Mikrotik\MikrotikException;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -224,6 +225,45 @@ class VoucherService
             $this->toKick[$router->id]['users'][] = $voucher->username;
             defer(fn () => $this->kickRetired(), 'snet.kick-vouchers')->always();
         }
+    }
+
+    /**
+     * Keluarkan perangkat yang sedang memakai voucher ini supaya pembelinya bisa login (1 voucher = 1 perangkat).
+     * Voucher dan masa berlakunya tidak berubah.
+     *
+     * @return bool false bila ternyata tidak ada yang sedang online
+     *
+     * @throws MikrotikException router tidak bisa dihubungi; sesi dibiarkan tercatat apa adanya
+     */
+    public function kick(Voucher $voucher): bool
+    {
+        $open = fn () => DB::table('radacct')->where('username', $voucher->username)->whereNull('acctstoptime');
+        $nas = $open()->pluck('nasipaddress')->unique();
+        $routers = Router::where('status', 'active')->get()
+            ->filter(fn (Router $r) => $r->id === $voucher->router_id || $nas->contains($r->ip_address) || $nas->contains(explode('/', (string) $r->nas_ip)[0]));
+        if ($routers->isEmpty() && $nas->isNotEmpty()) {
+            throw new MikrotikException('Router tempat voucher ini online tidak dikenal.');
+        }
+        $mine = fn (array $rows) => array_filter($rows, fn ($r) => strcasecmp((string) ($r['user'] ?? ''), $voucher->username) === 0);
+        $kicked = 0;
+        foreach ($routers as $router) {
+            $kicked += $this->mikrotik->with($router, function (MikrotikConnection $api) use ($mine) {
+                // Cookie dulu: kalau tidak, perangkat yang dikeluarkan langsung masuk lagi sendiri.
+                foreach ($mine($api->comm('/ip/hotspot/cookie/print', ['.proplist' => '.id,user'])) as $c) {
+                    $api->comm('/ip/hotspot/cookie/remove', ['.id' => $c['.id']]);
+                }
+                $active = $mine($api->comm('/ip/hotspot/active/print', ['.proplist' => '.id,user']));
+                foreach ($active as $a) {
+                    $api->comm('/ip/hotspot/active/remove', ['.id' => $a['.id']]);
+                }
+
+                return count($active);
+            });
+        }
+        // Termasuk sesi nyangkut (sudah tidak ada di router) yang membuat login pembeli ditolak.
+        $closed = $open()->update(['acctstoptime' => now(), 'acctterminatecause' => 'Admin-Reset']);
+
+        return $kicked + $closed > 0;
     }
 
     /** Putus sesi semua voucher yang baru dihapus: satu koneksi per router, bukan satu per voucher. */

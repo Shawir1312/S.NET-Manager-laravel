@@ -13,6 +13,7 @@ use App\Models\Voucher;
 use App\Services\Ai\AssistantTools;
 use App\Services\Ai\GroqClient;
 use App\Services\Ai\WhatsAppAssistant;
+use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\ONT\OntClientService;
 use App\Services\Settings\SnetSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -21,6 +22,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\TestWith;
+use Tests\Support\FakeMikrotik;
 use Tests\TestCase;
 
 /** Grup reseller: "cek KODE" dijawab dari database tanpa AI, dan tidak ada kemampuan lain. */
@@ -129,6 +131,58 @@ class ResellerVoucherCheckTest extends TestCase
     public function test_anything_else_only_shows_how_to_check(string $text): void
     {
         $this->assertStringContainsString('ketik *cek* lalu kodenya', $this->say($text));
+    }
+
+    /** Voucher aktif yang sedang dipakai orang lain di router cabang. */
+    private function voucherInUse(): FakeMikrotik
+    {
+        $this->app->instance(MikrotikConnector::class, $mikrotik = new FakeMikrotik);
+        $v = $this->voucher('SNET2222', ['status' => 'active', 'used_at' => now()->subHours(2), 'expired_at' => now()->addHours(22)]);
+        $this->radiusSession('SNET2222', 60, null);
+        DB::table('radacct')->update(['nasipaddress' => $v->router->ip_address]);
+        $mikrotik->responses = [
+            '/ip/hotspot/active/print' => [['.id' => '*1', 'user' => 'snet2222'], ['.id' => '*2', 'user' => 'SNET22222']],
+            '/ip/hotspot/cookie/print' => [['.id' => '*7', 'user' => 'SNET2222'], ['.id' => '*8', 'user' => 'lain']],
+        ];
+
+        return $mikrotik;
+    }
+
+    public function test_reseller_kicks_the_device_using_a_voucher(): void
+    {
+        $mikrotik = $this->voucherInUse();
+        $this->assertStringContainsString('*kick SNET2222*', $this->say('cek SNET2222'));
+        $this->assertTrue(app(WhatsAppAssistant::class)->accepts(self::RESELLER, 'kick SNET2222', '6281'));
+        $this->assertSame([], $mikrotik->commands, 'memeriksa pesan tidak boleh mengeluarkan siapa pun');
+
+        $this->assertStringContainsString('sudah dikeluarkan', $this->say('Kick SNET2222 dong kak'));
+        $removed = array_values(array_filter($mikrotik->commands, fn ($c) => str_ends_with($c[0], '/remove')));
+        $this->assertSame([['/ip/hotspot/cookie/remove', ['.id' => '*7']], ['/ip/hotspot/active/remove', ['.id' => '*1']]], $removed);
+        $this->assertSame(0, DB::table('radacct')->whereNull('acctstoptime')->count());
+        $this->assertSame('active', Voucher::where('username', 'SNET2222')->value('status'));
+        $this->assertDatabaseHas('audit_logs', ['action' => 'ai.voucher_kicked']);
+
+        $mikrotik->responses = [];
+        $this->assertStringContainsString('tidak dipakai siapa pun', $this->say('/ai kick voucher SNET2222'));
+    }
+
+    public function test_kick_is_not_claimed_when_the_router_is_unreachable(): void
+    {
+        $this->voucherInUse()->offline = true;
+
+        $this->assertStringContainsString('belum bisa dikeluarkan', $this->say('kick SNET2222'));
+        $this->assertSame(1, DB::table('radacct')->whereNull('acctstoptime')->count());
+    }
+
+    public function test_kick_ignores_chat_other_groups_and_expired_vouchers(): void
+    {
+        $mikrotik = $this->voucherInUse();
+        $this->assertNull($this->say('kick saja dia'));
+        $this->assertNull($this->say('kick SNET2222', '120363000000000099@g.us'));
+        $this->assertStringContainsString('tidak ditemukan', $this->say('kick SNET9999'));
+        $this->voucher('SNET3333', ['status' => 'expired', 'expired_at' => now()->subDay()]);
+        $this->assertStringContainsString('sudah habis', $this->say('kick SNET3333'));
+        $this->assertSame([], $mikrotik->commands);
     }
 
     private function enableAi(array ...$messages): void
