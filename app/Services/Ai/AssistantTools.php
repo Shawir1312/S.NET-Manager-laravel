@@ -40,6 +40,9 @@ class AssistantTools
 {
     public const PENDING_TTL_MINUTES = 10;
 
+    /** Chat tiruan untuk tombol "Tanya" di halaman pengaturan; tidak ada di WhatsApp. */
+    public const WEB_TEST_CHAT = 'admin-test@g.us';
+
     /** Alat per jenis chat selain grup admin/teknisi: 'check' = grup cek saja, 'reseller' = grup reseller, 'self' = japri pelanggan. Ditegakkan di call(), bukan hanya di prompt. */
     private const SCOPED_TOOLS = [
         'check' => ['cari_pelanggan', 'status_pelanggan', 'perangkat_terhubung', 'pelanggan_putus', 'semua_ont'],
@@ -207,7 +210,7 @@ class AssistantTools
                 'semua_ont_reseller' => $this->allResellerOnts(),
                 'perangkat_ont_reseller' => ($d = $this->resellerOnts()->firstWhere('id', $id)) ? $this->devicesOn($d, (string) self::ontName($d), withNames: false) : ['error' => 'ONT reseller tidak ditemukan.'],
                 'cek_voucher' => ['hasil' => app(VoucherCheckReply::class)->for('cek voucher '.($args['kode'] ?? ''), 'Kode voucher belum disebut.')],
-                'tes_kecepatan' => $this->speedTest($id, limited: true),
+                'tes_kecepatan' => $this->speedTest($id, $ctx),
                 'usul_blokir_perangkat' => $this->proposeBlock($id, (string) ($args['kode'] ?? ''), ! filter_var($args['buka'] ?? false, FILTER_VALIDATE_BOOL), $ctx),
                 'usul_ganti_wifi' => $this->proposeWifi($id, $args['password_baru'] ?? null, null, $ctx),
             };
@@ -240,7 +243,7 @@ class AssistantTools
             'usul_setting_hotspot' => $this->proposeHotspot((string) ($args['sn_ont'] ?? ''), (string) ($args['nama'] ?? ''), $args['template_id'] ?? null, $ctx),
             'usul_push_ont_pelanggan' => $this->proposePush((int) ($args['id'] ?? 0), $ctx),
             'lihat_password_wifi' => $this->revealWifi((int) ($args['id'] ?? 0), (string) ($args['sn_ont'] ?? ''), $ctx),
-            'tes_kecepatan' => $this->speedTest((int) ($args['id'] ?? 0), limited: false),
+            'tes_kecepatan' => $this->speedTest((int) ($args['id'] ?? 0), $ctx),
             'usul_ganti_wifi' => $this->proposeWifi((int) ($args['id'] ?? 0), $args['password_baru'] ?? null, $args['nama_wifi_baru'] ?? null, $ctx),
             default => ['error' => "Alat {$name} tidak dikenal."],
         };
@@ -435,7 +438,7 @@ class AssistantTools
     }
 
     /** @return array<string, mixed> */
-    private function speedTest(int $id, bool $limited): array
+    private function speedTest(int $id, array $ctx): array
     {
         $c = PppoeCustomer::find($id);
         $link = ['tautan_tes_dari_hp' => route('speedtest')];
@@ -443,20 +446,37 @@ class AssistantTools
             return ['error' => $c ? 'Modem belum terdaftar di sistem.' : "Pelanggan id {$id} tidak ditemukan."] + $link;
         }
         $key = "ai.speedtest.{$device->id}";
-        if (($mbps = Cache::get($key)) === null) {
+        if (($result = Cache::get($key)) === null) {
             // Tes memenuhi jalur internet pelanggan selama beberapa detik.
-            if ($limited && ! RateLimiter::attempt("{$key}.attempts", 4, fn () => true, 3600)) {
+            if (($ctx['scope'] ?? 'staff') === 'self' && ! RateLimiter::attempt("{$key}.attempts", 4, fn () => true, 3600)) {
                 return ['error' => 'Tes kecepatan sudah 4 kali dalam satu jam. Coba lagi nanti.'] + $link;
             }
+            $this->tellToWait($c, $ctx);
             try {
-                $mbps = app(OntSpeedTest::class)->download($device);
+                $result = app(OntSpeedTest::class)->download($device);
             } catch (\RuntimeException $e) {
                 return ['error' => $e::class === \RuntimeException::class ? $e->getMessage() : 'Server modem sedang tidak bisa dihubungi.'] + $link;
             }
-            Cache::put($key, $mbps, 120);
+            Cache::put($key, $result, 120);
         }
 
-        return ['nama' => $c->full_name, 'download_mbps' => $mbps, 'catatan' => 'Diukur langsung oleh modem, tanpa WiFi. Bila perangkat lain sedang memakai internet, hasilnya lebih rendah dari paket. Upload tidak diukur.'] + $link;
+        return ['nama' => $c->full_name, 'download_mbps' => $result['mbps'], 'server_tes' => $result['server'],
+            'catatan' => 'Diukur langsung oleh modem dengan satu koneksi, tanpa WiFi, jadi bisa lebih rendah dari aplikasi Speedtest di HP, apalagi bila perangkat lain sedang memakai internet. Untuk hasil Speedtest lengkap (download, upload, ping) pakai tautan.'] + $link;
+    }
+
+    /** Tes butuh sampai dua menit: kabari dulu supaya tidak disangka diam. */
+    private function tellToWait(PppoeCustomer $c, array $ctx): void
+    {
+        if ($ctx['group'] === self::WEB_TEST_CHAT) {
+            return;
+        }
+        $wa = app(WaServiceClient::class);
+        $wa->call('POST', '/api/send', [
+            'phone' => str_ends_with($ctx['group'], '@g.us') ? $ctx['group'] : $ctx['sender'],
+            'message' => "⏳ Mohon tunggu, saya sedang mengukur kecepatan internet *{$c->full_name}* lewat modem. Biasanya 15-60 detik, paling lama 2 menit.\n\nSupaya hasilnya tepat, jangan menonton video atau mengunduh dulu ya.",
+        ], 15);
+        // Mengirim pesan mematikan tanda "sedang mengetik…"; nyalakan lagi selama tes.
+        $wa->call('POST', '/api/typing', ['jid' => $ctx['group'], 'state' => 'composing', 'seconds' => 150], 5);
     }
 
     /** @return array<string, mixed> */

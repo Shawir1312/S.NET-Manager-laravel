@@ -13,7 +13,7 @@ class AiNews
 
     /**
      * Setiap kemampuan baru untuk pelanggan rumahan ditambahkan di baris paling bawah; id (tanggal) tidak boleh diubah.
-     * {speedtest} = alamat halaman cek kecepatan.
+     * {speedtest} = tautan Speedtest by Ookla.
      */
     public const NEWS = [
         '2026-12-25' => "🚫 *Blokir perangkat yang tidak dikenal*\n"
@@ -21,7 +21,7 @@ class AiNews
             ."Sebutkan perangkat yang tidak Anda kenal, lalu balas *YA*. Bila modem Anda belum mendukung, AI akan memberi tahu.\n\n"
             ."⚡ *Cek kecepatan internet*\n"
             ."Japri nomor ini, lalu tulis: *cek kecepatan internet saya*. AI mengukur lewat modem Anda dan membalas hasilnya, atau memberi tautan tes bila modemnya belum mendukung.\n"
-            .'Mau tes kecepatan WiFi dari HP? Buka: {speedtest}',
+            .'Mau hasil Speedtest by Ookla lengkap dari HP? Buka: {speedtest}',
     ];
 
     public function __construct(

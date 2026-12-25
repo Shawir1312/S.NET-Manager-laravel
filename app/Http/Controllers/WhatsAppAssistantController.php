@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\AiMemory;
+use App\Services\Ai\AssistantTools;
 use App\Services\Ai\GroqClient;
 use App\Services\Ai\WhatsAppAssistant;
 use App\Services\Audit\AuditLogger;
@@ -50,14 +51,16 @@ class WhatsAppAssistantController extends Controller
             'ai_check_groups' => ['array'], 'ai_check_groups.*' => ['string', 'max:100', 'regex:/@g\.us$/'],
             'ai_reseller_groups' => ['array'], 'ai_reseller_groups.*' => ['string', 'max:100', 'regex:/@g\.us$/'],
             'ai_self_service' => ['sometimes', 'boolean'],
+            'ai_ookla_server' => ['nullable', 'digits_between:1,7'],
             'ai_admin_numbers' => ['nullable', 'string', 'max:500', 'regex:/^[0-9,\s+\-]*$/'],
-        ], [], ['ai_groq_key' => 'API key Groq', 'ai_trigger' => 'kata pemicu', 'ai_admin_numbers' => 'nomor admin']);
+        ], [], ['ai_groq_key' => 'API key Groq', 'ai_trigger' => 'kata pemicu', 'ai_admin_numbers' => 'nomor admin', 'ai_ookla_server' => 'ID server Ookla']);
 
         $values = [
             'ai_enabled' => $request->boolean('ai_enabled') ? '1' : '0',
             'ai_show_wifi_pass' => $request->boolean('ai_show_wifi_pass', true) ? '1' : '0',
             'ai_groq_model' => $d['ai_groq_model'] ?? GroqClient::DEFAULT_MODEL,
             'ai_trigger' => mb_strtolower($d['ai_trigger']),
+            'ai_ookla_server' => $d['ai_ookla_server'] ?? '',
             // Ditandai di beberapa kolom = hak terkecil: reseller, lalu cek saja, lalu admin/teknisi.
             'ai_groups' => json_encode(array_values(array_unique(array_diff($d['ai_groups'] ?? [], $d['ai_check_groups'] ?? [], $d['ai_reseller_groups'] ?? [])))),
             'ai_check_groups' => json_encode(array_values(array_unique(array_diff($d['ai_check_groups'] ?? [], $d['ai_reseller_groups'] ?? [])))),
@@ -102,7 +105,7 @@ class WhatsAppAssistantController extends Controller
     {
         Gate::authorize('manage-settings');
         $q = $request->validate(['question' => ['required', 'string', 'max:500']])['question'];
-        $reply = $assistant->handle('admin-test@g.us', (string) $request->user()->id, $request->user()->name, $assistant->trigger().' '.$q);
+        $reply = $assistant->handle(AssistantTools::WEB_TEST_CHAT, (string) $request->user()->id, $request->user()->name, $assistant->trigger().' '.$q);
 
         return back()->with('ai_reply', $reply)->withInput();
     }

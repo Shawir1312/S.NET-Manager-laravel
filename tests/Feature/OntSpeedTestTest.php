@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\Vendor;
 use App\Models\OntDevice;
 use App\Services\ONT\OntSpeedTest;
+use App\Services\Settings\SnetSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -24,6 +25,9 @@ class OntSpeedTestTest extends TestCase
     private array $sizes = [];
 
     private string $finalState = 'Completed';
+
+    /** Modem tidak sanggup HTTPS: server Ookla gagal. */
+    private bool $https = true;
 
     /** Modem baru selesai setelah sekian kali dibaca. */
     private int $busyReads = 1;
@@ -57,7 +61,7 @@ class OntSpeedTestTest extends TestCase
             } elseif ($this->diag['DiagnosticsState'] === 'Requested' && ++$this->reads > $this->busyReads) {
                 $size = end($this->sizes);
                 $ms = $size * 8 / ($mbps * 1000);
-                $this->diag = ['DiagnosticsState' => $this->finalState, 'BOMTime' => '2026-12-25T10:00:00.000Z', 'TestBytesReceived' => $size,
+                $this->diag = ['DiagnosticsState' => ! $this->https && str_starts_with($this->diag['DownloadURL'], 'https') ? 'Error_InitConnectionFailed' : $this->finalState, 'BOMTime' => '2026-12-25T10:00:00.000Z', 'TestBytesReceived' => $size,
                     'EOMTime' => now()->parse('2026-12-25T10:00:00Z')->addMilliseconds($precise ? (int) $ms : intdiv((int) $ms, 1000) * 1000)->toISOString()] + $this->diag;
             }
 
@@ -68,22 +72,32 @@ class OntSpeedTestTest extends TestCase
     public function test_slow_line_is_measured_in_one_run(): void
     {
         $this->modem(8);
-        $this->assertSame(8.0, app(OntSpeedTest::class)->download($this->device));
+        $this->assertSame(['mbps' => 8.0, 'server' => 'Ookla'], app(OntSpeedTest::class)->download($this->device));
+        $this->assertStringStartsWith('https://server-71064.prod.hosts.ooklaserver.net:8080/', $this->diag['DownloadURL']);
         $this->assertSame([10_000_000], $this->sizes);
     }
 
     public function test_fast_line_is_measured_again_with_a_bigger_file(): void
     {
         $this->modem(40);
-        $this->assertSame(40.0, app(OntSpeedTest::class)->download($this->device));
+        $this->assertSame(40.0, app(OntSpeedTest::class)->download($this->device)['mbps']);
         $this->assertSame([10_000_000, 40_000_000], $this->sizes);
     }
 
     public function test_modem_that_only_reports_whole_seconds_still_gives_a_usable_result(): void
     {
         $this->modem(100, precise: false); // unduhan pertama tercatat 0 detik
-        $this->assertSame(100.0, app(OntSpeedTest::class)->download($this->device));
+        $this->assertSame(100.0, app(OntSpeedTest::class)->download($this->device)['mbps']);
         $this->assertSame([10_000_000, 50_000_000], $this->sizes);
+    }
+
+    public function test_modem_without_https_falls_back_to_cloudflare(): void
+    {
+        app(SnetSettings::class)->put('pppoe', ['ai_ookla_server' => '23158']);
+        $this->https = false;
+        $this->modem(8);
+        $this->assertSame(['mbps' => 8.0, 'server' => 'Cloudflare'], app(OntSpeedTest::class)->download($this->device));
+        Http::assertSent(fn (Request $r) => str_contains($r->body(), 'server-23158.'));
     }
 
     public function test_failures_are_explained(): void
@@ -98,7 +112,9 @@ class OntSpeedTestTest extends TestCase
             }
         };
         $this->busyReads = 1000;
-        $fails('belum selesai dalam 60 detik');
+        $start = now();
+        $fails('tidak selesai pada waktunya');
+        $this->assertLessThan(150, $start->diffInSeconds(now()), 'di bawah batas waktu job');
         $this->busyReads = 0;
         $this->finalState = 'Error_TransferFailed';
         $fails('Error_TransferFailed');

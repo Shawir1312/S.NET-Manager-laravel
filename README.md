@@ -73,7 +73,7 @@ Aplikasi manajemen ISP / RT-RW Net berbasis web untuk jaringan **S.NET**: pelang
   - Memori/skill yang bisa diajari admin.
   - Grup **Cek saja** (mis. Pelanggan Rumahan): hanya melihat siapa yang putus, kondisi semua ONT pelanggan rumahan, dan jumlah perangkat terhubung. Grup ini otomatis dikirimi pengumuman setiap ada kemampuan AI baru.
   - Grup **Reseller** (boleh banyak grup): ketik `cek KODE` untuk melihat status, masa berlaku, dan sisa waktu voucher (langsung dari database, tanpa AI), `keluarkan KODE` (atau `putuskan` / `kick`) untuk mengeluarkan perangkat yang sedang memakainya, atau tanya kondisi ONT reseller dengan kata pemicu.
-  - Japri pelanggan terdaftar dijawab otomatis: kondisi internet, status isolir, tagihan, tes kecepatan download langsung dari modem (TR-143), blokir perangkat yang tidak dikenal, dan ganti kode WiFi miliknya sendiri (dikonfirmasi dengan membalas YA). AI diam 30 menit bila admin membalas sendiri.
+  - Japri pelanggan terdaftar dijawab otomatis: kondisi internet, status isolir, tagihan, tes kecepatan download langsung dari modem (TR-143, server Ookla), blokir perangkat yang tidak dikenal, dan ganti kode WiFi miliknya sendiri (dikonfirmasi dengan membalas YA). AI diam 30 menit bila admin membalas sendiri.
 
 ### Server redundan
 - **Multi-cabang**: VPS sebagai pusat, setiap cabang punya server lokal yang sinkron dua arah (tanpa IP publik, kunci per cabang). Kalau VPS mati, setiap cabang tetap jalan sendiri dan menggabungkan data saat VPS hidup lagi.

@@ -289,14 +289,17 @@ class WhatsAppAssistantCustomerTest extends TestCase
     public function test_assistant_runs_the_speed_test_on_the_customers_own_modem(): void
     {
         $device = OntDevice::create(['genieacs_id' => 'X-1', 'serial_number' => 'FHTT11112222']);
-        $this->mock(OntSpeedTest::class, fn ($m) => $m->shouldReceive('download')->once()->withArgs(fn ($d) => $d->is($device))->andReturn(19.4));
+        $this->mock(OntSpeedTest::class, fn ($m) => $m->shouldReceive('download')->once()->withArgs(fn ($d) => $d->is($device))->andReturn(['mbps' => 19.4, 'server' => 'Ookla']));
         $this->fakeAi(['tes_kecepatan', ['id' => $this->budi->id]], 'Download 19,4 Mbps.');
         $this->assertSame('Download 19,4 Mbps.', $this->say(self::CHAT, self::PHONE, 'cek kecepatan internet saya'));
         $this->assertStringContainsString('19.4', json_encode($this->sentToAi()[1]['messages']));
+        $waits = fn () => collect(Http::recorded())->map(fn ($r) => $r[0])->filter(fn (Request $r) => str_ends_with($r->url(), '/api/send') && str_contains((string) $r['message'], 'Mohon tunggu'))->pluck('phone')->all();
+        $this->assertSame([self::PHONE], $waits(), 'diberi tahu menunggu sebelum tes');
 
         $own = ['group' => self::CHAT, 'sender' => self::PHONE, 'scope' => 'self', 'customer_ids' => [$this->budi->id]];
         $tools = app(AssistantTools::class);
         $this->assertSame(19.4, $tools->call('tes_kecepatan', ['id' => $this->budi->id], $own)['download_mbps'], 'hasil baru saja dipakai ulang');
+        $this->assertCount(1, $waits(), 'tidak ada pesan tunggu bila tidak mengukur');
         $this->assertArrayNotHasKey('download_mbps', $tools->call('tes_kecepatan', ['id' => $this->siti->id], $own));
         $this->assertSame(['error' => 'Tidak diizinkan di chat ini.'], $tools->call('tes_kecepatan', ['id' => $this->budi->id], ['scope' => 'check'] + $own));
 
@@ -309,9 +312,9 @@ class WhatsAppAssistantCustomerTest extends TestCase
         $this->assertStringContainsString('4 kali', $tools->call('tes_kecepatan', ['id' => $this->budi->id], $own)['error']);
     }
 
-    public function test_speedtest_page_is_public_and_linked_by_the_assistant(): void
+    public function test_speedtest_link_opens_ookla_and_is_given_by_the_assistant(): void
     {
-        $this->get('/speedtest')->assertOk()->assertSee('Cek Kecepatan');
+        $this->get('/speedtest')->assertRedirect('https://www.speedtest.net');
         $this->fakeAi('ok', 'ok');
         $this->say(self::CHECK, '6281', '/ai speedtest');
         $this->say(self::CHAT, self::PHONE, 'speedtest');
@@ -445,8 +448,9 @@ class WhatsAppAssistantCustomerTest extends TestCase
         Http::fake(['*/api/groups' => Http::response(['groups' => [['jid' => self::STAFF, 'subject' => 'Teknisi'], ['jid' => self::CHECK, 'subject' => 'PELANGGAN RUMAHAN']]])]);
         $admin = User::factory()->admin()->create();
         $this->actingAs($admin)->get('/whatsapp/asisten-ai')->assertOk()->assertSee('PELANGGAN RUMAHAN')->assertSee('Cek saja');
-        $this->actingAs($admin)->put('/whatsapp/asisten-ai', ['ai_trigger' => '/ai', 'ai_groups' => [self::STAFF, self::CHECK], 'ai_check_groups' => [self::CHECK], 'ai_self_service' => 0])->assertSessionHasNoErrors();
+        $this->actingAs($admin)->put('/whatsapp/asisten-ai', ['ai_trigger' => '/ai', 'ai_groups' => [self::STAFF, self::CHECK], 'ai_check_groups' => [self::CHECK], 'ai_self_service' => 0, 'ai_ookla_server' => '23158'])->assertSessionHasNoErrors();
 
+        $this->assertSame('23158', app(SnetSettings::class)->get('pppoe', 'ai_ookla_server'));
         $a = app(WhatsAppAssistant::class);
         $this->assertSame([[self::STAFF], [self::CHECK], false], [$a->groups(), $a->checkGroups(), $a->selfServiceEnabled()]);
     }

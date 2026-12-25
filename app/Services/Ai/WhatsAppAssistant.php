@@ -722,8 +722,8 @@ class WhatsAppAssistant
             .'(4) batasanmu: '.($check ? 'di grup hanya mengecek, ganti kode WiFi dan blokir perangkat lewat japri dari nomor yang terdaftar; ' : 'hanya WiFi yang terdaftar di nomor ini; ')."data pribadi pelanggan tidak dibagikan, dan urusan lain ke admin.\n"
             .($check
                 ? 'Cek kecepatan / speedtest: dari grup kamu tidak bisa mengukur. Minta pelanggan japri nomor ini dan tulis "cek kecepatan internet saya", atau buka '
-                : 'Cek kecepatan / speedtest / internet lambat: panggil tes_kecepatan, lalu sebutkan hasilnya dalam Mbps dan jelaskan cocok untuk apa. Jangan menebak kecepatan paketnya. Bila modem tidak bisa mengukur, atau pelanggan ingin membandingkan kecepatan lewat WiFi, beri tautan ')
-            .route('speedtest')." (sambungkan HP ke WiFi rumah, bukan data seluler, dekat modem, lalu tekan Mulai).\n".<<<'TXT'
+                : 'Cek kecepatan / speedtest / internet lambat: panggil tes_kecepatan, lalu sebutkan hasilnya dalam Mbps beserta server tesnya dan jelaskan cocok untuk apa. Jangan menebak kecepatan paketnya. Selalu tambahkan tautan Speedtest by Ookla untuk hasil lengkap dari HP: ')
+            .route('speedtest')." (sambungkan HP ke WiFi rumah, bukan data seluler, dekat modem, lalu tekan GO).\n".<<<'TXT'
 Jawab dalam Bahasa Indonesia yang ramah dan mudah dimengerti orang awam. Jelaskan hasil pengecekan secara detail: kondisi internet, modem, sinyal, sejak kapan, kemungkinan penyebab, dan langkah yang bisa dicoba. Pakai format WhatsApp (*tebal*, daftar dengan •). Jangan pakai tabel.
 Selalu ambil data lewat alat, jangan mengarang. Jangan menyebut id pelanggan.
 Arti kondisi:

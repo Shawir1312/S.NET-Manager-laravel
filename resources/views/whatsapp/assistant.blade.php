@@ -76,6 +76,10 @@
                 </div>
                 <div class="form-text">Pelanggan yang nomor HP-nya terdaftar langsung dijawab AI tanpa kata pemicu: kondisi internet, status isolir, tagihan, perangkat terhubung, blokir perangkat, dan ganti kode WiFi, hanya untuk akunnya sendiri. Bila Anda membalas pelanggan itu sendiri (dari HP atau halaman ini), AI diam 30 menit di chat itu. Nomor yang tidak terdaftar tetap Anda jawab sendiri.</div>
 
+                <label class="form-label fw-semibold mt-3" for="aiOokla">ID server Ookla untuk tes kecepatan</label>
+                <input class="form-control font-monospace" id="aiOokla" name="ai_ookla_server" inputmode="numeric" maxlength="7" value="{{ old('ai_ookla_server', $s['ai_ookla_server'] ?? '') }}" placeholder="{{ \App\Services\ONT\OntSpeedTest::DEFAULT_OOKLA_SERVER }}">
+                <div class="form-text">Kosong = Telkomsel Makassar. Pilih server yang cepat dari jaringan Anda, mis. <code>23158</code> (Smartfren Makassar) atau <code>72782</code> (MyRepublic Manado). Modem yang tidak sanggup memakai server Ookla otomatis diukur lewat Cloudflare.</div>
+
                 <label class="form-label fw-semibold mt-3" for="aiAdmins">Nomor admin yang boleh mengonfirmasi perubahan</label>
                 <input class="form-control font-monospace" id="aiAdmins" name="ai_admin_numbers" value="{{ old('ai_admin_numbers', $s['ai_admin_numbers'] ?? '') }}" placeholder="6281234567890, 6285...">
                 <div class="form-text">Kosong = semua anggota grup yang ditandai boleh mengonfirmasi ganti WiFi dan melihat password WiFi. Pisahkan dengan koma.</div>
