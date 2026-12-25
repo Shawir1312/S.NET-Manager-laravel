@@ -28,8 +28,8 @@ use Illuminate\Support\Facades\RateLimiter;
 use Throwable;
 
 /**
- * Asisten AI WhatsApp dengan tiga jenis chat (lihat scope()): grup admin/teknisi (semua alat), grup cek saja
- * (kondisi pelanggan rumahan, tanpa perubahan), dan japri pelanggan terdaftar (dijawab otomatis: cek, tagihan, ganti kode WiFi sendiri). Data diambil lewat AssistantTools; perubahan (ganti WiFi) wajib dikonfirmasi dengan kode.
+ * Asisten AI WhatsApp dengan empat jenis chat (lihat scope()): grup admin/teknisi (semua alat), grup cek saja
+ * (kondisi pelanggan rumahan, tanpa perubahan), grup reseller (hanya "cek KODE" voucher, tanpa AI), dan japri pelanggan terdaftar (dijawab otomatis: cek, tagihan, ganti kode WiFi sendiri). Data diambil lewat AssistantTools; perubahan (ganti WiFi) wajib dikonfirmasi dengan kode.
  */
 class WhatsAppAssistant
 {
@@ -41,6 +41,9 @@ class WhatsAppAssistant
     /** Pertanyaan per orang per hari di grup cek saja & japri. */
     private const DAILY_LIMIT = 40;
 
+    /** Pesan cek voucher per orang per jam di grup reseller. */
+    private const VOUCHER_CHECKS_PER_HOUR = 60;
+
     /** Provider AI (hanya Groq): key (terenkripsi) & model di pengaturan pppoe. */
     public const PROVIDERS = [
         'groq' => ['label' => 'Groq (gratis)', 'key' => 'ai_groq_key', 'model' => 'ai_groq_model', 'default' => GroqClient::DEFAULT_MODEL],
@@ -51,6 +54,7 @@ class WhatsAppAssistant
         private readonly AssistantTools $tools,
         private readonly OntWifiService $wifi,
         private readonly AuditLogger $audit,
+        private readonly VoucherCheckReply $vouchers,
     ) {}
 
     public function enabled(): bool
@@ -75,13 +79,25 @@ class WhatsAppAssistant
     /** @return list<string> JID grup yang ditandai */
     public function groups(): array
     {
-        return array_values(array_filter((array) json_decode((string) $this->settings->get('pppoe', 'ai_groups', '[]'), true), 'is_string'));
+        return $this->marked('ai_groups');
     }
 
     /** @return list<string> JID grup cek saja: hanya melihat kondisi pelanggan rumahan */
     public function checkGroups(): array
     {
-        return array_values(array_filter((array) json_decode((string) $this->settings->get('pppoe', 'ai_check_groups', '[]'), true), 'is_string'));
+        return $this->marked('ai_check_groups');
+    }
+
+    /** @return list<string> JID grup reseller: hanya cek voucher dengan "cek KODE" */
+    public function resellerGroups(): array
+    {
+        return $this->marked('ai_reseller_groups');
+    }
+
+    /** @return list<string> */
+    private function marked(string $key): array
+    {
+        return array_values(array_filter((array) json_decode((string) $this->settings->get('pppoe', $key, '[]'), true), 'is_string'));
     }
 
     public function selfServiceEnabled(): bool
@@ -89,11 +105,12 @@ class WhatsAppAssistant
         return $this->settings->get('pppoe', 'ai_self_service', '1') === '1';
     }
 
-    /** Jenis chat menentukan hak akses. Grup yang ditandai di kedua daftar mendapat hak terkecil. */
+    /** Jenis chat menentukan hak akses. Grup yang ditandai di beberapa daftar mendapat hak terkecil. */
     private function scope(string $chat): string
     {
         return match (true) {
             ! str_ends_with($chat, '@g.us') => 'self',
+            in_array($chat, $this->resellerGroups(), true) => 'reseller',
             in_array($chat, $this->checkGroups(), true) => 'check',
             default => 'staff',
         };
@@ -156,8 +173,22 @@ class WhatsAppAssistant
     /** Pesan grup ini untuk asisten? (grup ditandai + diawali pemicu). Grup lain selalu diabaikan. */
     public function accepts(string $groupJid, string $text, string $sender = ''): bool
     {
+        if ($this->scope($groupJid) === 'reseller') {
+            // Tidak memakai Groq, jadi tidak perlu API key. Batas per orang supaya kode tidak bisa ditebak-tebak.
+            return $this->settings->get('pppoe', 'ai_enabled') === '1' && $this->resellerReply($text) !== null
+                && RateLimiter::attempt('voucher-check:'.sha1($sender), self::VOUCHER_CHECKS_PER_HOUR, fn () => true, 3600);
+        }
+
         return $this->enabled() && in_array($groupJid, [...$this->groups(), ...$this->checkGroups()], true)
             && ($this->command($text) !== null || ($sender !== '' && $this->inFlow($groupJid, $sender)));
+    }
+
+    /** Balasan grup reseller: "cek KODE" (kata pemicu boleh ikut), selain itu null. */
+    private function resellerReply(string $text): ?string
+    {
+        $command = $this->command($text);
+
+        return $this->vouchers->for($command ?? $text) ?? ($command !== null ? VoucherCheckReply::help() : null);
     }
 
     /** Alur tambah pelanggan sedang berjalan untuk pengirim ini (balasan boleh tanpa kata pemicu, 10 menit). */
@@ -195,6 +226,11 @@ class WhatsAppAssistant
     {
         // Selama alur tambah pelanggan berjalan, balasan pengirim yang sama tidak perlu diawali kata pemicu.
         $scope = $this->scope($groupJid);
+        if ($scope === 'reseller') {
+            $this->audit->log('ai.voucher_checked', null, ['group' => $groupJid, 'sender' => $sender, 'command' => mb_substr($text, 0, 200)]);
+
+            return $this->resellerReply($text) ?? VoucherCheckReply::help();
+        }
         $command = $this->command($text) ?? ($scope === 'self' || $this->inFlow($groupJid, $sender) ? trim($text) : '');
         if ($scope !== 'staff') {
             $image = null;

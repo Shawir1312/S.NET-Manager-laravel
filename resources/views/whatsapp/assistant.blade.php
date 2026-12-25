@@ -50,7 +50,8 @@
                 @endif
                 @php($oldGroups = old('ai_groups', session()->hasOldInput() ? [] : $selected))
                 @php($oldCheck = old('ai_check_groups', session()->hasOldInput() ? [] : $checkSelected))
-                @php($unread = collect([...$selected, ...$checkSelected])->unique()->diff($groups->pluck('jid'))->map(fn ($jid) => ['jid' => $jid, 'subject' => null]))
+                @php($oldReseller = old('ai_reseller_groups', session()->hasOldInput() ? [] : $resellerSelected))
+                @php($unread = collect([...$selected, ...$checkSelected, ...$resellerSelected])->unique()->diff($groups->pluck('jid'))->map(fn ($jid) => ['jid' => $jid, 'subject' => null]))
                 <div class="border rounded p-2" style="max-height: 260px; overflow:auto;">
                     @forelse ($groups->concat($unread) as $g)
                         <div class="d-flex flex-wrap align-items-center gap-3 py-1 border-bottom">
@@ -59,12 +60,14 @@
                                 <label class="form-check-label small" for="g{{ $loop->index }}">Admin/teknisi</label></div>
                             <div class="form-check"><input class="form-check-input" type="checkbox" name="ai_check_groups[]" value="{{ $g['jid'] }}" id="gc{{ $loop->index }}" @checked(in_array($g['jid'], $oldCheck, true))>
                                 <label class="form-check-label small" for="gc{{ $loop->index }}">Cek saja</label></div>
+                            <div class="form-check"><input class="form-check-input" type="checkbox" name="ai_reseller_groups[]" value="{{ $g['jid'] }}" id="gr{{ $loop->index }}" @checked(in_array($g['jid'], $oldReseller, true))>
+                                <label class="form-check-label small" for="gr{{ $loop->index }}">Reseller</label></div>
                         </div>
                     @empty
                         <div class="text-body-secondary small">Belum ada grup. Masukkan nomor WA gateway ke grup, lalu muat ulang halaman ini.</div>
                     @endforelse
                 </div>
-                <div class="form-text"><strong>Admin/teknisi</strong> = semua kemampuan. <strong>Cek saja</strong> = untuk grup Pelanggan Rumahan: hanya melihat siapa yang putus/off, kondisi modem, dan jumlah perangkat terhubung; tidak bisa mengubah apa pun atau melihat password, tagihan, nomor HP, dan alamat. Bila keduanya dicentang, yang berlaku Cek saja. Grup lain diabaikan.</div>
+                <div class="form-text"><strong>Admin/teknisi</strong> = semua kemampuan. <strong>Cek saja</strong> = untuk grup Pelanggan Rumahan: hanya melihat siapa yang putus/off, kondisi modem, dan jumlah perangkat terhubung; tidak bisa mengubah apa pun atau melihat password, tagihan, nomor HP, dan alamat. <strong>Reseller</strong> = hanya cek voucher: anggota cukup mengetik <code>cek KODE</code> tanpa kata pemicu (maksimal 10 kode), boleh dicentang di banyak grup. Bila lebih dari satu dicentang di grup yang sama, yang berlaku hak terkecil: Reseller, lalu Cek saja. Grup lain diabaikan.</div>
 
                 <div class="form-check form-switch mt-3">
                     <input type="hidden" name="ai_self_service" value="0">

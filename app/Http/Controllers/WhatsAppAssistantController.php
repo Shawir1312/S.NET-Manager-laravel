@@ -31,6 +31,7 @@ class WhatsAppAssistantController extends Controller
             'waError' => isset($res['groups']) ? null : ($res['message'] ?? 'Daftar grup tidak bisa diambil dari wa-service.'),
             'selected' => $assistant->groups(),
             'checkSelected' => $assistant->checkGroups(),
+            'resellerSelected' => $assistant->resellerGroups(),
             'trigger' => $assistant->trigger(),
             'memories' => AiMemory::latest('id')->get(),
         ]);
@@ -47,6 +48,7 @@ class WhatsAppAssistantController extends Controller
             'ai_trigger' => ['required', 'string', 'max:20', 'regex:/^\S+$/u'],
             'ai_groups' => ['array'], 'ai_groups.*' => ['string', 'max:100', 'regex:/@g\.us$/'],
             'ai_check_groups' => ['array'], 'ai_check_groups.*' => ['string', 'max:100', 'regex:/@g\.us$/'],
+            'ai_reseller_groups' => ['array'], 'ai_reseller_groups.*' => ['string', 'max:100', 'regex:/@g\.us$/'],
             'ai_self_service' => ['sometimes', 'boolean'],
             'ai_admin_numbers' => ['nullable', 'string', 'max:500', 'regex:/^[0-9,\s+\-]*$/'],
         ], [], ['ai_groq_key' => 'API key Groq', 'ai_trigger' => 'kata pemicu', 'ai_admin_numbers' => 'nomor admin']);
@@ -56,9 +58,10 @@ class WhatsAppAssistantController extends Controller
             'ai_show_wifi_pass' => $request->boolean('ai_show_wifi_pass', true) ? '1' : '0',
             'ai_groq_model' => $d['ai_groq_model'] ?? GroqClient::DEFAULT_MODEL,
             'ai_trigger' => mb_strtolower($d['ai_trigger']),
-            // Ditandai di keduanya = cek saja (hak terkecil).
-            'ai_groups' => json_encode(array_values(array_unique(array_diff($d['ai_groups'] ?? [], $d['ai_check_groups'] ?? [])))),
-            'ai_check_groups' => json_encode(array_values(array_unique($d['ai_check_groups'] ?? []))),
+            // Ditandai di beberapa kolom = hak terkecil: reseller, lalu cek saja, lalu admin/teknisi.
+            'ai_groups' => json_encode(array_values(array_unique(array_diff($d['ai_groups'] ?? [], $d['ai_check_groups'] ?? [], $d['ai_reseller_groups'] ?? [])))),
+            'ai_check_groups' => json_encode(array_values(array_unique(array_diff($d['ai_check_groups'] ?? [], $d['ai_reseller_groups'] ?? [])))),
+            'ai_reseller_groups' => json_encode(array_values(array_unique($d['ai_reseller_groups'] ?? []))),
             'ai_self_service' => $request->boolean('ai_self_service', true) ? '1' : '0',
             'ai_admin_numbers' => implode(',', array_filter(array_map(fn ($n) => preg_replace('/\D/', '', $n), explode(',', (string) ($d['ai_admin_numbers'] ?? ''))))),
         ];
