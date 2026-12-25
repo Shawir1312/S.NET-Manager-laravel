@@ -30,6 +30,9 @@ class OntRemoteService
         if (! filter_var($ip, FILTER_VALIDATE_IP)) {
             throw new RuntimeException('IP ONT belum diketahui. Refresh data ONT dulu.');
         }
+        if (! $this->reachable($ip, $targetPort)) {
+            throw new RuntimeException("Server tidak bisa menjangkau modem di {$ip} port {$targetPort}. Pastikan modem menyala dan jaringan modem itu sudah diisi di menu WireGuard → edit router cabangnya → Subnet LAN Router.");
+        }
         if ($active = OntRemote::where('ont_sn', $device->serial_number)->where('is_active', true)->where('expires_at', '>', now())->first()) {
             return $active;
         }
@@ -42,7 +45,10 @@ class OntRemoteService
 
         $remote = OntRemote::create(['ont_sn' => $device->serial_number, 'ont_name' => $device->product_class, 'ont_ip' => $ip,
             'target_port' => $targetPort, 'public_port' => $port, 'expires_at' => now()->addMinutes(self::MINUTES), 'is_active' => true]);
-        $this->firewall('-I', $remote);
+        if (! $this->firewall('-I', $remote)) {
+            $this->close($remote);
+            throw new RuntimeException('Gagal memasang aturan firewall (iptables) di server. Remote tidak dibuka.');
+        }
 
         return $remote;
     }
@@ -66,12 +72,24 @@ class OntRemoteService
         return 'http://'.$this->publicHost().':'.$remote->public_port;
     }
 
+    protected function reachable(string $ip, int $port): bool
+    {
+        $conn = @fsockopen($ip, $port, $errno, $errstr, 4);
+        if ($conn === false) {
+            return false;
+        }
+        fclose($conn);
+
+        return true;
+    }
+
     /** Hanya berjalan di server Linux dengan sudo iptables (sama seperti S.NET lama). */
-    private function firewall(string $op, OntRemote $r): void
+    private function firewall(string $op, OntRemote $r): bool
     {
         if (PHP_OS_FAMILY !== 'Linux') {
-            return;
+            return true;
         }
+        $ok = true;
         $ip = escapeshellarg($r->ont_ip);
         $insert = $op === '-I' ? '-I' : '-D';
         $pos = $op === '-I' ? ' 1' : '';
@@ -81,7 +99,9 @@ class OntRemoteService
             "sudo iptables -t nat {$insert} PREROUTING{$pos} -p tcp --dport {$r->public_port} -j DNAT --to-destination {$ip}:{$r->target_port}",
             "sudo iptables -t nat {$insert} POSTROUTING{$pos} -p tcp -d {$ip} --dport {$r->target_port} -j MASQUERADE",
         ] as $cmd) {
-            Process::run($cmd);
+            $ok = Process::run($cmd)->successful() && $ok;
         }
+
+        return $ok;
     }
 }
