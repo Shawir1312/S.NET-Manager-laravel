@@ -306,6 +306,11 @@ wa_webhook() {
     fi
 }
 
+wa_domain_changed() {
+    local unit=/etc/systemd/system/snet-wa.service url host; read -r url host <<<"$(wa_webhook)"
+    ! grep -qxF "Environment=WEBHOOK_URL=$url" "$unit" || ! grep -qxF "Environment=WEBHOOK_HOST=$host" "$unit"
+}
+
 step_whatsapp() {
     if ! command -v node >/dev/null || [ "$(node -v | tr -dc 0-9 | cut -c1-2)" -lt 18 ]; then
         info "Memasang Node.js 20…"
@@ -438,6 +443,11 @@ step_update() {
     git pull --ff-only -q origin "$branch" || die "git pull gagal. Cek koneksi/akses repo GitHub."
     if [ "$old" = "$(git rev-parse HEAD)" ]; then
         ok "Sudah versi terbaru: $(git log -1 --format='%h %s')"
+        # Domain (APP_URL) bisa diganti tanpa ada kode baru.
+        if [ -f /etc/systemd/system/snet-wa.service ] && wa_domain_changed; then
+            step_whatsapp
+            systemctl is-enabled --quiet snet-queue 2>/dev/null && systemctl restart snet-queue && ok "Queue worker direstart."
+        fi
         exit 0
     fi
     exec bash "$APP_DIR/scripts/setup-server.sh" post-update "$old"
@@ -478,9 +488,8 @@ step_post_update() {
     step_opcache
     if [ -f /etc/systemd/system/snet-wa.service ]; then
         # Unit lama tanpa WEBHOOK_TOKEN, atau domain (APP_URL) berganti -> tulis ulang lewat step_whatsapp.
-        local url host; read -r url host <<<"$(wa_webhook)"
         if changed wa-service/package.json wa-service/package-lock.json || ! grep -q WEBHOOK_TOKEN /etc/systemd/system/snet-wa.service \
-            || ! grep -qxF "Environment=WEBHOOK_URL=$url" /etc/systemd/system/snet-wa.service || ! grep -qxF "Environment=WEBHOOK_HOST=$host" /etc/systemd/system/snet-wa.service || wa_deps_stale; then step_whatsapp
+            || wa_domain_changed || wa_deps_stale; then step_whatsapp
         elif changed wa-service; then systemctl restart snet-wa && ok "Layanan WhatsApp direstart."; fi
     fi
     if changed scripts/setup-server.sh || [ ! -x /usr/local/bin/s ]; then
