@@ -17,15 +17,21 @@ use App\Services\ONT\Drivers\ZTE\ZTEParameters;
 /**
  * ONT dari vendor yang didukung tetapi modelnya belum terdaftar didaftarkan OTOMATIS
  * (status "uji coba") dengan mapping kandidat vendor, lalu diverifikasi oleh MappingVerifier.
+ * Model yang dibuat manual tanpa mapping dilengkapi dengan cara yang sama; status pilihan admin dipertahankan.
  */
 class ModelRegistrar
 {
     /** Modem yang tidak melaporkan port LAN-nya ke ACS (LANEthernetInterfaceConfig kosong). Jumlah dari datasheet. */
     private const UNREPORTED_LAN_PORTS = ['HG6145F' => 4];
 
+    public function needed(DetectionResult $detection): bool
+    {
+        return $detection->vendor && filled($detection->productClass) && ! $detection->model?->parameterMappings()->exists();
+    }
+
     public function ensure(DetectionResult $detection, ParameterTree $tree): ?OntModel
     {
-        if ($detection->model || ! $detection->vendor || blank($detection->productClass)) {
+        if (! $this->needed($detection)) {
             return $detection->model;
         }
 
@@ -33,7 +39,7 @@ class ModelRegistrar
         $pc = $detection->productClass;
         $root = $tree->root();
 
-        $model = OntModel::create([
+        $model = $detection->model ?? OntModel::create([
             'vendor' => $vendor,
             'model_name' => $tree->stringValue($root.'.DeviceInfo.ModelName') ?: $pc,
             'product_class' => $pc,
@@ -44,14 +50,15 @@ class ModelRegistrar
 
         $lan = count($tree->instances($root.'.LANDevice.1.LANEthernetInterfaceConfig'));
         $ssid = count($tree->instances($root.'.LANDevice.1.WLANConfiguration'));
-        $model->capability()->create([
-            'lan_ports' => $lan ?: (self::UNREPORTED_LAN_PORTS[strtoupper($pc)] ?? null),
-            'ssid_count' => $ssid ?: null,
+        $manual = $model->capability;
+        $model->capability()->updateOrCreate([], [
+            'lan_ports' => $manual?->lan_ports ?? ($lan ?: (self::UNREPORTED_LAN_PORTS[strtoupper($pc)] ?? null)),
+            'ssid_count' => $manual?->ssid_count ?? ($ssid ?: null),
             'binding_method' => $this->bindingMethod($vendor, $pc),
-            'supports_bridge' => false,
-            'supports_pppoe' => false,
-            'vlan_min' => 1,
-            'vlan_max' => 4094,
+            'supports_bridge' => $manual->supports_bridge ?? false,
+            'supports_pppoe' => $manual->supports_pppoe ?? false,
+            'vlan_min' => $manual->vlan_min ?? 1,
+            'vlan_max' => $manual->vlan_max ?? 4094,
             'extra' => [
                 'pppoe_slot' => 'ppp',
                 'wan_name_auto' => in_array($vendor, [Vendor::FiberHome, Vendor::CData], true),

@@ -88,9 +88,9 @@ class OntLookupService
         $tree = $this->acs->getDeviceDetails($device->genieacs_id);
         $detection = $this->detector->detect($tree);
 
-        // Model baru dari vendor yang didukung -> daftarkan otomatis.
+        // Model baru (atau masih tanpa mapping) dari vendor yang didukung -> daftarkan / lengkapi otomatis.
         $registered = false;
-        if ($detection->vendor && ! $detection->model && $this->registrar->ensure($detection, $tree)) {
+        if ($this->registrar->needed($detection) && $this->registrar->ensure($detection, $tree)) {
             $detection = $this->detector->detect($tree);
             $registered = true;
             $this->audit->log('model.auto_registered', $detection->model, ['product_class' => $detection->productClass, 'serial_number' => $device->serial_number]);
@@ -231,10 +231,12 @@ class OntLookupService
                 $detection = $this->detector->detect($tree);
                 $device = $this->devices->upsertFromGenieAcs($tree, $detection);
                 // Tipe modem baru dari vendor yang didukung: dokumen lengkapnya dibaca sekali untuk mendaftarkan model.
-                $type = "{$detection->vendor?->value} {$detection->productClass}";
-                if ($detection->vendor && ! $detection->model && ! isset($tried[$type])) {
+                $type = $detection->model->id ?? "{$detection->vendor?->value} {$detection->productClass}";
+                if (! isset($tried[$type])) {
                     $tried[$type] = true;
-                    $device = rescue(fn () => $this->inspect($device)['device'], $device);
+                    if ($this->registrar->needed($detection)) {
+                        $device = rescue(fn () => $this->inspect($device)['device'], $device);
+                    }
                 }
                 $live = OntLiveInfo::fromTree($tree);
                 $device->forceFill([

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\BindingMethod;
 use App\Enums\ModelSupportStatus;
 use App\Enums\Vendor;
 use App\Models\OntDevice;
@@ -50,6 +51,25 @@ class FiberHome6145FTest extends TestCase
         $this->assertSame('-15.36', $this->device->fresh()->parameters_snapshot['rx']);
         $this->actingAs($this->tech)->getJson("/api/ont/{$this->device->id}")->assertOk()
             ->assertJsonPath('detection.supported', true)->assertJsonPath('info.counts.lan', 4);
+    }
+
+    /** Kasus nyata: model dibuat manual sebelum sinkron, isinya kosong dan pendaftaran otomatis dilewati. */
+    public function test_model_created_by_hand_without_mappings_is_completed(): void
+    {
+        $model = OntModel::create(['vendor' => Vendor::FiberHome, 'model_name' => 'HG6145F', 'product_class' => 'HG6145F', 'firmware_pattern' => '*', 'status' => ModelSupportStatus::Supported]);
+        $model->capability()->create(['lan_ports' => 4, 'binding_method' => BindingMethod::Unknown, 'vlan_min' => 1, 'vlan_max' => 4094, 'extra' => ['pppoe_slot' => 'ip', 'wan_name_auto' => false]]);
+
+        $this->artisan('ont:sync')->assertSuccessful();
+
+        $model = $this->model();
+        $this->assertSame(ModelSupportStatus::Supported, $model->status);
+        $this->assertSame([4, 8, BindingMethod::StringList, 'ppp'], [$model->capability->lan_ports, $model->capability->ssid_count, $model->capability->binding_method, $model->capability->extra['pppoe_slot']]);
+        $this->assertTrue($model->parameterMappings()->where('key', 'ssid.passphrase')->value('verified'));
+
+        // Setelah lengkap, perubahan admin tidak ditimpa sinkron berikutnya.
+        $model->parameterMappings()->where('key', 'wan.ppp.username')->update(['path_template' => 'X']);
+        $this->artisan('ont:sync')->assertSuccessful();
+        $this->assertSame('X', $model->parameterMappings()->where('key', 'wan.ppp.username')->value('path_template'));
     }
 
     public function test_migration_fills_the_ports_of_a_model_registered_earlier(): void
