@@ -19,9 +19,10 @@ class DeviceInfoBuilder
         $id = $tree->deviceId();
         $wans = $this->wanConnections($tree, $root);
         $ssids = $this->ssids($tree, $root);
-        $lanCount = count($tree->instances($root.'.LANDevice.1.LANEthernetInterfaceConfig'));
-
         $capability = $detection->model?->capability;
+        $lanObject = $root.'.LANDevice.1.LANEthernetInterfaceConfig';
+        // Objeknya ada tetapi kosong: modem tidak melaporkan port LAN, pakai jumlah yang tercatat di model.
+        $lanCount = count($tree->instances($lanObject)) ?: ($tree->has($lanObject) ? (int) $capability?->lan_ports : 0);
 
         return [
             'genieacs_id' => $tree->id(),
@@ -58,7 +59,7 @@ class DeviceInfoBuilder
                 'binding_method' => $capability?->binding_method?->value ?? 'unknown',
                 'vlan_range' => $capability ? [$capability->vlan_min, $capability->vlan_max] : null,
             ],
-            'completeness' => $this->completeness($tree, $root, $wans, $ssids),
+            'completeness' => $this->completeness($tree, $root, $wans, $ssids, $lanCount),
             'parameter_count' => $tree->parameterCount(),
         ];
     }
@@ -170,7 +171,7 @@ class DeviceInfoBuilder
      *
      * @return array{complete: bool, missing: list<string>}
      */
-    private function completeness(ParameterTree $tree, string $root, array $wans, array $ssids): array
+    private function completeness(ParameterTree $tree, string $root, array $wans, array $ssids, int $lanCount): array
     {
         $missing = [];
 
@@ -185,7 +186,7 @@ class DeviceInfoBuilder
         if (! $tree->has($root.'.LANDevice')) {
             $missing[] = 'LANDevice';
         } else {
-            if ($tree->instances($root.'.LANDevice.1.LANEthernetInterfaceConfig') === []) {
+            if ($lanCount === 0) {
                 $missing[] = 'Port LAN';
             }
             if ($ssids !== [] && collect($ssids)->every(fn ($s) => $s['ssid'] === null || $s['band'] === null)) {

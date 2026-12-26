@@ -42,7 +42,13 @@ final class ONTValidator
     {
         $object = $ctx->root().'.LANDevice.1.'.($type === 'lan' ? 'LANEthernetInterfaceConfig' : 'WLANConfiguration');
 
-        return in_array($n, $ctx->tree->instances($object), true) || $ctx->isPlanned($object, $n);
+        $instances = $ctx->tree->instances($object);
+        // Modem yang tidak melaporkan port LAN-nya: pakai jumlah port yang tercatat di model.
+        if ($type === 'lan' && $instances === [] && $ctx->tree->has($object)) {
+            return $n >= 1 && $n <= (int) $ctx->capability()?->lan_ports;
+        }
+
+        return in_array($n, $instances, true) || $ctx->isPlanned($object, $n);
     }
 
     /**

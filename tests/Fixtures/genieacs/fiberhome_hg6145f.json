@@ -1,0 +1,3614 @@
+[
+ {
+  "_id": "000AC2-HG6145F-FHTT00000001",
+  "_deviceId": {
+   "_Manufacturer": "FiberHome",
+   "_OUI": "000AC2",
+   "_ProductClass": "HG6145F",
+   "_SerialNumber": "FHTT00000001"
+  },
+  "_lastInform": "2026-12-26T09:06:08.810Z",
+  "_registered": "2026-12-26T09:00:00.000Z",
+  "InternetGatewayDevice": {
+   "_object": true,
+   "DeviceInfo": {
+    "_writable": false,
+    "_object": true,
+    "AccessType": {
+     "_writable": false,
+     "_object": false
+    },
+    "AdditionalHardwareVersion": {
+     "_writable": false,
+     "_object": false
+    },
+    "AdditionalSoftwareVersion": {
+     "_writable": false,
+     "_object": false
+    },
+    "Description": {
+     "_writable": false,
+     "_object": false
+    },
+    "DeviceLog": {
+     "_writable": false,
+     "_object": false
+    },
+    "DeviceType": {
+     "_writable": false,
+     "_object": false
+    },
+    "EnabledOptions": {
+     "_writable": false,
+     "_object": false
+    },
+    "FHVerion": {
+     "_writable": false,
+     "_object": false
+    },
+    "FirstUseDate": {
+     "_writable": false,
+     "_object": false
+    },
+    "HardwareVersion": {
+     "_writable": false,
+     "_object": false,
+     "_value": "WKE2.094.373A01",
+     "_type": "xsd:string",
+     "_timestamp": "2026-12-26T09:06:08.811Z"
+    },
+    "Manufacturer": {
+     "_writable": false,
+     "_object": false
+    },
+    "ManufacturerOUI": {
+     "_writable": false,
+     "_object": false
+    },
+    "MemoryStatus": {
+     "_writable": false,
+     "_object": true
+    },
+    "ModelName": {
+     "_writable": false,
+     "_object": false,
+     "_value": "HG6145F",
+     "_type": "xsd:string",
+     "_timestamp": "2026-12-26T09:01:06.928Z"
+    },
+    "ModemFirmwareVersion": {
+     "_writable": false,
+     "_object": false
+    },
+    "ProcessStatus": {
+     "_writable": false,
+     "_object": true
+    },
+    "ProductClass": {
+     "_writable": false,
+     "_object": false
+    },
+    "ProvisioningCode": {
+     "_writable": true,
+     "_object": false,
+     "_value": "01",
+     "_type": "xsd:string",
+     "_timestamp": "2026-12-26T09:06:08.811Z"
+    },
+    "SerialNumber": {
+     "_writable": false,
+     "_object": false
+    },
+    "SoftwareVersion": {
+     "_writable": false,
+     "_object": false,
+     "_value": "RP2951",
+     "_type": "xsd:string",
+     "_timestamp": "2026-12-26T09:06:08.811Z"
+    },
+    "SpecVersion": {
+     "_writable": false,
+     "_object": false,
+     "_value": "1.0",
+     "_type": "xsd:string",
+     "_timestamp": "2026-12-26T09:06:08.811Z"
+    },
+    "UpTime": {
+     "_writable": false,
+     "_object": false,
+     "_value": 349,
+     "_type": "xsd:unsignedInt",
+     "_timestamp": "2026-12-26T09:05:46.688Z"
+    },
+    "VendorConfigFile": {
+     "_writable": false,
+     "_object": true
+    },
+    "VendorConfigFileNumberOfEntries": {
+     "_writable": true,
+     "_object": false
+    },
+    "X_FH_Account": {
+     "_writable": false,
+     "_object": true,
+     "X_FH_WebUserInfo": {
+      "_writable": false,
+      "_object": true,
+      "Enable": {
+       "_writable": true,
+       "_object": false
+      },
+      "WanPassword": {
+       "_writable": true,
+       "_object": false
+      },
+      "WebPassword": {
+       "_writable": true,
+       "_object": false,
+       "_value": "disamarkan",
+       "_type": "xsd:string",
+       "_timestamp": "2026-12-26T09:01:07.225Z"
+      },
+      "WebSuperPassword": {
+       "_writable": true,
+       "_object": false,
+       "_value": "disamarkan",
+       "_type": "xsd:string",
+       "_timestamp": "2026-12-26T09:01:07.225Z"
+      },
+      "WebSuperUsername": {
+       "_writable": true,
+       "_object": false,
+       "_value": "disamarkan",
+       "_type": "xsd:string",
+       "_timestamp": "2026-12-26T09:01:06.910Z"
+      },
+      "WebUsername": {
+       "_writable": true,
+       "_object": false,
+       "_value": "disamarkan",
+       "_type": "xsd:string",
+       "_timestamp": "2026-12-26T09:01:06.910Z"
+      }
+     }
+    }
+   },
+   "DeviceSummary": {
+    "_writable": false,
+    "_object": false,
+    "_value": "InternetGatewayDevice:1.1[](Baseline:1,EthernetLAN:1,USBLAN:1,WiFiLAN:2,WANDevice:1,Time:1,IPPing:1,GatewayInfo:1,Services:1)",
+    "_type": "xsd:string",
+    "_timestamp": "2026-12-26T09:06:08.811Z"
+   },
+   "DownloadDiagnostics": {
+    "_writable": false,
+    "_object": true
+   },
+   "IPPingDiagnostics": {
+    "_writable": false,
+    "_object": true
+   },
+   "LANDevice": {
+    "_writable": false,
+    "_object": true,
+    "1": {
+     "_writable": false,
+     "_object": true,
+     "HostCustomiseNumberOfEntries": {
+      "_writable": true,
+      "_object": false
+     },
+     "Hosts": {
+      "_writable": false,
+      "_object": true,
+      "Host": {
+       "_writable": true,
+       "_object": true
+      },
+      "HostNumberOfEntries": {
+       "_writable": true,
+       "_object": false
+      },
+      "X_FH_LearnMac": {
+       "_writable": true,
+       "_object": true
+      },
+      "X_FH_LearnNumberOfEntries": {
+       "_writable": false,
+       "_object": false
+      }
+     },
+     "LANEthernetInterfaceConfig": {
+      "_writable": false,
+      "_object": true
+     },
+     "LANEthernetInterfaceNumberOfEntries": {
+      "_writable": true,
+      "_object": false
+     },
+     "LANHostConfigManagement": {
+      "_writable": false,
+      "_object": true,
+      "AllowedMACAddresses": {
+       "_writable": true,
+       "_object": false
+      },
+      "AssociatedConnection": {
+       "_writable": true,
+       "_object": false
+      },
+      "DHCPLeaseTime": {
+       "_writable": true,
+       "_object": false,
+       "_value": 86400,
+       "_type": "xsd:int",
+       "_timestamp": "2026-12-26T09:01:06.932Z"
+      },
+      "DHCPRelay": {
+       "_writable": false,
+       "_object": false
+      },
+      "DHCPServerConfigurable": {
+       "_writable": true,
+       "_object": false
+      },
+      "DHCPServerEnable": {
+       "_writable": true,
+       "_object": false
+      },
+      "DNSServers": {
+       "_writable": true,
+       "_object": false
+      },
+      "DomainName": {
+       "_writable": true,
+       "_object": false
+      },
+      "IPInterface": {
+       "_writable": false,
+       "_object": true
+      },
+      "IPInterfaceNumberOfEntries": {
+       "_writable": true,
+       "_object": false
+      },
+      "IPRouters": {
+       "_writable": true,
+       "_object": false
+      },
+      "MACAddress": {
+       "_writable": false,
+       "_object": false,
+       "_value": "",
+       "_type": "xsd:string",
+       "_timestamp": "2026-12-26T09:01:06.932Z"
+      },
+      "MaxAddress": {
+       "_writable": true,
+       "_object": false
+      },
+      "MinAddress": {
+       "_writable": true,
+       "_object": false
+      },
+      "PassthroughLease": {
+       "_writable": true,
+       "_object": false
+      },
+      "PassthroughMACAddress": {
+       "_writable": true,
+       "_object": false
+      },
+      "ReservedAddresses": {
+       "_writable": true,
+       "_object": false
+      },
+      "SubnetMask": {
+       "_writable": true,
+       "_object": false
+      },
+      "UseAllocatedWAN": {
+       "_writable": true,
+       "_object": false
+      }
+     },
+     "LANUSBInterfaceNumberOfEntries": {
+      "_writable": true,
+      "_object": false
+     },
+     "LANWLANConfigurationNumberOfEntries": {
+      "_writable": true,
+      "_object": false
+     },
+     "WLANConfigNumberOfEntries": {
+      "_writable": true,
+      "_object": false
+     },
+     "WLANConfiguration": {
+      "_writable": false,
+      "_object": true,
+      "1": {
+       "_writable": false,
+       "_object": true,
+       "AssociatedDevice": {
+        "_writable": true,
+        "_object": true
+       },
+       "AuthenticationServiceMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "AutoChannelEnable": {
+        "_writable": true,
+        "_object": false,
+        "_value": true,
+        "_type": "xsd:boolean",
+        "_timestamp": "2026-12-26T09:01:06.930Z"
+       },
+       "AutoRateFallBackEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "BSSID": {
+        "_writable": false,
+        "_object": false
+       },
+       "BasicAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "BasicDataTransmitRates": {
+        "_writable": true,
+        "_object": false
+       },
+       "BasicEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "BeaconAdvertisementEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "BeaconType": {
+        "_writable": true,
+        "_object": false,
+        "_value": "11i",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:01:06.930Z"
+       },
+       "Channel": {
+        "_writable": true,
+        "_object": false,
+        "_value": 0,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.930Z"
+       },
+       "ChannelsInUse": {
+        "_writable": false,
+        "_object": false
+       },
+       "ConfigActive": {
+        "_writable": true,
+        "_object": false
+       },
+       "DeviceOperationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "DiagnosticsState": {
+        "_writable": true,
+        "_object": false
+       },
+       "DistanceFromRoot": {
+        "_writable": true,
+        "_object": false
+       },
+       "Enable": {
+        "_writable": true,
+        "_object": false,
+        "_value": true,
+        "_type": "xsd:boolean",
+        "_timestamp": "2026-12-26T09:01:06.930Z"
+       },
+       "IEEE11iAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "IEEE11iEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "InsecureOOBAccessEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "KeyPassphrase": {
+        "_writable": true,
+        "_object": false,
+        "_value": "disamar8",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:01:06.930Z"
+       },
+       "LocationDescription": {
+        "_writable": true,
+        "_object": false
+       },
+       "MACAddressControlEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "MaxBitRate": {
+        "_writable": true,
+        "_object": false
+       },
+       "Name": {
+        "_writable": false,
+        "_object": false
+       },
+       "Neighbor": {
+        "_writable": true,
+        "_object": true
+       },
+       "NeighborNumberOfEntries": {
+        "_writable": true,
+        "_object": false
+       },
+       "OperationalDataTransmitRates": {
+        "_writable": true,
+        "_object": false
+       },
+       "PeerBSSID": {
+        "_writable": true,
+        "_object": false
+       },
+       "PossibleChannels": {
+        "_writable": false,
+        "_object": false
+       },
+       "PossibleDataTransmitRates": {
+        "_writable": false,
+        "_object": false
+       },
+       "PreSharedKey": {
+        "_writable": false,
+        "_object": true,
+        "1": {
+         "_object": true,
+         "KeyPassphrase": {
+          "_object": false,
+          "_value": "disamarkan",
+          "_type": "xsd:string",
+          "_timestamp": "2026-12-26T09:06:08.811Z"
+         }
+        }
+       },
+       "RadioEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "RegulatoryDomain": {
+        "_writable": true,
+        "_object": false
+       },
+       "RekeyingInterval": {
+        "_writable": true,
+        "_object": false
+       },
+       "SSID": {
+        "_writable": true,
+        "_object": false,
+        "_value": "fh_000001",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:06:08.811Z"
+       },
+       "SSIDAdvertisementEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "Standard": {
+        "_writable": true,
+        "_object": false
+       },
+       "Stats": {
+        "_writable": false,
+        "_object": true
+       },
+       "Status": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalAssociations": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalBytesReceived": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalBytesSent": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalIntegrityFailures": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPSKFailures": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPacketsReceived": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPacketsSent": {
+        "_writable": false,
+        "_object": false
+       },
+       "TransmitPower": {
+        "_writable": true,
+        "_object": false,
+        "_value": 100,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.930Z"
+       },
+       "TransmitPowerSupported": {
+        "_writable": false,
+        "_object": false
+       },
+       "WEPEncryptionLevel": {
+        "_writable": true,
+        "_object": false
+       },
+       "WEPKey": {
+        "_writable": false,
+        "_object": true
+       },
+       "WEPKeyIndex": {
+        "_writable": true,
+        "_object": false
+       },
+       "WLAN_AssociatedDeviceNumberOfEntries": {
+        "_writable": true,
+        "_object": false,
+        "_value": 0,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:05:46.828Z"
+       },
+       "WMMEnable": {
+        "_writable": true,
+        "_object": false
+       },
+       "WMMSupported": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPAAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPAEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPS": {
+        "_writable": false,
+        "_object": true
+       },
+       "X_FH_AssociateNum": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_BandSteeringEnable": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_Beaconperiod": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_ChannelWidth": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_MACAccessMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_RSSIThreshold_2G": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_RSSIThreshold_5G": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_Radius": {
+        "_writable": false,
+        "_object": true
+       }
+      },
+      "2": {
+       "_writable": false,
+       "_object": true,
+       "AssociatedDevice": {
+        "_writable": true,
+        "_object": true
+       },
+       "AuthenticationServiceMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "AutoChannelEnable": {
+        "_writable": true,
+        "_object": false,
+        "_value": true,
+        "_type": "xsd:boolean",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "AutoRateFallBackEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "BSSID": {
+        "_writable": false,
+        "_object": false
+       },
+       "BasicAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "BasicDataTransmitRates": {
+        "_writable": true,
+        "_object": false
+       },
+       "BasicEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "BeaconAdvertisementEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "BeaconType": {
+        "_writable": true,
+        "_object": false,
+        "_value": "11i",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "Channel": {
+        "_writable": true,
+        "_object": false,
+        "_value": 0,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "ChannelsInUse": {
+        "_writable": false,
+        "_object": false
+       },
+       "ConfigActive": {
+        "_writable": true,
+        "_object": false
+       },
+       "DeviceOperationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "DistanceFromRoot": {
+        "_writable": true,
+        "_object": false
+       },
+       "Enable": {
+        "_writable": true,
+        "_object": false,
+        "_value": false,
+        "_type": "xsd:boolean",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "IEEE11iAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "IEEE11iEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "InsecureOOBAccessEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "KeyPassphrase": {
+        "_writable": true,
+        "_object": false
+       },
+       "LocationDescription": {
+        "_writable": true,
+        "_object": false
+       },
+       "MACAddressControlEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "MaxBitRate": {
+        "_writable": true,
+        "_object": false
+       },
+       "Name": {
+        "_writable": false,
+        "_object": false
+       },
+       "OperationalDataTransmitRates": {
+        "_writable": true,
+        "_object": false
+       },
+       "PeerBSSID": {
+        "_writable": true,
+        "_object": false
+       },
+       "PossibleChannels": {
+        "_writable": false,
+        "_object": false
+       },
+       "PossibleDataTransmitRates": {
+        "_writable": false,
+        "_object": false
+       },
+       "PreSharedKey": {
+        "_writable": false,
+        "_object": true,
+        "1": {
+         "_writable": false,
+         "_object": true,
+         "KeyPassphrase": {
+          "_writable": true,
+          "_object": false,
+          "_value": "disamar8",
+          "_type": "xsd:string",
+          "_timestamp": "2026-12-26T09:01:06.936Z"
+         },
+         "PreSharedKey": {
+          "_writable": true,
+          "_object": false
+         }
+        }
+       },
+       "RadioEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "RegulatoryDomain": {
+        "_writable": true,
+        "_object": false
+       },
+       "RekeyingInterval": {
+        "_writable": true,
+        "_object": false
+       },
+       "SSID": {
+        "_writable": true,
+        "_object": false,
+        "_value": "fh_ssid2",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "SSIDAdvertisementEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "Standard": {
+        "_writable": true,
+        "_object": false
+       },
+       "Stats": {
+        "_writable": false,
+        "_object": true
+       },
+       "Status": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalAssociations": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalBytesReceived": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalBytesSent": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalIntegrityFailures": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPSKFailures": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPacketsReceived": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPacketsSent": {
+        "_writable": false,
+        "_object": false
+       },
+       "TransmitPower": {
+        "_writable": true,
+        "_object": false,
+        "_value": 100,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "TransmitPowerSupported": {
+        "_writable": false,
+        "_object": false
+       },
+       "WEPEncryptionLevel": {
+        "_writable": true,
+        "_object": false
+       },
+       "WEPKey": {
+        "_writable": false,
+        "_object": true
+       },
+       "WEPKeyIndex": {
+        "_writable": true,
+        "_object": false
+       },
+       "WLAN_AssociatedDeviceNumberOfEntries": {
+        "_writable": true,
+        "_object": false,
+        "_value": 0,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:05:46.828Z"
+       },
+       "WMMEnable": {
+        "_writable": true,
+        "_object": false
+       },
+       "WMMSupported": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPAAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPAEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPS": {
+        "_writable": false,
+        "_object": true
+       },
+       "X_FH_AssociateNum": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_Beaconperiod": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_ChannelWidth": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_MACAccessMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_Radius": {
+        "_writable": false,
+        "_object": true
+       }
+      },
+      "3": {
+       "_writable": false,
+       "_object": true,
+       "AssociatedDevice": {
+        "_writable": true,
+        "_object": true
+       },
+       "AuthenticationServiceMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "AutoChannelEnable": {
+        "_writable": true,
+        "_object": false,
+        "_value": true,
+        "_type": "xsd:boolean",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "AutoRateFallBackEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "BSSID": {
+        "_writable": false,
+        "_object": false
+       },
+       "BasicAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "BasicDataTransmitRates": {
+        "_writable": true,
+        "_object": false
+       },
+       "BasicEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "BeaconAdvertisementEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "BeaconType": {
+        "_writable": true,
+        "_object": false,
+        "_value": "11i",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "Channel": {
+        "_writable": true,
+        "_object": false,
+        "_value": 0,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "ChannelsInUse": {
+        "_writable": false,
+        "_object": false
+       },
+       "ConfigActive": {
+        "_writable": true,
+        "_object": false
+       },
+       "DeviceOperationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "DistanceFromRoot": {
+        "_writable": true,
+        "_object": false
+       },
+       "Enable": {
+        "_writable": true,
+        "_object": false,
+        "_value": false,
+        "_type": "xsd:boolean",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "IEEE11iAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "IEEE11iEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "InsecureOOBAccessEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "KeyPassphrase": {
+        "_writable": true,
+        "_object": false
+       },
+       "LocationDescription": {
+        "_writable": true,
+        "_object": false
+       },
+       "MACAddressControlEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "MaxBitRate": {
+        "_writable": true,
+        "_object": false
+       },
+       "Name": {
+        "_writable": false,
+        "_object": false
+       },
+       "OperationalDataTransmitRates": {
+        "_writable": true,
+        "_object": false
+       },
+       "PeerBSSID": {
+        "_writable": true,
+        "_object": false
+       },
+       "PossibleChannels": {
+        "_writable": false,
+        "_object": false
+       },
+       "PossibleDataTransmitRates": {
+        "_writable": false,
+        "_object": false
+       },
+       "PreSharedKey": {
+        "_writable": false,
+        "_object": true,
+        "1": {
+         "_writable": false,
+         "_object": true,
+         "KeyPassphrase": {
+          "_writable": true,
+          "_object": false,
+          "_value": "disamar8",
+          "_type": "xsd:string",
+          "_timestamp": "2026-12-26T09:01:06.936Z"
+         },
+         "PreSharedKey": {
+          "_writable": true,
+          "_object": false
+         }
+        }
+       },
+       "RadioEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "RegulatoryDomain": {
+        "_writable": true,
+        "_object": false
+       },
+       "RekeyingInterval": {
+        "_writable": true,
+        "_object": false
+       },
+       "SSID": {
+        "_writable": true,
+        "_object": false,
+        "_value": "fh_ssid3",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "SSIDAdvertisementEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "Standard": {
+        "_writable": true,
+        "_object": false
+       },
+       "Stats": {
+        "_writable": false,
+        "_object": true
+       },
+       "Status": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalAssociations": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalBytesReceived": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalBytesSent": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalIntegrityFailures": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPSKFailures": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPacketsReceived": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPacketsSent": {
+        "_writable": false,
+        "_object": false
+       },
+       "TransmitPower": {
+        "_writable": true,
+        "_object": false,
+        "_value": 100,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "TransmitPowerSupported": {
+        "_writable": false,
+        "_object": false
+       },
+       "WEPEncryptionLevel": {
+        "_writable": true,
+        "_object": false
+       },
+       "WEPKey": {
+        "_writable": false,
+        "_object": true
+       },
+       "WEPKeyIndex": {
+        "_writable": true,
+        "_object": false
+       },
+       "WLAN_AssociatedDeviceNumberOfEntries": {
+        "_writable": true,
+        "_object": false,
+        "_value": 0,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:05:46.828Z"
+       },
+       "WMMEnable": {
+        "_writable": true,
+        "_object": false
+       },
+       "WMMSupported": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPAAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPAEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPS": {
+        "_writable": false,
+        "_object": true
+       },
+       "X_FH_AssociateNum": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_Beaconperiod": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_ChannelWidth": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_MACAccessMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_Radius": {
+        "_writable": false,
+        "_object": true
+       }
+      },
+      "4": {
+       "_writable": false,
+       "_object": true,
+       "AssociatedDevice": {
+        "_writable": true,
+        "_object": true
+       },
+       "AuthenticationServiceMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "AutoChannelEnable": {
+        "_writable": true,
+        "_object": false,
+        "_value": true,
+        "_type": "xsd:boolean",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "AutoRateFallBackEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "BSSID": {
+        "_writable": false,
+        "_object": false
+       },
+       "BasicAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "BasicDataTransmitRates": {
+        "_writable": true,
+        "_object": false
+       },
+       "BasicEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "BeaconAdvertisementEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "BeaconType": {
+        "_writable": true,
+        "_object": false,
+        "_value": "11i",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "Channel": {
+        "_writable": true,
+        "_object": false,
+        "_value": 0,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "ChannelsInUse": {
+        "_writable": false,
+        "_object": false
+       },
+       "ConfigActive": {
+        "_writable": true,
+        "_object": false
+       },
+       "DeviceOperationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "DistanceFromRoot": {
+        "_writable": true,
+        "_object": false
+       },
+       "Enable": {
+        "_writable": true,
+        "_object": false,
+        "_value": false,
+        "_type": "xsd:boolean",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "IEEE11iAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "IEEE11iEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "InsecureOOBAccessEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "KeyPassphrase": {
+        "_writable": true,
+        "_object": false
+       },
+       "LocationDescription": {
+        "_writable": true,
+        "_object": false
+       },
+       "MACAddressControlEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "MaxBitRate": {
+        "_writable": true,
+        "_object": false
+       },
+       "Name": {
+        "_writable": false,
+        "_object": false
+       },
+       "OperationalDataTransmitRates": {
+        "_writable": true,
+        "_object": false
+       },
+       "PeerBSSID": {
+        "_writable": true,
+        "_object": false
+       },
+       "PossibleChannels": {
+        "_writable": false,
+        "_object": false
+       },
+       "PossibleDataTransmitRates": {
+        "_writable": false,
+        "_object": false
+       },
+       "PreSharedKey": {
+        "_writable": false,
+        "_object": true,
+        "1": {
+         "_writable": false,
+         "_object": true,
+         "KeyPassphrase": {
+          "_writable": true,
+          "_object": false,
+          "_value": "disamar8",
+          "_type": "xsd:string",
+          "_timestamp": "2026-12-26T09:01:06.936Z"
+         },
+         "PreSharedKey": {
+          "_writable": true,
+          "_object": false
+         }
+        }
+       },
+       "RadioEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "RegulatoryDomain": {
+        "_writable": true,
+        "_object": false
+       },
+       "RekeyingInterval": {
+        "_writable": true,
+        "_object": false
+       },
+       "SSID": {
+        "_writable": true,
+        "_object": false,
+        "_value": "fh_ssid4",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "SSIDAdvertisementEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "Standard": {
+        "_writable": true,
+        "_object": false
+       },
+       "Stats": {
+        "_writable": false,
+        "_object": true
+       },
+       "Status": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalAssociations": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalBytesReceived": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalBytesSent": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalIntegrityFailures": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPSKFailures": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPacketsReceived": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPacketsSent": {
+        "_writable": false,
+        "_object": false
+       },
+       "TransmitPower": {
+        "_writable": true,
+        "_object": false,
+        "_value": 100,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "TransmitPowerSupported": {
+        "_writable": false,
+        "_object": false
+       },
+       "WEPEncryptionLevel": {
+        "_writable": true,
+        "_object": false
+       },
+       "WEPKey": {
+        "_writable": false,
+        "_object": true
+       },
+       "WEPKeyIndex": {
+        "_writable": true,
+        "_object": false
+       },
+       "WLAN_AssociatedDeviceNumberOfEntries": {
+        "_writable": true,
+        "_object": false,
+        "_value": 0,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:05:46.828Z"
+       },
+       "WMMEnable": {
+        "_writable": true,
+        "_object": false
+       },
+       "WMMSupported": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPAAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPAEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPS": {
+        "_writable": false,
+        "_object": true
+       },
+       "X_FH_AssociateNum": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_Beaconperiod": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_ChannelWidth": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_MACAccessMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_Radius": {
+        "_writable": false,
+        "_object": true
+       }
+      },
+      "5": {
+       "_writable": false,
+       "_object": true,
+       "AssociatedDevice": {
+        "_writable": true,
+        "_object": true
+       },
+       "AuthenticationServiceMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "AutoChannelEnable": {
+        "_writable": true,
+        "_object": false,
+        "_value": true,
+        "_type": "xsd:boolean",
+        "_timestamp": "2026-12-26T09:01:06.930Z"
+       },
+       "AutoRateFallBackEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "BSSID": {
+        "_writable": false,
+        "_object": false
+       },
+       "BasicAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "BasicDataTransmitRates": {
+        "_writable": true,
+        "_object": false
+       },
+       "BasicEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "BeaconAdvertisementEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "BeaconType": {
+        "_writable": true,
+        "_object": false,
+        "_value": "11i",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:01:06.930Z"
+       },
+       "Channel": {
+        "_writable": true,
+        "_object": false,
+        "_value": 0,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.930Z"
+       },
+       "ChannelsInUse": {
+        "_writable": false,
+        "_object": false
+       },
+       "ConfigActive": {
+        "_writable": true,
+        "_object": false
+       },
+       "DeviceOperationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "DiagnosticsState": {
+        "_writable": true,
+        "_object": false
+       },
+       "DistanceFromRoot": {
+        "_writable": true,
+        "_object": false
+       },
+       "Enable": {
+        "_writable": true,
+        "_object": false,
+        "_value": true,
+        "_type": "xsd:boolean",
+        "_timestamp": "2026-12-26T09:01:06.930Z"
+       },
+       "IEEE11iAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "IEEE11iEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "InsecureOOBAccessEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "KeyPassphrase": {
+        "_writable": true,
+        "_object": false,
+        "_value": "disamar8",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:01:06.930Z"
+       },
+       "LocationDescription": {
+        "_writable": true,
+        "_object": false
+       },
+       "MACAddressControlEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "MaxBitRate": {
+        "_writable": true,
+        "_object": false
+       },
+       "Name": {
+        "_writable": false,
+        "_object": false
+       },
+       "Neighbor": {
+        "_writable": true,
+        "_object": true
+       },
+       "NeighborNumberOfEntries": {
+        "_writable": true,
+        "_object": false
+       },
+       "OperationalDataTransmitRates": {
+        "_writable": true,
+        "_object": false
+       },
+       "PeerBSSID": {
+        "_writable": true,
+        "_object": false
+       },
+       "PossibleChannels": {
+        "_writable": false,
+        "_object": false
+       },
+       "PossibleDataTransmitRates": {
+        "_writable": false,
+        "_object": false
+       },
+       "PreSharedKey": {
+        "_writable": false,
+        "_object": true,
+        "1": {
+         "_object": true,
+         "KeyPassphrase": {
+          "_object": false,
+          "_value": "disamarkan",
+          "_type": "xsd:string",
+          "_timestamp": "2026-12-26T09:06:08.811Z"
+         }
+        }
+       },
+       "RadioEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "RegulatoryDomain": {
+        "_writable": true,
+        "_object": false
+       },
+       "RekeyingInterval": {
+        "_writable": true,
+        "_object": false
+       },
+       "SSID": {
+        "_writable": true,
+        "_object": false,
+        "_value": "fh_000001_5G",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:06:08.811Z"
+       },
+       "SSIDAdvertisementEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "Standard": {
+        "_writable": true,
+        "_object": false
+       },
+       "Stats": {
+        "_writable": false,
+        "_object": true
+       },
+       "Status": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalAssociations": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalBytesReceived": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalBytesSent": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalIntegrityFailures": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPSKFailures": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPacketsReceived": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPacketsSent": {
+        "_writable": false,
+        "_object": false
+       },
+       "TransmitPower": {
+        "_writable": true,
+        "_object": false,
+        "_value": 100,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.930Z"
+       },
+       "TransmitPowerSupported": {
+        "_writable": false,
+        "_object": false
+       },
+       "WEPEncryptionLevel": {
+        "_writable": true,
+        "_object": false
+       },
+       "WEPKey": {
+        "_writable": false,
+        "_object": true
+       },
+       "WEPKeyIndex": {
+        "_writable": true,
+        "_object": false
+       },
+       "WLAN_AssociatedDeviceNumberOfEntries": {
+        "_writable": true,
+        "_object": false,
+        "_value": 0,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:05:46.828Z"
+       },
+       "WMMEnable": {
+        "_writable": true,
+        "_object": false
+       },
+       "WMMSupported": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPAAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPAEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPS": {
+        "_writable": false,
+        "_object": true
+       },
+       "X_FH_AssociateNum": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_Beaconperiod": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_ChannelWidth": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_MACAccessMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_Radius": {
+        "_writable": false,
+        "_object": true
+       }
+      },
+      "6": {
+       "_writable": false,
+       "_object": true,
+       "AssociatedDevice": {
+        "_writable": true,
+        "_object": true
+       },
+       "AuthenticationServiceMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "AutoChannelEnable": {
+        "_writable": true,
+        "_object": false,
+        "_value": true,
+        "_type": "xsd:boolean",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "AutoRateFallBackEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "BSSID": {
+        "_writable": false,
+        "_object": false
+       },
+       "BasicAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "BasicDataTransmitRates": {
+        "_writable": true,
+        "_object": false
+       },
+       "BasicEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "BeaconAdvertisementEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "BeaconType": {
+        "_writable": true,
+        "_object": false,
+        "_value": "11i",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "Channel": {
+        "_writable": true,
+        "_object": false,
+        "_value": 0,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "ChannelsInUse": {
+        "_writable": false,
+        "_object": false
+       },
+       "ConfigActive": {
+        "_writable": true,
+        "_object": false
+       },
+       "DeviceOperationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "DistanceFromRoot": {
+        "_writable": true,
+        "_object": false
+       },
+       "Enable": {
+        "_writable": true,
+        "_object": false,
+        "_value": false,
+        "_type": "xsd:boolean",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "IEEE11iAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "IEEE11iEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "InsecureOOBAccessEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "KeyPassphrase": {
+        "_writable": true,
+        "_object": false
+       },
+       "LocationDescription": {
+        "_writable": true,
+        "_object": false
+       },
+       "MACAddressControlEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "MaxBitRate": {
+        "_writable": true,
+        "_object": false
+       },
+       "Name": {
+        "_writable": false,
+        "_object": false
+       },
+       "OperationalDataTransmitRates": {
+        "_writable": true,
+        "_object": false
+       },
+       "PeerBSSID": {
+        "_writable": true,
+        "_object": false
+       },
+       "PossibleChannels": {
+        "_writable": false,
+        "_object": false
+       },
+       "PossibleDataTransmitRates": {
+        "_writable": false,
+        "_object": false
+       },
+       "PreSharedKey": {
+        "_writable": false,
+        "_object": true,
+        "1": {
+         "_writable": false,
+         "_object": true,
+         "KeyPassphrase": {
+          "_writable": true,
+          "_object": false,
+          "_value": "disamar8",
+          "_type": "xsd:string",
+          "_timestamp": "2026-12-26T09:01:06.936Z"
+         },
+         "PreSharedKey": {
+          "_writable": true,
+          "_object": false
+         }
+        }
+       },
+       "RadioEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "RegulatoryDomain": {
+        "_writable": true,
+        "_object": false
+       },
+       "RekeyingInterval": {
+        "_writable": true,
+        "_object": false
+       },
+       "SSID": {
+        "_writable": true,
+        "_object": false,
+        "_value": "fh_5G_ssid2",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "SSIDAdvertisementEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "Standard": {
+        "_writable": true,
+        "_object": false
+       },
+       "Stats": {
+        "_writable": false,
+        "_object": true
+       },
+       "Status": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalAssociations": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalBytesReceived": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalBytesSent": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalIntegrityFailures": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPSKFailures": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPacketsReceived": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPacketsSent": {
+        "_writable": false,
+        "_object": false
+       },
+       "TransmitPower": {
+        "_writable": true,
+        "_object": false,
+        "_value": 100,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "TransmitPowerSupported": {
+        "_writable": false,
+        "_object": false
+       },
+       "WEPEncryptionLevel": {
+        "_writable": true,
+        "_object": false
+       },
+       "WEPKey": {
+        "_writable": false,
+        "_object": true
+       },
+       "WEPKeyIndex": {
+        "_writable": true,
+        "_object": false
+       },
+       "WLAN_AssociatedDeviceNumberOfEntries": {
+        "_writable": true,
+        "_object": false,
+        "_value": 0,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:05:46.828Z"
+       },
+       "WMMEnable": {
+        "_writable": true,
+        "_object": false
+       },
+       "WMMSupported": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPAAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPAEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPS": {
+        "_writable": false,
+        "_object": true
+       },
+       "X_FH_AssociateNum": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_Beaconperiod": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_ChannelWidth": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_MACAccessMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_Radius": {
+        "_writable": false,
+        "_object": true
+       }
+      },
+      "7": {
+       "_writable": false,
+       "_object": true,
+       "AssociatedDevice": {
+        "_writable": true,
+        "_object": true
+       },
+       "AuthenticationServiceMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "AutoChannelEnable": {
+        "_writable": true,
+        "_object": false,
+        "_value": true,
+        "_type": "xsd:boolean",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "AutoRateFallBackEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "BSSID": {
+        "_writable": false,
+        "_object": false
+       },
+       "BasicAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "BasicDataTransmitRates": {
+        "_writable": true,
+        "_object": false
+       },
+       "BasicEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "BeaconAdvertisementEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "BeaconType": {
+        "_writable": true,
+        "_object": false,
+        "_value": "11i",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "Channel": {
+        "_writable": true,
+        "_object": false,
+        "_value": 0,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "ChannelsInUse": {
+        "_writable": false,
+        "_object": false
+       },
+       "ConfigActive": {
+        "_writable": true,
+        "_object": false
+       },
+       "DeviceOperationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "DistanceFromRoot": {
+        "_writable": true,
+        "_object": false
+       },
+       "Enable": {
+        "_writable": true,
+        "_object": false,
+        "_value": false,
+        "_type": "xsd:boolean",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "IEEE11iAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "IEEE11iEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "InsecureOOBAccessEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "KeyPassphrase": {
+        "_writable": true,
+        "_object": false
+       },
+       "LocationDescription": {
+        "_writable": true,
+        "_object": false
+       },
+       "MACAddressControlEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "MaxBitRate": {
+        "_writable": true,
+        "_object": false
+       },
+       "Name": {
+        "_writable": false,
+        "_object": false
+       },
+       "OperationalDataTransmitRates": {
+        "_writable": true,
+        "_object": false
+       },
+       "PeerBSSID": {
+        "_writable": true,
+        "_object": false
+       },
+       "PossibleChannels": {
+        "_writable": false,
+        "_object": false
+       },
+       "PossibleDataTransmitRates": {
+        "_writable": false,
+        "_object": false
+       },
+       "PreSharedKey": {
+        "_writable": false,
+        "_object": true,
+        "1": {
+         "_writable": false,
+         "_object": true,
+         "KeyPassphrase": {
+          "_writable": true,
+          "_object": false,
+          "_value": "disamar8",
+          "_type": "xsd:string",
+          "_timestamp": "2026-12-26T09:01:06.936Z"
+         },
+         "PreSharedKey": {
+          "_writable": true,
+          "_object": false
+         }
+        }
+       },
+       "RadioEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "RegulatoryDomain": {
+        "_writable": true,
+        "_object": false
+       },
+       "RekeyingInterval": {
+        "_writable": true,
+        "_object": false
+       },
+       "SSID": {
+        "_writable": true,
+        "_object": false,
+        "_value": "fh_5G_ssid3",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "SSIDAdvertisementEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "Standard": {
+        "_writable": true,
+        "_object": false
+       },
+       "Stats": {
+        "_writable": false,
+        "_object": true
+       },
+       "Status": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalAssociations": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalBytesReceived": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalBytesSent": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalIntegrityFailures": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPSKFailures": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPacketsReceived": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPacketsSent": {
+        "_writable": false,
+        "_object": false
+       },
+       "TransmitPower": {
+        "_writable": true,
+        "_object": false,
+        "_value": 100,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "TransmitPowerSupported": {
+        "_writable": false,
+        "_object": false
+       },
+       "WEPEncryptionLevel": {
+        "_writable": true,
+        "_object": false
+       },
+       "WEPKey": {
+        "_writable": false,
+        "_object": true
+       },
+       "WEPKeyIndex": {
+        "_writable": true,
+        "_object": false
+       },
+       "WLAN_AssociatedDeviceNumberOfEntries": {
+        "_writable": true,
+        "_object": false,
+        "_value": 0,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:05:46.828Z"
+       },
+       "WMMEnable": {
+        "_writable": true,
+        "_object": false
+       },
+       "WMMSupported": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPAAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPAEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPS": {
+        "_writable": false,
+        "_object": true
+       },
+       "X_FH_AssociateNum": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_Beaconperiod": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_ChannelWidth": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_MACAccessMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_Radius": {
+        "_writable": false,
+        "_object": true
+       }
+      },
+      "8": {
+       "_writable": false,
+       "_object": true,
+       "AssociatedDevice": {
+        "_writable": true,
+        "_object": true
+       },
+       "AuthenticationServiceMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "AutoChannelEnable": {
+        "_writable": true,
+        "_object": false,
+        "_value": true,
+        "_type": "xsd:boolean",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "AutoRateFallBackEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "BSSID": {
+        "_writable": false,
+        "_object": false
+       },
+       "BasicAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "BasicDataTransmitRates": {
+        "_writable": true,
+        "_object": false
+       },
+       "BasicEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "BeaconAdvertisementEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "BeaconType": {
+        "_writable": true,
+        "_object": false,
+        "_value": "11i",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "Channel": {
+        "_writable": true,
+        "_object": false,
+        "_value": 0,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "ChannelsInUse": {
+        "_writable": false,
+        "_object": false
+       },
+       "ConfigActive": {
+        "_writable": true,
+        "_object": false
+       },
+       "DeviceOperationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "DistanceFromRoot": {
+        "_writable": true,
+        "_object": false
+       },
+       "Enable": {
+        "_writable": true,
+        "_object": false,
+        "_value": false,
+        "_type": "xsd:boolean",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "IEEE11iAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "IEEE11iEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "InsecureOOBAccessEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "KeyPassphrase": {
+        "_writable": true,
+        "_object": false
+       },
+       "LocationDescription": {
+        "_writable": true,
+        "_object": false
+       },
+       "MACAddressControlEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "MaxBitRate": {
+        "_writable": true,
+        "_object": false
+       },
+       "Name": {
+        "_writable": false,
+        "_object": false
+       },
+       "OperationalDataTransmitRates": {
+        "_writable": true,
+        "_object": false
+       },
+       "PeerBSSID": {
+        "_writable": true,
+        "_object": false
+       },
+       "PossibleChannels": {
+        "_writable": false,
+        "_object": false
+       },
+       "PossibleDataTransmitRates": {
+        "_writable": false,
+        "_object": false
+       },
+       "PreSharedKey": {
+        "_writable": false,
+        "_object": true,
+        "1": {
+         "_writable": false,
+         "_object": true,
+         "KeyPassphrase": {
+          "_writable": true,
+          "_object": false,
+          "_value": "disamar8",
+          "_type": "xsd:string",
+          "_timestamp": "2026-12-26T09:01:06.936Z"
+         },
+         "PreSharedKey": {
+          "_writable": true,
+          "_object": false
+         }
+        }
+       },
+       "RadioEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "RegulatoryDomain": {
+        "_writable": true,
+        "_object": false
+       },
+       "RekeyingInterval": {
+        "_writable": true,
+        "_object": false
+       },
+       "SSID": {
+        "_writable": true,
+        "_object": false,
+        "_value": "fh_5G_ssid4",
+        "_type": "xsd:string",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "SSIDAdvertisementEnabled": {
+        "_writable": true,
+        "_object": false
+       },
+       "Standard": {
+        "_writable": true,
+        "_object": false
+       },
+       "Stats": {
+        "_writable": false,
+        "_object": true
+       },
+       "Status": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalAssociations": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalBytesReceived": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalBytesSent": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalIntegrityFailures": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPSKFailures": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPacketsReceived": {
+        "_writable": false,
+        "_object": false
+       },
+       "TotalPacketsSent": {
+        "_writable": false,
+        "_object": false
+       },
+       "TransmitPower": {
+        "_writable": true,
+        "_object": false,
+        "_value": 100,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.932Z"
+       },
+       "TransmitPowerSupported": {
+        "_writable": false,
+        "_object": false
+       },
+       "WEPEncryptionLevel": {
+        "_writable": true,
+        "_object": false
+       },
+       "WEPKey": {
+        "_writable": false,
+        "_object": true
+       },
+       "WEPKeyIndex": {
+        "_writable": true,
+        "_object": false
+       },
+       "WLAN_AssociatedDeviceNumberOfEntries": {
+        "_writable": true,
+        "_object": false,
+        "_value": 0,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:05:46.828Z"
+       },
+       "WMMEnable": {
+        "_writable": true,
+        "_object": false
+       },
+       "WMMSupported": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPAAuthenticationMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPAEncryptionModes": {
+        "_writable": true,
+        "_object": false
+       },
+       "WPS": {
+        "_writable": false,
+        "_object": true
+       },
+       "X_FH_AssociateNum": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_Beaconperiod": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_ChannelWidth": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_MACAccessMode": {
+        "_writable": true,
+        "_object": false
+       },
+       "X_FH_Radius": {
+        "_writable": false,
+        "_object": true
+       }
+      }
+     },
+     "WLANForGuestNumberOfEntries": {
+      "_writable": true,
+      "_object": false
+     },
+     "WLANSwitchTimerNumberOfEntries": {
+      "_writable": true,
+      "_object": false
+     },
+     "X_FH_WLANShare": {
+      "_writable": false,
+      "_object": true
+     }
+    },
+    "DHCPv6": {
+     "_writable": false,
+     "_object": true,
+     "Hosts": {
+      "_writable": false,
+      "_object": true,
+      "Host": {
+       "_writable": true,
+       "_object": true
+      },
+      "HostNumberOfEntries": {
+       "_writable": false,
+       "_object": false
+      }
+     },
+     "Server": {
+      "_writable": false,
+      "_object": true
+     }
+    },
+    "IPv6Config": {
+     "_writable": false,
+     "_object": true,
+     "DomainName": {
+      "_writable": true,
+      "_object": false
+     },
+     "IPv6DNSConfigType": {
+      "_writable": true,
+      "_object": false
+     },
+     "IPv6DNSServers": {
+      "_writable": true,
+      "_object": false
+     },
+     "IPv6DNSWANConnection": {
+      "_writable": true,
+      "_object": false
+     },
+     "PrefixInformation": {
+      "_writable": false,
+      "_object": true
+     }
+    },
+    "PortServiceIPv6": {
+     "_writable": false,
+     "_object": true,
+     "LANInterface": {
+      "_writable": false,
+      "_object": true
+     },
+     "WLANInterface": {
+      "_writable": false,
+      "_object": true
+     }
+    },
+    "RouterAdvertisement": {
+     "_writable": false,
+     "_object": true,
+     "AutoconfigurationFlag": {
+      "_writable": true,
+      "_object": false
+     },
+     "Enable": {
+      "_writable": true,
+      "_object": false
+     },
+     "ManagedFlag": {
+      "_writable": true,
+      "_object": false
+     },
+     "MaxRtrAdvInterval": {
+      "_writable": true,
+      "_object": false
+     },
+     "MinRtrAdvInterval": {
+      "_writable": true,
+      "_object": false
+     },
+     "OtherConfigFlag": {
+      "_writable": true,
+      "_object": false
+     },
+     "RouterAdvertisement": {
+      "_writable": false,
+      "_object": true
+     }
+    },
+    "X_TELKOM_IPv6Hosts": {
+     "_writable": false,
+     "_object": true,
+     "Host": {
+      "_writable": true,
+      "_object": true
+     },
+     "HostNumberOfEntries": {
+      "_writable": false,
+      "_object": false
+     }
+    }
+   },
+   "LANDeviceNumberOfEntries": {
+    "_writable": true,
+    "_object": false
+   },
+   "Layer3Forwarding": {
+    "_writable": false,
+    "_object": true
+   },
+   "ManagementServer": {
+    "_writable": false,
+    "_object": true,
+    "CertificateEnable": {
+     "_writable": true,
+     "_object": false
+    },
+    "ConnectionRequestAuth": {
+     "_writable": true,
+     "_object": false
+    },
+    "ConnectionRequestPassword": {
+     "_writable": true,
+     "_object": false,
+     "_value": "disamarkan",
+     "_type": "xsd:string",
+     "_timestamp": "2026-12-26T09:05:46.820Z"
+    },
+    "ConnectionRequestURL": {
+     "_writable": false,
+     "_object": false,
+     "_value": "http://10.20.0.9:30005/0",
+     "_type": "xsd:string",
+     "_timestamp": "2026-12-26T09:06:08.811Z"
+    },
+    "ConnectionRequestUsername": {
+     "_writable": true,
+     "_object": false,
+     "_value": "disamarkan",
+     "_type": "xsd:string",
+     "_timestamp": "2026-12-26T09:05:46.820Z"
+    },
+    "DefaultActiveNotificationThrottle": {
+     "_writable": true,
+     "_object": false
+    },
+    "DownloadProgressURL": {
+     "_writable": true,
+     "_object": false
+    },
+    "EnableCWMP": {
+     "_writable": true,
+     "_object": false
+    },
+    "KickURL": {
+     "_writable": true,
+     "_object": false
+    },
+    "ParameterKey": {
+     "_writable": true,
+     "_object": false,
+     "_value": "",
+     "_type": "xsd:string",
+     "_timestamp": "2026-12-26T09:06:08.811Z"
+    },
+    "Password": {
+     "_writable": true,
+     "_object": false,
+     "_value": "disamarkan",
+     "_type": "xsd:string",
+     "_timestamp": "2026-12-26T09:01:06.922Z"
+    },
+    "PeriodicInformEnable": {
+     "_writable": true,
+     "_object": false,
+     "_value": true,
+     "_type": "xsd:boolean",
+     "_timestamp": "2026-12-26T09:01:06.922Z"
+    },
+    "PeriodicInformInterval": {
+     "_writable": true,
+     "_object": false,
+     "_value": 100,
+     "_type": "xsd:unsignedInt",
+     "_timestamp": "2026-12-26T09:01:07.099Z"
+    },
+    "PeriodicInformTime": {
+     "_writable": true,
+     "_object": false
+    },
+    "URL": {
+     "_writable": true,
+     "_object": false
+    },
+    "UpgradesManaged": {
+     "_writable": true,
+     "_object": false
+    },
+    "Username": {
+     "_writable": true,
+     "_object": false,
+     "_value": "disamarkan",
+     "_type": "xsd:string",
+     "_timestamp": "2026-12-26T09:01:06.922Z"
+    }
+   },
+   "Services": {
+    "_writable": false,
+    "_object": true,
+    "VoiceService": {
+     "_object": true,
+     "1": {
+      "_object": true,
+      "VoiceProfile": {
+       "_object": true,
+       "1": {
+        "_object": true,
+        "Line": {
+         "_object": true,
+         "1": {
+          "_object": true,
+          "SIP": {
+           "_object": true,
+           "AuthPassword": {
+            "_object": false,
+            "_value": "",
+            "_type": "xsd:string",
+            "_timestamp": "2026-12-26T09:06:08.811Z"
+           },
+           "AuthUserName": {
+            "_object": false,
+            "_value": "",
+            "_type": "xsd:string",
+            "_timestamp": "2026-12-26T09:06:08.811Z"
+           }
+          },
+          "X_FH_COM_CallingFeaturesMore": {
+           "_object": true,
+           "RegStatus": {
+            "_object": false,
+            "_value": "Offline",
+            "_type": "xsd:string",
+            "_timestamp": "2026-12-26T09:06:08.811Z"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "Time": {
+    "_writable": false,
+    "_object": true
+   },
+   "TraceRouteDiagnostics": {
+    "_writable": false,
+    "_object": true
+   },
+   "UDPEchoConfig": {
+    "_writable": false,
+    "_object": true
+   },
+   "UploadDiagnostics": {
+    "_writable": false,
+    "_object": true
+   },
+   "WANDevice": {
+    "_writable": false,
+    "_object": true,
+    "1": {
+     "_writable": false,
+     "_object": true,
+     "WANCommonInterfaceConfig": {
+      "_writable": false,
+      "_object": true,
+      "Connection": {
+       "_writable": false,
+       "_object": true
+      },
+      "EnabledForInternet": {
+       "_writable": true,
+       "_object": false
+      },
+      "Layer1DownstreamMaxBitRate": {
+       "_writable": false,
+       "_object": false
+      },
+      "Layer1UpstreamMaxBitRate": {
+       "_writable": false,
+       "_object": false
+      },
+      "MaximumActiveConnections": {
+       "_writable": false,
+       "_object": false
+      },
+      "NumberOfActiveConnections": {
+       "_writable": false,
+       "_object": false
+      },
+      "PhysicalLinkStatus": {
+       "_writable": false,
+       "_object": false
+      },
+      "TotalBytesReceived": {
+       "_writable": false,
+       "_object": false
+      },
+      "TotalBytesSent": {
+       "_writable": false,
+       "_object": false
+      },
+      "TotalPacketsReceived": {
+       "_writable": false,
+       "_object": false
+      },
+      "TotalPacketsSent": {
+       "_writable": false,
+       "_object": false
+      },
+      "WANAccessProvider": {
+       "_writable": false,
+       "_object": false
+      },
+      "WANAccessType": {
+       "_writable": false,
+       "_object": false,
+       "_value": "GPON",
+       "_type": "xsd:string",
+       "_timestamp": "2026-12-26T09:01:06.930Z"
+      }
+     },
+     "WANConnectionDevice": {
+      "_writable": true,
+      "_object": true,
+      "1": {
+       "_writable": true,
+       "_object": true,
+       "WANIPConnection": {
+        "_writable": true,
+        "_object": true,
+        "1": {
+         "_writable": true,
+         "_object": true,
+         "AddressingType": {
+          "_writable": true,
+          "_object": false
+         },
+         "AutoDisconnectTime": {
+          "_writable": true,
+          "_object": false
+         },
+         "ConnectionStatus": {
+          "_writable": false,
+          "_object": false
+         },
+         "ConnectionTrigger": {
+          "_writable": true,
+          "_object": false
+         },
+         "ConnectionType": {
+          "_writable": true,
+          "_object": false,
+          "_value": "IP_Routed",
+          "_type": "xsd:string",
+          "_timestamp": "2026-12-26T09:01:06.930Z"
+         },
+         "DNSEnabled": {
+          "_writable": true,
+          "_object": false
+         },
+         "DNSOverrideAllowed": {
+          "_writable": true,
+          "_object": false
+         },
+         "DNSServers": {
+          "_writable": true,
+          "_object": false
+         },
+         "DefaultGateway": {
+          "_writable": true,
+          "_object": false
+         },
+         "Enable": {
+          "_writable": true,
+          "_object": false,
+          "_value": true,
+          "_type": "xsd:boolean",
+          "_timestamp": "2026-12-26T09:01:06.930Z"
+         },
+         "ExternalIPAddress": {
+          "_writable": true,
+          "_object": false,
+          "_value": "10.20.0.9",
+          "_type": "xsd:string",
+          "_timestamp": "2026-12-26T09:06:08.811Z"
+         },
+         "IPMode": {
+          "_writable": true,
+          "_object": false
+         },
+         "IPv6": {
+          "_writable": false,
+          "_object": true,
+          "IPv6Address": {
+           "_writable": false,
+           "_object": true,
+           "Origin": {
+            "_writable": true,
+            "_object": false
+           }
+          },
+          "IPv6Prefix": {
+           "_writable": false,
+           "_object": true,
+           "1": {
+            "_writable": false,
+            "_object": true,
+            "Origin": {
+             "_writable": true,
+             "_object": false
+            }
+           }
+          }
+         },
+         "IPv6Address": {
+          "_writable": false,
+          "_object": true,
+          "1": {
+           "_writable": false,
+           "_object": true,
+           "IPAddress": {
+            "_writable": true,
+            "_object": false
+           }
+          },
+          "2": {
+           "_writable": false,
+           "_object": true,
+           "IPAddress": {
+            "_writable": true,
+            "_object": false
+           }
+          }
+         },
+         "IPv6ConnStatus": {
+          "_writable": false,
+          "_object": false
+         },
+         "IPv6DNSServers": {
+          "_writable": true,
+          "_object": false
+         },
+         "IPv6DNSServers1": {
+          "_writable": true,
+          "_object": false
+         },
+         "IPv6DNSServers2": {
+          "_writable": true,
+          "_object": false
+         },
+         "IPv6DNSServers3": {
+          "_writable": true,
+          "_object": false
+         },
+         "IPv6Prefix": {
+          "_writable": true,
+          "_object": false
+         },
+         "IPv6Uptime": {
+          "_writable": false,
+          "_object": false
+         },
+         "IdleDisconnectTime": {
+          "_writable": true,
+          "_object": false
+         },
+         "LastConnectionError": {
+          "_writable": false,
+          "_object": false
+         },
+         "LastConnectionErrorCode": {
+          "_writable": false,
+          "_object": false
+         },
+         "MACAddress": {
+          "_writable": true,
+          "_object": false,
+          "_value": "68:58:11:00:00:01",
+          "_type": "xsd:string",
+          "_timestamp": "2026-12-26T09:06:08.811Z"
+         },
+         "MACAddressOverride": {
+          "_writable": true,
+          "_object": false
+         },
+         "MaxMTUSize": {
+          "_writable": true,
+          "_object": false
+         },
+         "NATEnabled": {
+          "_writable": true,
+          "_object": false,
+          "_value": true,
+          "_type": "xsd:boolean",
+          "_timestamp": "2026-12-26T09:01:06.930Z"
+         },
+         "Name": {
+          "_writable": true,
+          "_object": false,
+          "_value": "1_TR069_VOIP_R_VID_100",
+          "_type": "xsd:string",
+          "_timestamp": "2026-12-26T09:01:06.930Z"
+         },
+         "PortMapping": {
+          "_writable": true,
+          "_object": true
+         },
+         "PortMappingNumberOfEntries": {
+          "_writable": true,
+          "_object": false
+         },
+         "PossibleConnectionTypes": {
+          "_writable": false,
+          "_object": false
+         },
+         "RSIPAvailable": {
+          "_writable": false,
+          "_object": false
+         },
+         "Reset": {
+          "_writable": true,
+          "_object": false
+         },
+         "RouteProtocolRx": {
+          "_writable": true,
+          "_object": false
+         },
+         "ShapingBurstSize": {
+          "_writable": true,
+          "_object": false
+         },
+         "ShapingRate": {
+          "_writable": true,
+          "_object": false
+         },
+         "Stats": {
+          "_writable": false,
+          "_object": true,
+          "EthernetBroadcastPacketsReceived": {
+           "_writable": false,
+           "_object": false
+          },
+          "EthernetBroadcastPacketsSent": {
+           "_writable": false,
+           "_object": false
+          },
+          "EthernetBytesReceived": {
+           "_writable": false,
+           "_object": false
+          },
+          "EthernetBytesSent": {
+           "_writable": false,
+           "_object": false
+          },
+          "EthernetDiscardPacketsReceived": {
+           "_writable": false,
+           "_object": false
+          },
+          "EthernetDiscardPacketsSent": {
+           "_writable": false,
+           "_object": false
+          },
+          "EthernetErrorsReceived": {
+           "_writable": false,
+           "_object": false
+          },
+          "EthernetErrorsSent": {
+           "_writable": false,
+           "_object": false
+          },
+          "EthernetMulticastPacketsReceived": {
+           "_writable": false,
+           "_object": false
+          },
+          "EthernetMulticastPacketsSent": {
+           "_writable": false,
+           "_object": false
+          },
+          "EthernetPacketsReceived": {
+           "_writable": false,
+           "_object": false
+          },
+          "EthernetPacketsSent": {
+           "_writable": false,
+           "_object": false
+          },
+          "EthernetUnicastPacketsReceived": {
+           "_writable": false,
+           "_object": false
+          },
+          "EthernetUnicastPacketsSent": {
+           "_writable": false,
+           "_object": false
+          },
+          "EthernetUnknownProtoPacketsReceived": {
+           "_writable": false,
+           "_object": false
+          }
+         },
+         "SubnetMask": {
+          "_writable": true,
+          "_object": false
+         },
+         "Uptime": {
+          "_writable": false,
+          "_object": false
+         },
+         "VLANEnable": {
+          "_writable": true,
+          "_object": false
+         },
+         "VLANID": {
+          "_writable": true,
+          "_object": false
+         },
+         "WarnDisconnectDelay": {
+          "_writable": true,
+          "_object": false
+         },
+         "X_FH_Aftr": {
+          "_writable": true,
+          "_object": false
+         },
+         "X_FH_AftrMode": {
+          "_writable": true,
+          "_object": false
+         },
+         "X_FH_DefaultIPv6Gateway": {
+          "_writable": true,
+          "_object": false
+         },
+         "X_FH_Dslite_Enable": {
+          "_writable": true,
+          "_object": false
+         },
+         "X_FH_IPMode": {
+          "_writable": true,
+          "_object": false
+         },
+         "X_FH_IPv6DNSServers": {
+          "_writable": true,
+          "_object": false
+         },
+         "X_FH_IPv6DomainName": {
+          "_writable": true,
+          "_object": false
+         },
+         "X_FH_IPv6IPAddressAlias": {
+          "_writable": true,
+          "_object": false
+         },
+         "X_FH_IPv6Prefix": {
+          "_writable": true,
+          "_object": false
+         },
+         "X_FH_IPv6PrefixAlias": {
+          "_writable": true,
+          "_object": false
+         },
+         "X_FH_IPv6PrefixDelegationEnabled": {
+          "_writable": true,
+          "_object": false
+         },
+         "X_FH_IPv6PrefixPltime": {
+          "_writable": true,
+          "_object": false
+         },
+         "X_FH_IPv6PrefixVltime": {
+          "_writable": true,
+          "_object": false
+         },
+         "X_FH_LanInterface": {
+          "_writable": true,
+          "_object": false
+         },
+         "X_FH_MulticastVlan": {
+          "_writable": true,
+          "_object": false
+         },
+         "X_FH_ServiceList": {
+          "_writable": true,
+          "_object": false
+         }
+        }
+       },
+       "WANIPConnectionNumberOfEntries": {
+        "_writable": true,
+        "_object": false,
+        "_value": 1,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.930Z"
+       },
+       "WANPPPConnection": {
+        "_writable": true,
+        "_object": true
+       },
+       "WANPPPConnectionNumberOfEntries": {
+        "_writable": true,
+        "_object": false,
+        "_value": 0,
+        "_type": "xsd:unsignedInt",
+        "_timestamp": "2026-12-26T09:01:06.930Z"
+       },
+       "X_FH_WANGponLinkConfig": {
+        "_writable": false,
+        "_object": true,
+        "802-1pMark": {
+         "_writable": true,
+         "_object": false
+        },
+        "Enable": {
+         "_writable": true,
+         "_object": false
+        },
+        "Mode": {
+         "_writable": true,
+         "_object": false
+        },
+        "VLANID": {
+         "_writable": true,
+         "_object": false
+        },
+        "VLANIDMark": {
+         "_writable": true,
+         "_object": false
+        }
+       }
+      }
+     },
+     "WANConnectionNumberOfEntries": {
+      "_writable": true,
+      "_object": false
+     },
+     "WANEthernetInterfaceConfig": {
+      "_writable": false,
+      "_object": true
+     },
+     "X_FH_GponInterfaceConfig": {
+      "_writable": false,
+      "_object": true,
+      "BiasCurrent": {
+       "_writable": false,
+       "_object": false
+      },
+      "RXPower": {
+       "_writable": false,
+       "_object": false,
+       "_value": "-15.36",
+       "_type": "xsd:string",
+       "_timestamp": "2026-12-26T09:05:46.824Z"
+      },
+      "Stats": {
+       "_writable": false,
+       "_object": true
+      },
+      "Status": {
+       "_writable": false,
+       "_object": false
+      },
+      "SupplyVoltage": {
+       "_writable": false,
+       "_object": false
+      },
+      "TXPower": {
+       "_writable": false,
+       "_object": false
+      },
+      "TransceiverTemperature": {
+       "_writable": false,
+       "_object": false,
+       "_value": "41.12",
+       "_type": "xsd:string",
+       "_timestamp": "2026-12-26T09:05:46.824Z"
+      }
+     }
+    }
+   },
+   "WANDeviceNumberOfEntries": {
+    "_writable": true,
+    "_object": false
+   },
+   "X_FH_ACL": {
+    "_writable": false,
+    "_object": true,
+    "AclMode": {
+     "_writable": true,
+     "_object": false
+    },
+    "ApplicationList": {
+     "_writable": true,
+     "_object": false
+    },
+    "Enable": {
+     "_writable": true,
+     "_object": false,
+     "_value": "1",
+     "_type": "xsd:string",
+     "_timestamp": "2026-12-26T09:01:06.923Z"
+    },
+    "IPV6Enable": {
+     "_writable": true,
+     "_object": false
+    },
+    "IPV6Rule": {
+     "_writable": true,
+     "_object": true
+    },
+    "NumberOfIPV6Rule": {
+     "_writable": true,
+     "_object": false
+    },
+    "NumberOfRule": {
+     "_writable": true,
+     "_object": false
+    },
+    "Rule": {
+     "_writable": true,
+     "_object": true
+    }
+   },
+   "X_FH_FireWall": {
+    "_writable": false,
+    "_object": true,
+    "ANTIWANPINGEnable": {
+     "_writable": true,
+     "_object": false
+    },
+    "BADPACETSFEnable": {
+     "_writable": true,
+     "_object": false
+    },
+    "DHCPFEnable": {
+     "_writable": true,
+     "_object": false
+    },
+    "DHCPFMode": {
+     "_writable": true,
+     "_object": false
+    },
+    "DHCPFilter": {
+     "_writable": true,
+     "_object": true
+    },
+    "DHCPFilterNumberOfEntries": {
+     "_writable": true,
+     "_object": false
+    },
+    "DOSFEnable": {
+     "_writable": true,
+     "_object": false
+    },
+    "DOSFlag": {
+     "_writable": true,
+     "_object": false
+    },
+    "ETHPACETFEnable": {
+     "_writable": true,
+     "_object": false
+    },
+    "IPFilterIn": {
+     "_writable": true,
+     "_object": true
+    },
+    "IPFilterInNumberOfEntries": {
+     "_writable": true,
+     "_object": false
+    },
+    "IPFilterOut": {
+     "_writable": true,
+     "_object": true
+    },
+    "IPFilterOutNumberOfEntries": {
+     "_writable": true,
+     "_object": false
+    },
+    "IPV6FilterIn": {
+     "_writable": true,
+     "_object": true
+    },
+    "IPV6FilterInNumberOfEntries": {
+     "_writable": true,
+     "_object": false
+    },
+    "IPV6FilterOut": {
+     "_writable": true,
+     "_object": true
+    },
+    "IPV6FilterOutNumberOfEntries": {
+     "_writable": true,
+     "_object": false
+    },
+    "IPV6MACFEnable": {
+     "_writable": true,
+     "_object": false
+    },
+    "IPV6MACFMode": {
+     "_writable": true,
+     "_object": false
+    },
+    "IPV6MACFilter": {
+     "_writable": true,
+     "_object": true
+    },
+    "IPV6MACFilterNumberOfEntries": {
+     "_writable": true,
+     "_object": false
+    },
+    "LEVEL": {
+     "_writable": true,
+     "_object": false
+    },
+    "LocalACLEnable": {
+     "_writable": true,
+     "_object": false
+    },
+    "MACFEnable": {
+     "_writable": true,
+     "_object": false
+    },
+    "MACFMode": {
+     "_writable": true,
+     "_object": false
+    },
+    "MACFilter": {
+     "_writable": true,
+     "_object": true
+    },
+    "MACFilterNumberOfEntries": {
+     "_writable": true,
+     "_object": false
+    },
+    "NETBIOSFEnable": {
+     "_writable": true,
+     "_object": false
+    },
+    "PORTSCANEnable": {
+     "_writable": true,
+     "_object": false
+    },
+    "ParentCtrlNumberOfEntries": {
+     "_writable": true,
+     "_object": false
+    },
+    "REMOTEACCEnable": {
+     "_writable": true,
+     "_object": false,
+     "_value": true,
+     "_type": "xsd:boolean",
+     "_timestamp": "2026-12-26T09:05:46.821Z"
+    },
+    "URLFEnable": {
+     "_writable": true,
+     "_object": false
+    },
+    "URLFMode": {
+     "_writable": true,
+     "_object": false
+    },
+    "URLFilter": {
+     "_writable": true,
+     "_object": true
+    },
+    "URLFilterNumberOfEntries": {
+     "_writable": true,
+     "_object": false
+    },
+    "VertualhostEnable": {
+     "_writable": true,
+     "_object": false
+    },
+    "X_FH_GRETunnel": {
+     "_writable": true,
+     "_object": true
+    }
+   },
+   "X_FH_Mgt": {
+    "_writable": false,
+    "_object": true
+   },
+   "X_FH_PON_MANAGE": {
+    "_writable": false,
+    "_object": true
+   },
+   "X_FH_PORT_MIRROR": {
+    "_writable": false,
+    "_object": true
+   }
+  }
+ }
+]

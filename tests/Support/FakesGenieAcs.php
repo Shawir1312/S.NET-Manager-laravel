@@ -32,6 +32,12 @@ trait FakesGenieAcs
         return json_decode(file_get_contents(base_path('tests/Fixtures/genieacs/cdata_fd511gd.json')), true)[0];
     }
 
+    /** Dokumen device asli FiberHome HG6145F (secret dan identitas sudah disamarkan). */
+    protected function fiberhome6145fDoc(): array
+    {
+        return json_decode(file_get_contents(base_path('tests/Fixtures/genieacs/fiberhome_hg6145f.json')), true)[0];
+    }
+
     protected function identity(array $doc): array
     {
         return array_intersect_key($doc, array_flip(['_id', '_deviceId', '_lastInform', '_registered']));

@@ -20,6 +20,9 @@ use App\Services\ONT\Drivers\ZTE\ZTEParameters;
  */
 class ModelRegistrar
 {
+    /** Modem yang tidak melaporkan port LAN-nya ke ACS (LANEthernetInterfaceConfig kosong). Jumlah dari datasheet. */
+    private const UNREPORTED_LAN_PORTS = ['HG6145F' => 4];
+
     public function ensure(DetectionResult $detection, ParameterTree $tree): ?OntModel
     {
         if ($detection->model || ! $detection->vendor || blank($detection->productClass)) {
@@ -42,7 +45,7 @@ class ModelRegistrar
         $lan = count($tree->instances($root.'.LANDevice.1.LANEthernetInterfaceConfig'));
         $ssid = count($tree->instances($root.'.LANDevice.1.WLANConfiguration'));
         $model->capability()->create([
-            'lan_ports' => $lan ?: null,
+            'lan_ports' => $lan ?: (self::UNREPORTED_LAN_PORTS[strtoupper($pc)] ?? null),
             'ssid_count' => $ssid ?: null,
             'binding_method' => $this->bindingMethod($vendor, $pc),
             'supports_bridge' => false,
