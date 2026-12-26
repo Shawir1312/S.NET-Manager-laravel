@@ -63,6 +63,18 @@ class DeviceModelController extends Controller
         return back()->with('status', 'Model diperbarui.');
     }
 
+    public function destroy(OntModel $model): RedirectResponse
+    {
+        Gate::authorize('manage-models');
+        if (! $model->isDeletable()) {
+            return back()->withErrors(['model' => "Model {$model->model_name} sedang dipakai modem, jadi tidak bisa dihapus."]);
+        }
+        $this->audit->log('model.deleted', $model, $model->only(['vendor', 'model_name', 'product_class', 'firmware_pattern']));
+        $model->delete();
+
+        return redirect()->route('models.index')->with('status', "Model {$model->model_name} dihapus.");
+    }
+
     public function saveMapping(Request $request, OntModel $model): RedirectResponse
     {
         Gate::authorize('manage-models');

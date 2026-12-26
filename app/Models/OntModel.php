@@ -35,6 +35,12 @@ class OntModel extends Model
         return $this->hasMany(OntDevice::class);
     }
 
+    /** Model yang dipakai modem dan sudah berisi mapping tidak boleh dihapus: hasil verifikasinya ikut hilang. */
+    public function isDeletable(): bool
+    {
+        return ! $this->devices()->exists() || ! $this->parameterMappings()->exists();
+    }
+
     /** Apakah versi firmware cocok dengan pola model ini ("*" = semua). */
     public function matchesFirmware(?string $softwareVersion): bool
     {

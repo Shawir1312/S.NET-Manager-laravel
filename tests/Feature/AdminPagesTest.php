@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\AuditLog;
 use App\Models\ConfigurationTemplate;
+use App\Models\OntDevice;
 use App\Models\OntModel;
 use App\Models\User;
 use Database\Seeders\GenieAcsSettingSeeder;
@@ -130,6 +131,29 @@ class AdminPagesTest extends TestCase
         $extra = $model->capability->fresh()->extra;
         $this->assertTrue($extra['wan_name_auto']);
         $this->assertSame(['2.4GHz' => [1]], $extra['ssid_band'], 'Data extra lain tidak boleh hilang saat form disimpan');
+    }
+
+    public function test_only_models_not_used_by_a_modem_can_be_deleted(): void
+    {
+        $unused = OntModel::where('product_class', 'F679L')->first();
+        $used = OntModel::where('product_class', 'HG6145D2')->first();
+        $device = OntDevice::create(['genieacs_id' => 'X-HG6145D2-1', 'serial_number' => 'FHTT1', 'ont_model_id' => $used->id]);
+        $this->actingAs($this->admin)->get('/models')->assertOk()
+            ->assertSee("Hapus model {$unused->model_name}")->assertDontSee("Hapus model {$used->model_name}");
+
+        $this->actingAs(User::factory()->teknisi()->create())->delete("/models/{$unused->id}")->assertForbidden();
+        $this->actingAs($this->admin)->delete("/models/{$used->id}")->assertSessionHasErrors('model');
+        $this->assertModelExists($used);
+
+        $this->actingAs($this->admin)->delete("/models/{$unused->id}")->assertRedirect('/models');
+        $this->assertModelMissing($unused);
+        $this->assertDatabaseMissing('ont_parameter_mappings', ['ont_model_id' => $unused->id]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'model.deleted']);
+
+        // Model buatan manual yang masih kosong boleh dihapus walau modemnya sudah terlihat.
+        $used->parameterMappings()->delete();
+        $this->actingAs($this->admin)->delete("/models/{$used->id}")->assertRedirect('/models');
+        $this->assertNull($device->fresh()->ont_model_id);
     }
 
     public function test_model_mapping_editing(): void

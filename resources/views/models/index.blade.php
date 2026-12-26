@@ -1,6 +1,7 @@
 @extends('layouts.app')
 @section('title', 'Model ONT')
 @section('content')
+@include('partials.errors')
 <div class="card">
     <div class="card-header d-flex align-items-center"><span>Model ONT & Mapping Parameter</span>
         <a href="{{ route('models.create') }}" class="btn btn-sm btn-primary ms-auto"><i class="bi bi-plus-lg"></i> Model baru</a></div>
@@ -17,7 +18,11 @@
                 <td class="small">{{ $m->capability?->binding_method?->value ?? '-' }}</td>
                 <td>{{ $m->parameter_mappings_count }} <span class="text-success">({{ $m->verified_count }})</span></td>
                 <td>{{ $m->devices_count }}</td>
-                <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{{ route('models.edit', $m) }}">Kelola</a></td>
+                <td class="text-end text-nowrap"><a class="btn btn-sm btn-outline-primary" href="{{ route('models.edit', $m) }}">Kelola</a>
+                    @if ($m->devices_count === 0 || $m->parameter_mappings_count === 0)
+                    <form method="POST" action="{{ route('models.destroy', $m) }}" class="d-inline" onsubmit="return confirm('Hapus model ini beserta mapping parameternya?')">@csrf @method('DELETE')
+                        <button class="btn btn-sm btn-outline-danger" aria-label="Hapus model {{ $m->model_name }}" title="Hapus model"><i class="bi bi-trash"></i></button></form>
+                    @endif</td>
             </tr>
         @endforeach
         </tbody>
