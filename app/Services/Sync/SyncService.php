@@ -270,6 +270,8 @@ class SyncService
 
         $local = DB::table($table)->where('sync_uuid', $uuid)->first() ?? $this->adoptByNaturalKey($table, $cfg, $data, $uuid);
         if ($local && ! $this->newer($data['updated_at'] ?? null, $local->updated_at ?? null)) {
+            $this->fillMissingRefs($table, $cfg, $local, $data);
+
             return false; // versi di server ini sama / lebih baru
         }
         $data['synced_at'] = now();
@@ -284,9 +286,23 @@ class SyncService
         return true;
     }
 
+    /** Versi yang sama pernah diterima sebelum induknya ada (mis. penjualan sebelum vouchernya): lengkapi relasi yang masih kosong. */
+    private function fillMissingRefs(string $table, array $cfg, object $local, array $data): void
+    {
+        $missing = array_filter(array_intersect_key($data, $cfg['refs'] ?? []), fn ($id, $col) => $id !== null && $local->$col === null, ARRAY_FILTER_USE_BOTH);
+        if ($missing !== [] && ! $this->newer($local->updated_at ?? null, $data['updated_at'] ?? null)) {
+            DB::table($table)->where('id', $local->id)->update($missing);
+        }
+    }
+
     /** Baris yang sudah ada dengan kunci alami sama (mis. username voucher) diadopsi agar tidak dobel. */
     private function adoptByNaturalKey(string $table, array $cfg, array $data, string $uuid): ?object
     {
+        if ($table === 'sales_log' && $sale = $this->sameSale($data)) {
+            DB::table($table)->where('id', $sale->id)->update(['sync_uuid' => $uuid]);
+
+            return $sale;
+        }
         $keys = $cfg['natural'] ?? [];
         if ($keys === [] || collect($keys)->contains(fn ($k) => ! array_key_exists($k, $data) || ($data[$k] === null && $k !== 'router_id'))) {
             return null;
@@ -301,6 +317,19 @@ class SyncService
         }
 
         return $local;
+    }
+
+    /** Penjualan voucher yang sama, tetapi salah satu sisi belum / tidak lagi punya vouchernya sehingga voucher_id tidak bisa dibandingkan. */
+    private function sameSale(array $data): ?object
+    {
+        if (blank($data['voucher_username'] ?? null) || blank($data['sold_at'] ?? null)) {
+            return null;
+        }
+        $at = Carbon::parse($data['sold_at']);
+
+        return DB::table('sales_log')->where('voucher_username', $data['voucher_username'])
+            ->whereBetween('sold_at', [$at->copy()->subDay(), $at->copy()->addDay()])
+            ->when($data['voucher_id'] ?? null, fn ($q) => $q->whereNull('voucher_id'))->first();
     }
 
     /** Data RADIUS dibuat ulang dari voucher/pelanggan hasil sinkron. */

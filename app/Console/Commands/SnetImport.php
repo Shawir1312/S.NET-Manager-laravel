@@ -222,8 +222,9 @@ class SnetImport extends Command
                 $id = isset($used[$legacy['id']]) ? $next++ : (int) $legacy['id'];
                 $used[$id] = true;
                 $existing[$k] = [$id, $rank ? $rank($row, true) : null];
+                // synced_at: tanpa ini baris bertanggal lama dianggap sudah pernah dikirim dan tidak sampai ke cabang.
                 // UUID dari ID v1: server lain yang mengimpor database yang sama mendapat UUID yang sama.
-                $batch[] = array_intersect_key(['id' => $id, 'sync_uuid' => self::uuidFor($table, (int) $legacy['id'])] + $row, $columns);
+                $batch[] = array_intersect_key(['id' => $id, 'sync_uuid' => self::uuidFor($table, (int) $legacy['id']), 'synced_at' => now()] + $row, $columns);
                 $changed[] = $id;
                 $count['new']++;
                 if (count($batch) >= 500) {

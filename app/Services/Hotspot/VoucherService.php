@@ -157,6 +157,8 @@ class VoucherService
                 }
                 $used = $row->started ? Carbon::parse($row->started) : now();
                 $v->update(['status' => 'active', 'used_at' => $used, 'expired_at' => $used->copy()->addSeconds(self::seconds((int) $v->profile->validity_value, $v->profile->validity_unit))]);
+                // Sudah dicatat server lain: cukup disambungkan, jangan dicatat dua kali.
+                SalesLog::withoutTimestamps(fn () => SalesLog::withoutVoucher($v->username, $used)->first()?->update(['voucher_id' => $v->id]));
                 if ($v->profile->include_in_sales && ! SalesLog::where('voucher_id', $v->id)->exists()) {
                     SalesLog::create(['voucher_id' => $v->id, 'voucher_username' => $v->username, 'profile_id' => $v->profile_id, 'profile_name' => $v->profile->name,
                         'router_id' => $v->router_id, 'sold_by' => $v->generated_by, 'price' => $v->profile->price, 'sold_at' => $used]);

@@ -26,6 +26,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -259,6 +260,55 @@ class TwoWaySyncTest extends TestCase
 
         $this->assertSame(2, PppoePayment::count(), 'tidak dihapus otomatis');
         $this->assertSame('Pembayaran ganda Budi periode 12/2026', RedundantLog::where('status', 'conflict')->sole()->summary);
+    }
+
+    /** Kasus nyata: penjualan tiba di cabang sebelum vouchernya, lalu cabang mencatat penjualan voucher yang sama sekali lagi. */
+    public function test_sale_received_before_its_voucher_is_not_recorded_twice(): void
+    {
+        $a = $this->seedServerA();
+        $a['voucher']->update(['status' => 'active', 'used_at' => now()]);
+        $payload = $this->sync()->export([]);
+        $sale = $payload['tables']['sales_log'][0];
+        $this->becomeEmptyServer();
+
+        $this->sync()->import(['tables' => ['vouchers' => []] + $payload['tables']]);
+        $this->assertNull(SalesLog::sole()->voucher_id);
+
+        // Voucher datang belakangan dan dipakai: cabang mengenali penjualannya, bukan membuat yang kedua.
+        $payload['tables']['vouchers'][0]['status'] = 'unused';
+        $this->sync()->import(['tables' => ['vouchers' => $payload['tables']['vouchers']]]);
+        DB::table('radacct')->insert(['acctsessionid' => 's1', 'acctuniqueid' => 'u1', 'username' => $a['voucher']->username, 'nasipaddress' => '10.0.0.1', 'acctstarttime' => now()]);
+        app(VoucherService::class)->activateUsed();
+        $this->assertSame(1, SalesLog::count());
+
+        // UUID berbeda untuk voucher yang sama tetap satu penjualan, dan relasi yang tadinya kosong dilengkapi.
+        $this->sync()->import(['tables' => ['sales_log' => [['sync_uuid' => '22222222-2222-4222-8222-222222222222'] + $sale]]]);
+        $this->assertSame(1, SalesLog::count());
+        $this->assertSame(Voucher::sole()->id, SalesLog::sole()->voucher_id);
+    }
+
+    public function test_repair_migration_removes_double_sales_on_the_branch_only(): void
+    {
+        Storage::fake('local');
+        $a = $this->seedServerA();
+        $sale = SalesLog::sole();
+        $sale->replicate(['sync_uuid'])->fill(['voucher_id' => null])->save();
+        $other = $sale->replicate(['sync_uuid'])->fill(['voucher_id' => null, 'sold_at' => now()->subMonth()]);
+        $other->save();
+        $repair = fn () => (require database_path('migrations/2026_12_27_040000_repair_synced_sales.php'))->up();
+
+        app(SnetSettings::class)->put('redundant', ['sync_enabled' => '1', 'sync_role' => 'utama']);
+        $repair();
+        $this->assertSame(3, SalesLog::count(), 'data VPS tidak dihapus');
+        $cursor = ['t' => now()->subMinute()->toDateTimeString(), 'u' => ''];
+        DB::table('sales_log')->update(['updated_at' => now()->subYear()]);
+        $this->assertCount(3, $this->sync()->export(array_fill_keys(array_keys(SyncService::TABLES), $cursor))['tables']['sales_log'], 'penjualan lama ikut dikirim');
+
+        $this->configureBranch();
+        $repair();
+        $this->assertSame([$sale->id, $other->id], SalesLog::orderBy('id')->pluck('id')->all());
+        $this->assertSame(0, DB::table('sync_tombstones')->count(), 'VPS tidak ikut terhapus');
+        $this->assertCount(1, Storage::disk('local')->files());
     }
 
     /** Server ini sebagai cabang yang sudah diisi kode & kunci dari VPS. */
