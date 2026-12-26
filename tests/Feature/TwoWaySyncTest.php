@@ -14,14 +14,12 @@ use App\Models\SalesLog;
 use App\Models\User;
 use App\Models\Voucher;
 use App\Services\Hotspot\VoucherService;
-use App\Services\Pppoe\BillingService;
 use App\Services\Pppoe\CustomerService;
 use App\Services\Radius\FreeRadiusService;
 use App\Services\Radius\RadiusSync;
 use App\Services\Settings\SnetSettings;
 use App\Services\Sync\Redundancy;
 use App\Services\Sync\SyncService;
-use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
@@ -511,17 +509,17 @@ class TwoWaySyncTest extends TestCase
         $this->assertStringContainsString('Asia/Jakarta', app(SnetSettings::class)->get('redundant', 'sync_last_error'));
     }
 
-    public function test_auto_isolir_on_branch_only_touches_its_own_routers(): void
+    /** Kasus nyata: VPS mati, cabang tidak menerima pembayaran terbaru lalu mengisolir pelanggan yang sudah bayar. */
+    public function test_branch_never_isolates_while_the_vps_is_down(): void
     {
-        $mine = Router::factory()->create();
-        $theirs = Router::factory()->create();
-        $billing = app(BillingService::class);
-        $late = fn (Router $r) => PppoeCustomer::factory()->for($r)->create(['status' => 'active', 'is_free' => false, 'monthly_price' => 100000, 'due_day' => 1, 'phone' => '']);
-        [$a, $b] = [$late($mine), $late($theirs)];
-        $this->mock(CustomerService::class, fn ($m) => $m->shouldReceive('setStatus')->once()->withArgs(fn ($c) => $c->is($a))->andReturnTrue());
+        $this->travelTo('2026-12-26 18:00');
+        $customer = PppoeCustomer::factory()->create(['due_day' => 1]);
+        $this->mock(CustomerService::class, fn ($m) => $m->shouldNotReceive('setStatus'));
+        $this->configureBranch();
+        $this->assertNull(app(Redundancy::class)->dutyRouterIds(), 'VPS tak terhubung');
 
-        $r = app(BillingService::class)->runAutoIsolir(CarbonImmutable::parse('2026-12-20'), [$mine->id]);
+        $this->artisan('snet:auto-isolir')->expectsOutputToContain('hanya dijalankan server utama')->assertSuccessful();
 
-        $this->assertSame(1, $r['isolated'], 'pelanggan router cabang lain tidak disentuh');
+        $this->assertSame('active', $customer->fresh()->status);
     }
 }

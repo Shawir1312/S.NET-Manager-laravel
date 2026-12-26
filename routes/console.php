@@ -53,7 +53,12 @@ Schedule::command('ont:status')->everyMinute()->withoutOverlapping();
 // ---- S.NET (pengganti cron/*.php lama) ----
 
 Artisan::command('snet:auto-isolir', function (BillingService $billing, Redundancy $redundancy) {
-    $r = $billing->runAutoIsolir(null, $redundancy->dutyRouterIds());
+    if (! $redundancy->runsAutoIsolir()) {
+        $this->line('Auto-isolir hanya dijalankan server utama (VPS).');
+
+        return;
+    }
+    $r = $billing->runAutoIsolir();
     $this->info("Diisolir: {$r['isolated']} | Dibuka isolirnya: {$r['reactivated']}");
 })->purpose('Isolir pelanggan PPPoE yang menunggak & buka isolir yang sudah lunas');
 
@@ -62,14 +67,14 @@ Artisan::command('snet:reminders', function (BillingService $billing, Redundancy
     $this->info("Pengingat terkirim: H-3 {$r['reminder_h3']} | H-1 {$r['reminder_h1']} | H-0 {$r['reminder_h0']}");
 })->purpose('Kirim pengingat tagihan WhatsApp H-3, H-1 dan hari H');
 
-// Server redundan: VPS mengirim WA & mengisolir semua pelanggan; saat VPS mati, tiap cabang hanya untuk router miliknya.
+// Server redundan: hanya VPS yang mengisolir. Pengingat WA diambil alih cabang saat VPS mati.
 Artisan::command('snet:retry-status', function (CustomerService $customers) {
     $r = $customers->retryFailedStatus();
     $this->info("Status pelanggan diterapkan ke MikroTik: {$r['done']} | masih gagal: {$r['failed']}");
 })->purpose('Ulangi isolir / buka isolir yang gagal karena router sedang putus');
 
 Schedule::command('snet:retry-status')->everyFiveMinutes()->withoutOverlapping();
-Schedule::command('snet:auto-isolir')->hourly()->withoutOverlapping()->when(fn () => app(Redundancy::class)->runsDuties());
+Schedule::command('snet:auto-isolir')->hourly()->withoutOverlapping()->when(fn () => app(Redundancy::class)->runsAutoIsolir());
 Schedule::command('snet:reminders')->dailyAt('08:00')->withoutOverlapping()->when(fn () => app(Redundancy::class)->runsDuties());
 
 Artisan::command('snet:sync {--full : Kirim & ambil semua data dari awal (pertama kali)}', function (Redundancy $redundancy) {

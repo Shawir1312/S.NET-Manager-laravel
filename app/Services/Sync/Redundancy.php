@@ -29,7 +29,7 @@ class Redundancy
     /** Selisih jam lokal maksimum antara VPS & cabang. */
     public const MAX_CLOCK_DIFF_MINUTES = 5;
 
-    /** Server cadangan mengambil alih tugas otomatis (pengingat WA, auto-isolir) bila utama tak terhubung selama ini. */
+    /** Server cadangan mengambil alih pengingat WA bila utama tak terhubung selama ini. */
     public const PEER_DOWN_MINUTES = 10;
 
     /** Pesan lebih tua dari ini ditolak (mencegah pengiriman ulang pesan lama). */
@@ -94,14 +94,23 @@ class Redundancy
         })->filter()->unique()->values()->all();
     }
 
-    /** Pengingat WA & auto-isolir dijalankan server ini (untuk sebagian / semua pelanggan)? */
+    /**
+     * Auto-isolir tidak pernah diambil alih cabang: selama VPS putus, pembayaran di VPS / gateway / cabang lain
+     * tidak sampai ke sini, jadi pelanggan yang sudah bayar bisa ikut terisolir.
+     */
+    public function runsAutoIsolir(): bool
+    {
+        return ! $this->enabled() || $this->role() === 'utama';
+    }
+
+    /** Pengingat WA dijalankan server ini (untuk sebagian / semua pelanggan)? */
     public function runsDuties(): bool
     {
         return $this->dutyRouterIds() !== [];
     }
 
     /**
-     * Router yang pelanggannya diurus server ini untuk pengingat WA & auto-isolir:
+     * Router yang pelanggannya diurus server ini untuk pengingat WA:
      * null = semua (server utama / sinkron mati / cabang saat VPS tak terhubung > PEER_DOWN_MINUTES);
      * [] = tidak ada (cabang selagi VPS terhubung).
      *

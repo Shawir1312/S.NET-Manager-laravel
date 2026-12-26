@@ -67,6 +67,20 @@ class BillingTest extends TestCase
         $this->actingAs($admin)->post('/payments', ['customer_id' => $c->id, 'period' => '2026-11', 'amount' => 150000, 'payment_method' => 'cash'])->assertSessionHasErrors('period');
     }
 
+    /** VPS yang jaringannya putus tidak menerima pembayaran, dan isolirnya baru menimpa router saat tersambung lagi. */
+    public function test_auto_isolir_waits_until_the_router_is_reachable_again(): void
+    {
+        $this->travelTo('2026-11-20');
+        $c = PppoeCustomer::factory()->create(['due_day' => 5]);
+        $c->router->forceFill(['is_online' => false])->save();
+
+        $this->artisan('snet:auto-isolir')->expectsOutputToContain('Diisolir: 0')->assertSuccessful();
+        $this->assertSame('active', $c->fresh()->status);
+
+        $c->router->forceFill(['is_online' => true])->save();
+        $this->artisan('snet:auto-isolir')->expectsOutputToContain('Diisolir: 1')->assertSuccessful();
+    }
+
     public function test_new_customer_is_not_isolated_for_bills_due_before_joining(): void
     {
         $this->travelTo('2026-12-22 13:00');

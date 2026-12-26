@@ -25,7 +25,7 @@
 
                 <div class="form-label fw-semibold">Peran server ini</div>
                 @foreach (['utama' => ['Utama / pusat (VPS)', 'Melayani sinkron semua cabang. Menjalankan pengingat WA & auto-isolir untuk semua pelanggan.'],
-                    'cadangan' => ['Cabang (server lokal)', 'Sinkron ke VPS tiap menit. Bila VPS tak terhubung '.\App\Services\Sync\Redundancy::PEER_DOWN_MINUTES.' menit, menjalankan pengingat WA & auto-isolir untuk semua router.']] as $value => [$label, $hint])
+                    'cadangan' => ['Cabang (server lokal)', 'Sinkron ke VPS tiap menit. Bila VPS tak terhubung '.\App\Services\Sync\Redundancy::PEER_DOWN_MINUTES.' menit, menjalankan pengingat WA untuk semua router. Auto-isolir tetap menunggu VPS.']] as $value => [$label, $hint])
                     <div class="form-check mb-1">
                         <input class="form-check-input js-role" type="radio" name="sync_role" value="{{ $value }}" id="role_{{ $value }}" @checked(old('sync_role', $role) === $value)>
                         <label class="form-check-label" for="role_{{ $value }}"><strong>{{ $label }}</strong> <span class="text-body-secondary small d-block">{{ $hint }}</span></label>
@@ -131,7 +131,7 @@
                     <tr><th>Sinkron</th><td>{!! $enabled ? '<span class="badge bg-success">Aktif</span>' : '<span class="badge bg-secondary">Tidak aktif</span>' !!}</td></tr>
                     <tr><th>Terakhir berhasil</th><td>{{ ($s['sync_last_ok_at'] ?? null) ? \Illuminate\Support\Carbon::parse($s['sync_last_ok_at'])->diffForHumans() : 'Belum pernah' }}</td></tr>
                     <tr><th>Error terakhir</th><td class="text-danger">{{ ($s['sync_last_error'] ?? '') ?: '—' }}</td></tr>
-                    <tr><th>Pengingat WA &amp; auto-isolir</th><td>{!! $runsDuties
+                    <tr><th>Pengingat WA</th><td>{!! $runsDuties
                         ? ($role === 'utama' || ! $enabled ? '<span class="badge bg-primary">Semua pelanggan (server ini)</span>' : '<span class="badge bg-warning text-dark">VPS tak terhubung: semua pelanggan</span>')
                         : '<span class="badge bg-secondary">Dijalankan VPS</span>' !!}</td></tr>
                 </table>
