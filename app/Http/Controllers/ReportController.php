@@ -46,8 +46,8 @@ class ReportController extends Controller
             'summary' => ['cnt' => (clone $base)->count(), 'total' => (float) (clone $base)->sum('sl.price')],
             'by_day' => (clone $base)->selectRaw('date(sl.sold_at) as day, count(*) as cnt, sum(sl.price) as revenue')->groupByRaw('date(sl.sold_at)')->orderBy('day')->get()->toArray(),
             'by_profile' => (clone $base)->leftJoin('routers as r', 'r.id', '=', 'sl.router_id')
-                ->selectRaw('sl.profile_id, sl.profile_name, sl.router_id, r.name as router_name, count(*) as cnt, coalesce(sum(sl.price), 0) as revenue')
-                ->groupBy('sl.router_id', 'sl.profile_id', 'sl.profile_name', 'r.name')->orderBy('r.name')->orderByDesc('revenue')->get()->toArray(),
+                ->selectRaw('max(sl.profile_id) as profile_id, sl.profile_name, sl.router_id, r.name as router_name, count(*) as cnt, coalesce(sum(sl.price), 0) as revenue')
+                ->groupBy('sl.router_id', 'sl.profile_name', 'r.name')->orderBy('r.name')->orderByDesc('revenue')->get()->toArray(),
             'details' => (clone $base)->leftJoin('routers as r', 'r.id', '=', 'sl.router_id')->leftJoin('users as u', 'u.id', '=', 'sl.sold_by')
                 ->select('sl.*', 'r.name as router_name', 'u.name as sold_by_name')->orderByDesc('sl.sold_at')->limit(500)->get()
                 ->map(fn ($r) => $r->getAttributes())->all(),

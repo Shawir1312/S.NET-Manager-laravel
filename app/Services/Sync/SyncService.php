@@ -270,7 +270,7 @@ class SyncService
 
         $local = DB::table($table)->where('sync_uuid', $uuid)->first() ?? $this->adoptByNaturalKey($table, $cfg, $data, $uuid);
         if ($local && ! $this->newer($data['updated_at'] ?? null, $local->updated_at ?? null)) {
-            $this->fillMissingRefs($table, $cfg, $local, $data);
+            $this->repairRefs($table, $cfg, $local, $data);
 
             return false; // versi di server ini sama / lebih baru
         }
@@ -286,12 +286,12 @@ class SyncService
         return true;
     }
 
-    /** Versi yang sama pernah diterima sebelum induknya ada (mis. penjualan sebelum vouchernya): lengkapi relasi yang masih kosong. */
-    private function fillMissingRefs(string $table, array $cfg, object $local, array $data): void
+    /** Versi yang sama pernah diterima sebelum induknya ada, atau induknya dibuat ulang dengan ID lain: sambungkan lagi relasinya. */
+    private function repairRefs(string $table, array $cfg, object $local, array $data): void
     {
-        $missing = array_filter(array_intersect_key($data, $cfg['refs'] ?? []), fn ($id, $col) => $id !== null && $local->$col === null, ARRAY_FILTER_USE_BOTH);
-        if ($missing !== [] && ! $this->newer($local->updated_at ?? null, $data['updated_at'] ?? null)) {
-            DB::table($table)->where('id', $local->id)->update($missing);
+        $refs = array_filter(array_intersect_key($data, $cfg['refs'] ?? []), fn ($id, $col) => $id !== null && (int) $local->$col !== (int) $id, ARRAY_FILTER_USE_BOTH);
+        if ($refs !== [] && ! $this->newer($local->updated_at ?? null, $data['updated_at'] ?? null)) {
+            DB::table($table)->where('id', $local->id)->update($refs);
         }
     }
 

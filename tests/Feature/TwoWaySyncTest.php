@@ -313,6 +313,26 @@ class TwoWaySyncTest extends TestCase
         $this->assertCount(1, Storage::disk('local')->files());
     }
 
+    /** Kasus nyata: 5.676 penjualan di cabang tidak tersambung ke profilnya, laporan menampilkan tiap profil dua kali. */
+    public function test_branch_pulls_everything_again_and_reconnects_sales_to_their_profile(): void
+    {
+        $a = $this->seedServerA();
+        $payload = $this->sync()->export([]);
+        $settings = $this->configureBranch();
+        $settings->put('redundant', ['sync_pull_cursors' => json_encode(['sales_log' => ['t' => now()->toDateTimeString(), 'u' => 'x'], '_tombstones' => 7])]);
+        $second = SalesLog::sole()->replicate(['sync_uuid'])->fill(['voucher_id' => null, 'voucher_username' => 'LAIN', 'profile_id' => null]);
+        $second->save();
+        $this->actingAs(User::factory()->admin()->create())->get('/reports/sales')
+            ->assertViewHas('by_profile', fn (array $rows) => array_column($rows, 'cnt') === [2]);
+        SalesLog::where('voucher_id', $a['voucher']->id)->toBase()->update(['profile_id' => 9999]);
+
+        (require database_path('migrations/2026_12_27_050000_pull_all_tables_again_on_branch.php'))->up();
+        $this->assertSame(['_tombstones' => 7], json_decode($settings->get('redundant', 'sync_pull_cursors'), true));
+
+        $this->sync()->import($payload);
+        $this->assertSame($a['profile']->id, SalesLog::where('voucher_id', $a['voucher']->id)->sole()->profile_id);
+    }
+
     /** Server ini sebagai cabang yang sudah diisi kode & kunci dari VPS. */
     private function configureBranch(string $peer = 'http://10.66.66.1'): SnetSettings
     {
