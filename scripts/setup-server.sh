@@ -7,8 +7,8 @@
 #  Setelah itu installer web (install.php) bisa memasang/memperbaiki komponen sendiri
 #  lewat /usr/local/sbin/snet-setup (dipasang skrip ini, milik root).
 #
-#  Pemakaian:  setup-server.sh [all|web|php|composer|mysql|freeradius|wireguard|whatsapp|queue|cron|sudoers|cli|update|check]
-#  Update aplikasi cukup:  s up
+#  Pemakaian:  setup-server.sh [all|web|php|composer|mysql|freeradius|wireguard|whatsapp|queue|cron|sudoers|cli|update|aman|check]
+#  Update aplikasi cukup:  s up      Pengamanan server dari bruteforce:  s aman
 # =============================================================================
 set -uo pipefail
 export DEBIAN_FRONTEND=noninteractive
@@ -415,15 +415,113 @@ case "${1:-}" in
     up|update)
         [ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"
         exec bash "$APP/scripts/setup-server.sh" update ;;
+    aman)
+        [ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"
+        exec bash "$APP/scripts/setup-server.sh" aman ;;
     *)
         echo "Pemakaian:"
         echo "  s up    Update S.NET MANAGER dari GitHub (git pull, composer, migrasi, cache, restart service)"
+        echo "  s aman  Pasang pengaman bruteforce SSH, tutup port database, lalu tampilkan laporan keamanan"
         exit 1 ;;
 esac
 EOS
     chmod 755 /usr/local/bin/s
     echo "$APP_DIR" > /etc/snet-manager.path; chmod 644 /etc/snet-manager.path
     ok "Perintah 's up' terpasang (/usr/local/bin/s)."
+}
+
+# ---------------------------------------------------------------- Pengamanan (s aman)
+# Port yang tidak pernah perlu dibuka ke internet: database, Redis, Memcached, MongoDB, API GenieACS.
+PRIVATE_PORTS="3306 33060 6379 11211 27017 7557 7567"
+
+step_aman() {
+    [ "${SUDO_USER:-}" = "$WEB_USER" ] && die "Pengamanan hanya boleh dijalankan root dari terminal: s aman"
+    aman_sshd; aman_fail2ban; aman_ports; aman_report
+}
+
+# Batasi percobaan login SSH. Login password TIDAK dimatikan agar pemilik tidak terkunci di luar.
+aman_sshd() {
+    local sshd dir=/etc/ssh/sshd_config.d f
+    mkdir -p /run/sshd   # sshd -t butuh folder ini
+    sshd="$(command -v sshd || echo /usr/sbin/sshd)"; f="$dir/00-snet.conf"
+    if [ ! -d "$dir" ] || ! grep -qiE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/' /etc/ssh/sshd_config; then
+        warn "sshd_config tidak memuat $dir, batas SSH dilewati (fail2ban tetap dipasang)."; return 0
+    fi
+    # Slot bot cepat dibebaskan dan dibatasi per IP, supaya SSH pemilik tidak kehabisan giliran.
+    printf 'MaxAuthTries 4\nLoginGraceTime 20\nMaxStartups 30:50:100\nPerSourceMaxStartups 5\n' > "$f"
+    "$sshd" -t 2>/dev/null || sed -i.tmp '/PerSourceMaxStartups/d' "$f"   # OpenSSH < 8.5
+    rm -f "$f.tmp"
+    if "$sshd" -t 2>/dev/null; then
+        { systemctl reload ssh || systemctl reload sshd; } >/dev/null 2>&1 && ok "Batas login SSH dipasang." || warn "Batas SSH ditulis, tetapi sshd belum memuatnya ulang."
+    else
+        rm -f "$f"; warn "Setelan SSH ditolak, dikembalikan seperti semula."
+    fi
+}
+
+aman_fail2ban() {
+    command -v fail2ban-server >/dev/null || { info "Memasang fail2ban…"; apt_install fail2ban python3-systemd; }
+    command -v fail2ban-server >/dev/null || { warn "fail2ban gagal dipasang, jalankan ulang: s aman"; return 0; }
+    local ports me
+    ports="$( { sshd -T 2>/dev/null || /usr/sbin/sshd -T 2>/dev/null; } | awk '$1=="port"{print $2}' | paste -sd, -)"
+    me="${SSH_CLIENT%% *}"   # IP yang sedang dipakai pemilik tidak ikut diblokir
+    mkdir -p /etc/fail2ban/jail.d
+    cat > /etc/fail2ban/jail.d/snet.local <<EOF
+# Dipasang oleh S.NET MANAGER (s aman). Buka blokir: fail2ban-client unban <IP>
+[DEFAULT]
+ignoreip = 127.0.0.1/8 ::1 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 ${me}
+bantime = 1h
+bantime.increment = true
+bantime.maxtime = 1w
+findtime = 10m
+maxretry = 5
+
+[sshd]
+enabled = true
+backend = systemd
+port = ${ports:-22}
+EOF
+    systemctl enable fail2ban >/dev/null 2>&1; systemctl restart fail2ban >/dev/null 2>&1
+    for _ in 1 2 3 4 5; do fail2ban-client status sshd >/dev/null 2>&1 && { ok "fail2ban aktif: IP yang 5 kali gagal login SSH diblokir 1 jam, makin lama bila mengulang."; return 0; }; sleep 1; done
+    warn "fail2ban belum berjalan, cek: journalctl -u fail2ban -n 20"
+}
+
+# Hanya dari internet (kartu jaringan utama); lewat WireGuard dan dari server sendiri tetap bisa.
+aman_ports() {
+    local wan src p
+    src="$(ip route get 8.8.8.8 2>/dev/null | awk '{for(i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}')"
+    case "$src" in
+        10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) info "Server di belakang router (IP lokal $src): port tidak ditutup supaya akses dari jaringan lokal tetap jalan."; return 0 ;;
+    esac
+    wan="$(ip route get 8.8.8.8 2>/dev/null | awk '{for(i=1;i<=NF;i++) if ($i=="dev") {print $(i+1); exit}}')"
+    [ -n "$wan" ] || { warn "Kartu jaringan utama tidak ditemukan, port dilewati."; return 0; }
+    if ! command -v ufw >/dev/null || ! ufw status 2>/dev/null | grep -q '^Status: active'; then
+        # Tidak diaktifkan otomatis: port panel/MikroTik yang belum diizinkan bisa ikut tertutup.
+        warn "Firewall UFW tidak aktif, port database belum ditutup. Kirim laporan di bawah sebelum mengaktifkannya."; return 0
+    fi
+    for p in $PRIVATE_PORTS; do
+        ufw status | grep -qE "^$p/tcp on $wan +DENY" && continue
+        # Perintah pertama gagal bila belum ada aturan sama sekali.
+        ufw insert 1 deny in on "$wan" to any port "$p" proto tcp >/dev/null 2>&1 || ufw deny in on "$wan" to any port "$p" proto tcp >/dev/null 2>&1 || warn "Port $p gagal ditutup."
+    done
+    ok "Port database & layanan dalam ditutup dari internet: $PRIVATE_PORTS"
+}
+
+aman_report() {
+    local log
+    echo; echo "===== LAPORAN KEAMANAN $(date '+%F %T') ====="
+    echo "--- Riwayat hidup/mati server"; last -x -F reboot shutdown 2>/dev/null | head -8
+    echo "--- Akhir log sebelum mati terakhir"; journalctl -b -1 -n 8 --no-pager -o short-iso 2>/dev/null | cut -c1-180
+    echo "--- Proses dimatikan karena RAM habis (7 hari)"; journalctl -k --since '7 days ago' --no-pager 2>/dev/null | grep -ciE 'out of memory|oom-kill'
+    echo "--- RAM, disk, beban"; free -m; df -h / | tail -1; uptime
+    echo "--- 5 proses terbesar (RAM)"; ps -eo pmem,pcpu,rss,user,comm --sort=-rss | head -6
+    log="$(journalctl _COMM=sshd _COMM=sshd-session --since '24 hours ago' --no-pager -o cat 2>/dev/null | grep -E 'Failed password|Invalid user')"
+    echo "--- Login SSH gagal 24 jam: $(grep -c . <<<"$log"), IP terbanyak:"; grep -oE 'from [0-9a-f.:]+' <<<"$log" | sort | uniq -c | sort -rn | head -5
+    echo "--- Login SSH berhasil terakhir (pastikan semuanya Anda)"; last -i -n 10 2>/dev/null | grep -v -e '^reboot' -e '^wtmp' -e '^$'
+    echo "--- Cara login SSH"; { sshd -T 2>/dev/null || /usr/sbin/sshd -T 2>/dev/null; } | grep -E '^(port|permitrootlogin|passwordauthentication) '; echo "kunci SSH root: $(grep -cE '^(ssh|ecdsa|sk-)' /root/.ssh/authorized_keys 2>/dev/null || true)"
+    echo "--- Port yang mendengarkan dari luar"; ss -Hlntu 2>/dev/null | awk '$5 !~ /^(127\.|\[::1\]|10\.|192\.168\.)/ {print $1, $5}' | sort -u | paste -sd'|' - | sed 's/|/ | /g'
+    echo "--- User setara root (harusnya hanya root)"; awk -F: '$3==0{print $1}' /etc/passwd
+    echo "--- IP yang sedang diblokir"; fail2ban-client status sshd 2>/dev/null | grep -E 'Currently banned|Total banned'
+    echo "===== SELESAI. Salin laporan ini. ====="
 }
 
 # Tarik versi terbaru lalu jalankan sisa langkah dengan skrip versi BARU (bila skrip ikut berubah).
@@ -510,7 +608,7 @@ case "$STEP" in
         step_queue; step_cron; step_permissions; step_sudoers; step_cli
         echo; ok "Selesai. Buka http://$(hostname -I 2>/dev/null | awk '{print $1}')/install.php (atau domain Anda) untuk melanjutkan."
         ;;
-    web|php|composer|mysql|freeradius|wireguard|whatsapp|queue|cron|sudoers|permissions|cli|opcache|update) "step_$STEP" ;;
+    web|php|composer|mysql|freeradius|wireguard|whatsapp|queue|cron|sudoers|permissions|cli|opcache|update|aman) "step_$STEP" ;;
     post-update) step_post_update "${2:-}" ;;
     post-install)   # dipanggil install.php setelah database siap
         step_freeradius; step_queue; [ -f /etc/systemd/system/snet-wa.service ] && step_whatsapp; step_permissions ;;

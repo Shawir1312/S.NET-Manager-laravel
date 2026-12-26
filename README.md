@@ -129,6 +129,12 @@ s up
 
 Perintah ini menarik kode terbaru dari GitHub, memasang dependency yang berubah, menjalankan migrasi, membersihkan cache, lalu me-restart layanan (termasuk WhatsApp gateway bila paketnya berubah).
 
+Pengaman bruteforce SSH, penutupan port database, dan laporan keamanan server:
+
+```bash
+s aman
+```
+
 ## Menjalankan di komputer lokal
 
 ```bash
