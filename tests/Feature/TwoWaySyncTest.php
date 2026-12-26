@@ -295,18 +295,20 @@ class TwoWaySyncTest extends TestCase
         $sale->replicate(['sync_uuid'])->fill(['voucher_id' => null])->save();
         $other = $sale->replicate(['sync_uuid'])->fill(['voucher_id' => null, 'sold_at' => now()->subMonth()]);
         $other->save();
+        $sameDay = $other->replicate(['sync_uuid'])->fill(['sold_at' => $other->sold_at->copy()->addHour()]);
+        $sameDay->save();
         $repair = fn () => (require database_path('migrations/2026_12_27_040000_repair_synced_sales.php'))->up();
 
         app(SnetSettings::class)->put('redundant', ['sync_enabled' => '1', 'sync_role' => 'utama']);
         $repair();
-        $this->assertSame(3, SalesLog::count(), 'data VPS tidak dihapus');
+        $this->assertSame(4, SalesLog::count(), 'data VPS tidak dihapus');
         $cursor = ['t' => now()->subMinute()->toDateTimeString(), 'u' => ''];
         DB::table('sales_log')->update(['updated_at' => now()->subYear()]);
-        $this->assertCount(3, $this->sync()->export(array_fill_keys(array_keys(SyncService::TABLES), $cursor))['tables']['sales_log'], 'penjualan lama ikut dikirim');
+        $this->assertCount(4, $this->sync()->export(array_fill_keys(array_keys(SyncService::TABLES), $cursor))['tables']['sales_log'], 'penjualan lama ikut dikirim');
 
         $this->configureBranch();
         $repair();
-        $this->assertSame([$sale->id, $other->id], SalesLog::orderBy('id')->pluck('id')->all());
+        $this->assertSame([$sale->id, $other->id, $sameDay->id], SalesLog::orderBy('id')->pluck('id')->all());
         $this->assertSame(0, DB::table('sync_tombstones')->count(), 'VPS tidak ikut terhapus');
         $this->assertCount(1, Storage::disk('local')->files());
     }

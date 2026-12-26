@@ -213,7 +213,7 @@ class SyncService
             $waiting = [];
             foreach ($payload['tables'][$table] ?? [] as $row) {
                 try {
-                    $applied = DB::transaction(fn () => $this->upsert($table, $cfg, $row));
+                    $applied = DB::transaction(fn () => $this->upsert($table, $cfg, $row), 3); // tabel terkunci sesaat: baris yang gagal tidak dikirim ulang
                     $result[$applied ? 'applied' : 'skipped']++;
                     if ($applied && $selfRef && ($row[$selfRef] ?? null)) {
                         $waiting[$row['sync_uuid']] = $row[$selfRef];
@@ -329,7 +329,8 @@ class SyncService
 
         return DB::table('sales_log')->where('voucher_username', $data['voucher_username'])
             ->whereBetween('sold_at', [$at->copy()->subDay(), $at->copy()->addDay()])
-            ->when($data['voucher_id'] ?? null, fn ($q) => $q->whereNull('voucher_id'))->first();
+            // Tanpa voucher di kedua sisi (penjualan lama), hanya waktu yang persis sama yang pasti penjualan yang sama.
+            ->where(fn ($q) => ($data['voucher_id'] ?? null) ? $q->whereNull('voucher_id') : $q->whereNotNull('voucher_id')->orWhere('sold_at', $at))->first();
     }
 
     /** Data RADIUS dibuat ulang dari voucher/pelanggan hasil sinkron. */

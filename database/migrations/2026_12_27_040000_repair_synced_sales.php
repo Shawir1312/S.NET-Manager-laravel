@@ -31,7 +31,7 @@ return new class extends Migration
         // Baris yang tersambung ke voucher didahulukan supaya itu yang dipertahankan.
         foreach (DB::table('sales_log')->whereNotNull('voucher_username')->orderByRaw('voucher_id is null')->orderBy('id')->get() as $sale) {
             $same = collect($kept[mb_strtolower($sale->voucher_username)] ?? [])->contains(fn ($k) => ($sale->voucher_id !== null && $k->voucher_id === $sale->voucher_id)
-                || (($sale->voucher_id === null || $k->voucher_id === null) && abs(Carbon::parse($k->sold_at)->diffInHours($sale->sold_at)) <= 24));
+                || ($sale->voucher_id === null && abs(Carbon::parse($k->sold_at)->diffInSeconds($sale->sold_at)) <= ($k->voucher_id === null ? 0 : 86400)));
             $same ? $double[] = $sale : $kept[mb_strtolower($sale->voucher_username)][] = $sale;
         }
         if ($double === []) {
