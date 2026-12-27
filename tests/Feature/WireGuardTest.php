@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\GenieAcsSetting;
 use App\Models\Router;
 use App\Models\User;
 use App\Models\WgRouter;
@@ -62,6 +63,20 @@ class WireGuardTest extends TestCase
         $this->assertStringNotContainsString('place-before=0', $script, 'place-before=0 gagal bila daftar firewall kosong');
         $this->assertStringNotContainsString('name=wg-snet ', $script, 'tidak boleh bentrok dengan interface wg-snet lama');
         $this->assertLessThan(strpos($script, '/interface wireguard add'), strpos($script, '/interface wireguard remove'));
+    }
+
+    /** Kasus nyata: subnet baru menimpa subnet server GenieACS, semua fitur modem mati tanpa pemberitahuan. */
+    public function test_warns_when_the_genieacs_subnet_is_removed(): void
+    {
+        Process::fake();
+        GenieAcsSetting::query()->delete();
+        GenieAcsSetting::create(['name' => 'ACS LUSUO', 'nbi_url' => 'http://192.168.9.11:7557', 'is_active' => true]);
+        $router = WgRouter::create(['name' => 'Lusuo', 'tunnel_ip' => '10.66.66.2', 'listen_port' => 13231, 'lan_subnets' => '192.168.9.0/24'] + WireGuardService::keypair());
+        $save = fn (string $lans) => $this->actingAs(User::factory()->admin()->create())->followingRedirects()
+            ->put("/wireguard/{$router->id}", ['name' => 'Lusuo', 'tunnel_ip' => '10.66.66.2', 'listen_port' => 13231, 'lan_subnets' => $lans])->assertOk();
+
+        $save('192.168.9.0/24, 10.20.30.0/24')->assertDontSee('tidak bisa dijangkau lagi');
+        $save('10.20.30.0/24')->assertSee('Server GenieACS ACS LUSUO (192.168.9.11) tidak bisa dijangkau lagi');
     }
 
     /** Simpan subnet 192.168.66.0/24 di Pangeo; Lusuo adalah cabang lain dengan nama interface WireGuard sendiri. */

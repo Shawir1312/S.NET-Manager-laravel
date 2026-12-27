@@ -2,6 +2,7 @@
 
 namespace App\Services\WireGuard;
 
+use App\Models\GenieAcsSetting;
 use App\Models\Router;
 use App\Models\WgLog;
 use App\Models\WgPortForward;
@@ -275,6 +276,25 @@ class WireGuardService
         }
 
         return $problems;
+    }
+
+    /**
+     * Server GenieACS yang tidak terjangkau lagi karena subnetnya terhapus dari isian Subnet LAN.
+     *
+     * @return list<string>
+     */
+    public function lostGenieAcs(?string $before, ?string $after): array
+    {
+        $reaches = fn (?string $lans, string $ip): bool => collect(self::normalizeSubnets($lans))->contains(fn (string $lan) => self::covers($lan, $ip));
+
+        return GenieAcsSetting::orderBy('name')->get()
+            ->filter(function (GenieAcsSetting $acs) use ($before, $after, $reaches) {
+                $ip = (string) parse_url($acs->nbi_url, PHP_URL_HOST);
+
+                return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) && $reaches($before, $ip) && ! $reaches($after, $ip);
+            })
+            ->map(fn (GenieAcsSetting $acs) => "Server GenieACS {$acs->name} (".parse_url($acs->nbi_url, PHP_URL_HOST).') tidak bisa dijangkau lagi karena subnetnya dihapus dari router ini. Tambahkan kembali subnetnya, pisahkan dengan koma.')
+            ->values()->all();
     }
 
     private static function overlaps(string $a, string $b): bool

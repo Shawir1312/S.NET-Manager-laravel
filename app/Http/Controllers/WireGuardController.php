@@ -81,21 +81,26 @@ class WireGuardController extends Controller
     public function update(Request $request, WgRouter $wireguard): RedirectResponse
     {
         Gate::authorize('manage-settings');
+        $before = $wireguard->lan_subnets;
         $wireguard->update($this->validated($request, $wireguard));
         $this->wg->syncPeer($wireguard);
 
-        return $this->showWithRoutes($wireguard, 'Router diperbarui.');
+        return $this->showWithRoutes($wireguard, 'Router diperbarui.', $this->wg->lostGenieAcs($before, $wireguard->lan_subnets));
     }
 
-    /** Pasang subnet LAN router ini di MikroTik cabang lain, lalu tampilkan hasilnya di halaman detail. */
-    private function showWithRoutes(WgRouter $router, string $status): RedirectResponse
+    /**
+     * Pasang subnet LAN router ini di MikroTik cabang lain, lalu tampilkan hasilnya di halaman detail.
+     *
+     * @param  list<string>  $warnings
+     */
+    private function showWithRoutes(WgRouter $router, string $status, array $warnings = []): RedirectResponse
     {
         $result = $this->wg->pushLanRoutes($router);
         if ($result['done'] !== []) {
             $status .= ' Subnet LAN sudah terpasang di: '.implode(', ', $result['done']).'.';
         }
 
-        return redirect()->route('wireguard.show', $router)->with('status', $status)->withErrors($result['warnings']);
+        return redirect()->route('wireguard.show', $router)->with('status', $status)->withErrors([...$warnings, ...$result['warnings']]);
     }
 
     public function destroy(WgRouter $wireguard): RedirectResponse
