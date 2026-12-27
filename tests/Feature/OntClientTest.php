@@ -67,6 +67,36 @@ class OntClientTest extends TestCase
         $this->block(self::HP, false)->assertJsonPath('success', true)->assertJsonPath('clients.0.blocked', false)->assertJsonPath('clients.1.blocked', true);
     }
 
+    /** Kasus nyata HG6145D2: penghapusan aturan tidak tersimpan, blokir yang sudah dibuka aktif lagi setelah ONT mati-nyala. */
+    public function test_unblocked_device_stays_unblocked_after_the_modem_restores_the_deleted_rule(): void
+    {
+        $blocked = fn () => collect($this->getJson("/ont-monitor/{$this->device->id}/clients")->json('clients'))->where('blocked', true)->pluck('mac')->all();
+        // Modem menyala lagi: aturan yang dihapus kembali dengan nilai terakhir yang pernah ditulis.
+        $reboot = function (int $rule, array $rules): void {
+            $sent = collect($this->tasks('setParameterValues'))->last()['parameterValues'];
+            $rules[$rule]['Enable']['_value'][0] = collect($sent)->firstWhere(0, "InternetGatewayDevice.X_FH_FireWall.MACFilter.{$rule}.Enable")[1];
+            $this->acs->doc['InternetGatewayDevice']['X_FH_FireWall']['MACFilter'] = $rules;
+        };
+        $rules = fn () => $this->acs->doc['InternetGatewayDevice']['X_FH_FireWall']['MACFilter'];
+        $this->block(self::HP);
+        $this->block(self::LAPTOP);
+
+        $before = $rules();
+        $this->block(self::HP, false)->assertJsonPath('success', true);
+        $this->assertTrue($this->filter('MACFEnable'), 'blokir perangkat lain tetap berlaku');
+        $reboot(1, $before);
+        $this->assertSame([self::LAPTOP], $blocked());
+
+        $before = $rules();
+        $this->block(self::LAPTOP, false)->assertJsonPath('success', true);
+        $this->assertFalse($this->filter('MACFEnable'));
+        $reboot(2, $before);
+        $this->assertSame([], $blocked());
+
+        $this->block(self::HP)->assertJsonPath('success', true);
+        $this->assertSame([self::HP], $blocked(), 'aturan lama yang mati bisa dipakai lagi');
+    }
+
     public function test_blocked_device_stays_listed_after_it_leaves_the_lan_host_table(): void
     {
         $this->block(self::HP)->assertJsonPath('success', true);

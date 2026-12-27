@@ -96,7 +96,17 @@ class OntClientService
     public function unblock(OntDevice $device, string $mac): array
     {
         return $this->exclusively($device, function (GenieACSService $acs) use ($device, $mac) {
-            foreach (collect($this->entries($this->firewall($acs, $device)))->where('norm', self::norm($mac)) as $entry) {
+            $tree = $this->firewall($acs, $device);
+            $entries = collect($this->entries($tree))->where('norm', self::norm($mac));
+            // HG6145D2 tidak menyimpan penghapusan aturan: setelah mati-nyala, blokir lama aktif lagi. Nilai yang diubah
+            // tersimpan, jadi aturannya dimatikan dulu, dan filternya ikut dimatikan bila tidak ada blokir lain.
+            if ($entries->isNotEmpty() && $tree->stringValue(self::FIREWALL.'.MACFMode') === 'black') {
+                $values = $entries->whereNotNull('enable_path')
+                    ->map(fn (array $e) => [$e['enable_path'], false, $tree->parameter($e['enable_path'])['type'] ?? 'xsd:boolean'])->values()->all();
+                $values[] = [self::FIREWALL.'.MACFEnable', array_diff($this->blocked($tree), [self::norm($mac)]) !== [], 'xsd:boolean'];
+                $this->run($acs->setParameterValues($device->genieacs_id, $values, self::TASK_SECONDS), 'mematikan blokir');
+            }
+            foreach ($entries as $entry) {
                 $this->run($acs->deleteObject($device->genieacs_id, self::FILTER.'.'.$entry['index'], self::TASK_SECONDS), 'membuka blokir');
             }
             $tree = $this->firewall($acs, $device);
