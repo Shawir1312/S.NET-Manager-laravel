@@ -521,6 +521,49 @@ class TwoWaySyncTest extends TestCase
         }
     }
 
+    /** MikroTik mengirim NAS-IP berbeda ke VPS dan server lokal, jadi sesi yang sama punya acctuniqueid berbeda. */
+    public function test_one_session_recorded_by_both_radius_servers_is_counted_once(): void
+    {
+        $voucher = $this->seedServerA()['voucher'];
+        $voucher->profile->update(['duration_value' => 2, 'duration_unit' => 'hours']);
+        $start = now()->subMinutes(70);
+        $voucher->update(['status' => 'active', 'used_at' => $start, 'expired_at' => now()->addDay()]);
+        $base = ['acctsessionid' => '80a00001', 'username' => $voucher->username, 'callingstationid' => 'AA:BB', 'acctstoptime' => null, 'synced_at' => null];
+        $vps = ['acctuniqueid' => 'vps', 'nasipaddress' => '10.66.66.2', 'acctstarttime' => $start->toDateTimeString(),
+            'acctupdatetime' => now()->subMinutes(5)->toDateTimeString(), 'acctsessiontime' => 3900] + $base;
+        $branch = ['acctuniqueid' => 'lokal', 'nasipaddress' => '192.168.9.1', 'acctstarttime' => $start->copy()->addSeconds(4)->toDateTimeString(),
+            'acctupdatetime' => now()->toDateTimeString(), 'acctsessiontime' => 4200] + $base;
+        $only = fn () => DB::table('radacct')->where('acctsessionid', '80a00001')->sole();
+
+        // Di VPS: sesi versi cabang masuk ke baris milik VPS, dan voucher tidak habis (65 + 70 menit > 2 jam bila dobel).
+        DB::table('radacct')->insert($vps);
+        $this->sync()->import(['radacct' => [$branch]]);
+        $this->assertSame(['vps', '10.66.66.2', 4200], [$only()->acctuniqueid, $only()->nasipaddress, (int) $only()->acctsessiontime]);
+        $this->assertNotNull($only()->synced_at, 'diteruskan ke cabang lain');
+        app(VoucherService::class)->expire();
+        $this->assertSame('active', $voucher->fresh()->status);
+
+        // Di cabang: baris VPS sudah ada saat FreeRADIUS lokal mengambil alih sesi yang sedang berjalan.
+        DB::table('radacct')->delete();
+        DB::table('radacct')->insert([['synced_at' => now()->subMinutes(4)->toDateTimeString()] + $vps, $branch]);
+        app(VoucherService::class)->expire();
+        $this->assertSame('active', $voucher->fresh()->status);
+        $this->assertSame(['lokal', 4200], [$only()->acctuniqueid, (int) $only()->acctsessiontime]);
+        $this->assertSame(['lokal'], array_column($this->sync()->export([], skipReceived: true)['radacct'], 'acctuniqueid'), 'tetap dikirim ke VPS');
+
+        // Sesi ditutup di VPS setelah VPS hidup lagi: baris lokal ikut tertutup dan tidak dikirim balik.
+        $this->travel(2)->minutes();
+        $this->sync()->import(['radacct' => [['acctstoptime' => now()->subSecond()->toDateTimeString(), 'acctsessiontime' => 4320] + $vps]]);
+        $this->assertSame('lokal', $only()->acctuniqueid);
+        $this->assertNotNull($only()->acctstoptime);
+        $this->assertSame([], $this->sync()->export([], skipReceived: true)['radacct']);
+
+        // Nomor sesi yang dipakai ulang setelah router restart, atau perangkat lain, tetap sesi terpisah.
+        DB::table('radacct')->insert([['acctuniqueid' => 'lama', 'acctstarttime' => now()->subHours(9)->toDateTimeString()] + $vps, ['acctuniqueid' => 'hp-lain', 'callingstationid' => 'CC:DD'] + $vps]);
+        app(VoucherService::class)->expire();
+        $this->assertSame(3, DB::table('radacct')->where('acctsessionid', '80a00001')->count());
+    }
+
     public function test_branch_does_not_send_back_rows_received_from_the_vps_until_changed_locally(): void
     {
         $voucher = $this->seedServerA()['voucher'];

@@ -11,6 +11,7 @@ use App\Models\Voucher;
 use App\Services\Hotspot\VoucherService;
 use App\Services\Radius\FreeRadiusService;
 use App\Services\Radius\RadiusSync;
+use App\Services\Radius\SessionMerger;
 use App\Services\Settings\SnetSettings;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
@@ -269,6 +270,9 @@ class SyncService
         }
         foreach ($payload['radacct'] ?? [] as $s) {
             $this->upsertSession($s) ? $result['applied']++ : $result['skipped']++;
+        }
+        if ($payload['radacct'] ?? []) {
+            app(SessionMerger::class)->merge();
         }
 
         $this->flagDoublePayments(array_unique($paidCustomers));

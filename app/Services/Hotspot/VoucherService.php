@@ -11,6 +11,7 @@ use App\Services\Audit\AuditLogger;
 use App\Services\Mikrotik\MikrotikConnection;
 use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Mikrotik\MikrotikException;
+use App\Services\Radius\SessionMerger;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -176,6 +177,7 @@ class VoucherService
      */
     public function expire(): array
     {
+        app(SessionMerger::class)->merge();
         $activated = $this->activateUsed();
 
         Voucher::with('profile')->where('status', 'active')->whereHas('profile', fn ($q) => $q->where('duration_value', '>', 0))->chunkById(500, function ($batch) {
