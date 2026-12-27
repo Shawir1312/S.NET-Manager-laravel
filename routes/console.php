@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\GenieAcsSetting;
+use App\Models\RedundantLog;
 use App\Models\Router;
 use App\Services\Ai\AiNews;
 use App\Services\GenieACS\Exceptions\GenieACSException;
@@ -96,6 +97,9 @@ Artisan::command('snet:sync {--full : Kirim & ambil semua data dari awal (pertam
 
     return 0;
 })->purpose('Sinkron dua arah dengan server utama (dijalankan di server cadangan)');
+
+// Log berhasil bertambah hampir tiap menit; yang gagal & konflik tetap disimpan.
+Schedule::call(fn () => RedundantLog::where('status', 'success')->where('created_at', '<', now()->subDays(30))->delete())->daily()->name('snet.sync-log-cleanup');
 
 Artisan::command('snet:sync-cek', function (Redundancy $redundancy) {
     if (! $redundancy->enabled() || $redundancy->role() !== 'cadangan') {

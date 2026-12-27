@@ -31,8 +31,10 @@ class SyncWebhookController extends Controller
     {
         [$node, $data] = $this->open($request);
         $result = $this->sync->import($data);
-        if ($result['errors']) {
-            $this->redundancy->log('failed', "Terima dari {$node->node_name}: ".count($result['errors']).' baris gagal', implode("\n", array_slice($result['errors'], 0, 50)));
+        $failed = count($result['errors']);
+        if ($failed || $result['applied'] || $result['deleted']) {
+            $this->redundancy->log($failed ? 'failed' : 'success', "Terima dari {$node->node_name}: diterapkan {$result['applied']}, dihapus {$result['deleted']}".($failed ? ", {$failed} baris gagal" : ''),
+                implode("\n", array_slice($result['errors'], 0, 50)));
         }
 
         return $this->reply($node, $result);

@@ -655,6 +655,12 @@ class TwoWaySyncTest extends TestCase
         $this->assertTrue($node->fresh()->isOnline());
         $this->assertFalse($other->fresh()->isOnline());
 
+        // Data yang diterima dari cabang tercatat di log VPS; kiriman yang tidak mengubah apa pun tidak.
+        $session = ['radacct' => [['acctuniqueid' => 'u9', 'acctsessionid' => 's9', 'username' => 'x', 'acctstarttime' => now()->toDateTimeString()]]];
+        $this->postAsBranch('push', $session, $node->secret, $node->node_code)->assertOk();
+        $this->postAsBranch('push', $session, $node->secret, $node->node_code)->assertOk();
+        $this->assertSame(['success', 'Terima dari Cabang Pangeo: diterapkan 1, dihapus 0'], [RedundantLog::sole()->status, RedundantLog::sole()->summary]);
+
         // Kunci cabang lain, kode tak dikenal, atau cabang nonaktif → ditolak.
         $this->postAsBranch('pull', ['cursors' => []], $other->secret, $node->node_code)->assertForbidden();
         $this->postAsBranch('pull', ['cursors' => []], $node->secret, 'TIDAKADA')->assertForbidden();
