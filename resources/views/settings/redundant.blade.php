@@ -107,7 +107,7 @@
             <div class="card-body small">
                 <h6 class="fw-bold"><i class="bi bi-info-circle me-1"></i>Syarat</h6>
                 <ul class="ps-3 mb-0">
-                    <li>Semua server memakai <code>APP_KEY</code> dan zona waktu yang sama, dan jamnya sinkron (NTP). Pesan dengan selisih waktu lebih dari 5 menit ditolak.</li>
+                    <li>Semua server memakai zona waktu yang sama dan jamnya sinkron (NTP). Pesan dengan selisih waktu lebih dari 5 menit ditolak.</li>
                     <li>Server cabang diisi salinan database VPS dulu (backup → restore), lalu peran diubah ke <strong>Cabang</strong>.</li>
                     <li>Di MikroTik tiap cabang isi dua server RADIUS: VPS dulu, lalu server cabang itu. Panduan: <code>docs/REDUNDAN.md</code>.</li>
                 </ul>

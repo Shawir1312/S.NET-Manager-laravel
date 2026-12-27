@@ -2,6 +2,7 @@
 
 namespace App\Services\Sync;
 
+use App\Models\HotspotProfile;
 use App\Models\PppoeCustomer;
 use App\Models\RedundantLog;
 use App\Models\Router;
@@ -10,7 +11,9 @@ use App\Models\Voucher;
 use App\Services\Hotspot\VoucherService;
 use App\Services\Radius\FreeRadiusService;
 use App\Services\Radius\RadiusSync;
+use App\Services\Settings\SnetSettings;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -30,19 +33,20 @@ class SyncService
      * Urutan = induk sebelum anak. refs: kolom → tabel induk. local: kolom khusus server ini (tidak dikirim).
      * natural: kunci alami untuk mengadopsi baris yang sudah ada tapi belum punya UUID yang sama.
      * insert_only: dikirim, tapi tidak menimpa baris yang sudah ada di penerima.
+     * encrypted: terenkripsi dengan APP_KEY server ini, jadi isinya dikirim terpisah (_plain) dan dienkripsi ulang oleh penerima.
      *
-     * @var array<string, array{refs?: array<string, string>, local?: list<string>, natural?: list<string>, insert_only?: list<string>}>
+     * @var array<string, array{refs?: array<string, string>, local?: list<string>, natural?: list<string>, insert_only?: list<string>, encrypted?: list<string>}>
      */
     public const TABLES = [
         'users' => ['local' => ['remember_token', 'last_login_at', 'last_login_ip', 'router_access'], 'natural' => ['email']],
         'routers' => ['local' => ['nas_id', 'genie_acs_setting_id', 'pppoe_template_id', 'hotspot_template_id', 'is_online', 'last_checked_at', 'last_error', 'last_seen'], 'natural' => ['ip_address'],
             // Koneksi router (IP lewat WireGuard / LAN, login API, secret RADIUS) bisa beda per server: hanya dipakai saat router belum ada.
-            'insert_only' => ['ip_address', 'nas_ip', 'api_user', 'api_password', 'api_port', 'radius_secret']],
+            'insert_only' => ['ip_address', 'nas_ip', 'api_user', 'api_password', 'api_port', 'radius_secret'], 'encrypted' => ['api_password']],
         'profiles' => ['refs' => ['router_id' => 'routers'], 'natural' => ['name', 'router_id']],
         'splitters' => ['refs' => ['router_id' => 'routers']],
         'odcs' => ['refs' => ['router_id' => 'routers', 'splitter_id' => 'splitters', 'parent_odc_id' => 'odcs']],
         'odps' => ['refs' => ['router_id' => 'routers', 'odc_id' => 'odcs', 'splitter_id' => 'splitters']],
-        'pppoe_customers' => ['refs' => ['router_id' => 'routers', 'odp_id' => 'odps', 'created_by' => 'users'], 'natural' => ['router_id', 'pppoe_username']],
+        'pppoe_customers' => ['refs' => ['router_id' => 'routers', 'odp_id' => 'odps', 'created_by' => 'users'], 'natural' => ['router_id', 'pppoe_username'], 'encrypted' => ['ont_wifi_pass']],
         'vouchers' => ['refs' => ['profile_id' => 'profiles', 'router_id' => 'routers', 'generated_by' => 'users'], 'local' => ['synced_to_master'], 'natural' => ['username']],
         'sales_log' => ['refs' => ['voucher_id' => 'vouchers', 'profile_id' => 'profiles', 'router_id' => 'routers', 'sold_by' => 'users'], 'local' => ['synced_to_master'], 'natural' => ['voucher_id']],
         'pppoe_payments' => ['refs' => ['customer_id' => 'pppoe_customers', 'created_by' => 'users'], 'natural' => ['midtrans_order_id']],
@@ -120,7 +124,8 @@ class SyncService
             ->when($skipReceived, fn ($q) => $q->whereRaw(self::changedHere('updated_at')))->orderByRaw($changed)->get()
             ->reject(fn ($s) => Str::startsWith($s->setting_key, self::LOCAL_SETTING_PREFIXES))->values();
         if ($settings->isNotEmpty()) {
-            $out['settings'] = $settings->map(fn ($s) => collect((array) $s)->except('_changed')->all())->all();
+            $out['settings'] = $settings->map(fn ($s) => collect((array) $s)->except('_changed')->all()
+                + (in_array($s->setting_key, SnetSettings::SECRET_KEYS, true) ? ['plain' => self::decrypt($s->setting_value)] : []))->all();
             $out['cursors']['_settings'] = (string) $settings->max('_changed');
             $out['count'] += $settings->count();
         }
@@ -187,12 +192,25 @@ class SyncService
             foreach ($cfg['refs'] ?? [] as $col => $parent) {
                 $data[$col] = $data[$col] ? ($this->uuidOf[$parent][$data[$col]] ?? null) : null;
             }
+            if (isset($cfg['encrypted'])) {
+                $data['_plain'] = array_filter(array_map(self::decrypt(...), collect((array) $row)->only($cfg['encrypted'])->all()), fn ($v) => $v !== null);
+            }
             if ($table === 'pppoe_customers') {
                 $data['_pppoe_password'] = $passwords[$row->pppoe_username] ?? null;
             }
 
             return $data;
         })->values()->all();
+    }
+
+    /**
+     * Versi semua baris satu tabel, untuk membandingkan isi dua server.
+     *
+     * @return array<string, string|null> sync_uuid → updated_at
+     */
+    public function versions(string $table): array
+    {
+        return isset(self::TABLES[$table]) ? DB::table($table)->whereNotNull('sync_uuid')->pluck('updated_at', 'sync_uuid')->all() : [];
     }
 
     // ------------------------------------------------------------------ impor
@@ -238,7 +256,13 @@ class SyncService
         }
         foreach ($payload['settings'] ?? [] as $s) {
             $local = DB::table('pppoe_settings')->where('setting_key', $s['setting_key'])->first();
-            if (! Str::startsWith($s['setting_key'], self::LOCAL_SETTING_PREFIXES) && (! $local || $this->newer($s['updated_at'], $local->updated_at))) {
+            $plain = $s['plain'] ?? null;
+            $unreadable = $plain !== null && $local && filled($local->setting_value) && self::decrypt($local->setting_value) === null
+                && ! $this->newer($local->updated_at, $s['updated_at']);
+            if ($plain !== null) {
+                $s['setting_value'] = Crypt::encryptString($plain);
+            }
+            if (! Str::startsWith($s['setting_key'], self::LOCAL_SETTING_PREFIXES) && (! $local || $unreadable || $this->newer($s['updated_at'], $local->updated_at))) {
                 DB::table('pppoe_settings')->updateOrInsert(['setting_key' => $s['setting_key']], ['setting_value' => $s['setting_value'], 'updated_at' => $s['updated_at'], 'synced_at' => now()]);
                 $result['applied']++;
             }
@@ -268,7 +292,14 @@ class SyncService
             }
         }
 
+        $secrets = array_map(Crypt::encryptString(...), array_intersect_key($row['_plain'] ?? [], array_flip($cfg['encrypted'] ?? [])));
+        $data = $secrets + $data;
+
         $local = DB::table($table)->where('sync_uuid', $uuid)->first() ?? $this->adoptByNaturalKey($table, $cfg, $data, $uuid);
+        // Terlanjur diterima dalam enkripsi server lain: pulihkan, walau versinya sama.
+        if ($local && $unreadable = array_filter($secrets, fn ($col) => filled($local->$col) && self::decrypt($local->$col) === null, ARRAY_FILTER_USE_KEY)) {
+            DB::table($table)->where('id', $local->id)->update($unreadable);
+        }
         if ($local && ! $this->newer($data['updated_at'] ?? null, $local->updated_at ?? null)) {
             $this->repairRefs($table, $cfg, $local, $data);
 
@@ -339,6 +370,13 @@ class SyncService
         if ($table === 'routers') {
             if (Router::where('sync_uuid', $uuid)->first()?->syncNas()) {
                 $this->radiusClientsChanged = true;
+            }
+        }
+        if ($table === 'profiles' && $before) {
+            $profile = HotspotProfile::where('sync_uuid', $uuid)->first();
+            $limits = ['rate_up', 'rate_down', 'duration_value', 'duration_unit', 'quota_mb'];
+            if (collect($limits)->contains(fn (string $col) => (string) $profile->$col !== (string) $before->$col)) {
+                app(VoucherService::class)->syncProfileToUnused($profile);
             }
         }
         if ($table === 'vouchers') {
@@ -417,6 +455,12 @@ class SyncService
                 }
             }
         }
+    }
+
+    /** null = kosong, atau dienkripsi dengan APP_KEY lain. */
+    private static function decrypt(?string $value): ?string
+    {
+        return blank($value) ? null : rescue(fn () => Crypt::decryptString($value), report: false);
     }
 
     private function newer(mixed $a, mixed $b): bool

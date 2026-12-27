@@ -38,6 +38,14 @@ class SyncWebhookController extends Controller
         return $this->reply($node, $result);
     }
 
+    /** Cabang membandingkan isi satu tabel dengan pusat (snet:sync-cek). */
+    public function versions(Request $request): Response
+    {
+        [$node, $data] = $this->open($request);
+
+        return $this->reply($node, ['versions' => $this->sync->versions((string) ($data['table'] ?? ''))]);
+    }
+
     /** Cabang mengecek pusat online. */
     public function ping(Request $request): Response
     {

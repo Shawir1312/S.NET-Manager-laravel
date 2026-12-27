@@ -227,6 +227,28 @@ class Redundancy
     }
 
     /**
+     * Bandingkan isi tiap tabel dengan VPS, tanpa mengubah apa pun. Baris yang berubah beberapa menit terakhir mungkin
+     * masih dalam perjalanan, jadi tidak dihitung.
+     *
+     * @return array<string, array{here: int, there: int, missing_here: int, missing_there: int, different: int}>
+     */
+    public function compare(): array
+    {
+        $settled = now()->subMinutes(self::PEER_DOWN_MINUTES)->toDateTimeString();
+        $result = [];
+        foreach (array_keys(SyncService::TABLES) as $table) {
+            $there = $this->call('versions', ['table' => $table])['versions'];
+            $here = $this->sync->versions($table);
+            $old = fn (array $rows): int => count(array_filter($rows, fn (?string $at) => $at === null || $at < $settled));
+            $result[$table] = ['here' => count($here), 'there' => count($there),
+                'missing_here' => $old(array_diff_key($there, $here)), 'missing_there' => $old(array_diff_key($here, $there)),
+                'different' => $old(array_filter(array_intersect_key($here, $there), fn (?string $at, string $uuid) => $at !== $there[$uuid] && ($there[$uuid] ?? '') < $settled, ARRAY_FILTER_USE_BOTH))];
+        }
+
+        return $result;
+    }
+
+    /**
      * Posisi awal putaran. Dimundurkan sedikit (lihat OVERLAP_SECONDS) hanya bila datanya masih baru saat posisi disimpan.
      * Data lama tidak mungkin tersusul transaksi yang telat, dan ribuan baris yang masuk sekaligus punya waktu yang sama:
      * mundur berarti mengirim ulang semuanya tiap putaran, dan pada koneksi yang sering putus tidak pernah selesai.

@@ -141,7 +141,8 @@ class CustomerService
         });
 
         DB::transaction(function () use ($customer, $password, $oldUsername) {
-            $customer->save();
+            // Password hanya ada di RADIUS: tanpa ini baris pelanggan tidak berubah dan server pasangan tidak menerima password barunya.
+            $password !== null && $customer->isClean() ? $customer->touch() : $customer->save();
             $this->radius->syncCustomer($customer, $password, $oldUsername);
         });
         $this->audit->log('pppoe.customer_updated', $customer, ['username' => $customer->pppoe_username]);

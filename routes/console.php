@@ -97,6 +97,20 @@ Artisan::command('snet:sync {--full : Kirim & ambil semua data dari awal (pertam
     return 0;
 })->purpose('Sinkron dua arah dengan server utama (dijalankan di server cadangan)');
 
+Artisan::command('snet:sync-cek', function (Redundancy $redundancy) {
+    if (! $redundancy->enabled() || $redundancy->role() !== 'cadangan') {
+        $this->line('Jalankan di server cabang (cadangan).');
+
+        return 0;
+    }
+    $rows = $redundancy->compare();
+    $this->table(['Tabel', 'Cabang', 'VPS', 'Kurang di cabang', 'Kurang di VPS', 'Beda isi'], collect($rows)->map(fn (array $r, string $table) => [$table, ...array_values($r)])->all());
+    $problems = collect($rows)->sum(fn (array $r) => $r['missing_here'] + $r['missing_there'] + $r['different']);
+    $problems === 0 ? $this->info('Database cabang sama dengan VPS.') : $this->warn("{$problems} baris belum sama.");
+
+    return $problems === 0 ? 0 : 1;
+})->purpose('Bandingkan isi database cabang dengan VPS (hanya membaca)');
+
 Schedule::command('snet:sync')->everyMinute()->withoutOverlapping(15)->when(fn () => app(Redundancy::class)->enabled() && app(Redundancy::class)->role() === 'cadangan');
 
 Artisan::command('snet:vouchers-expire', function (VoucherService $vouchers) {

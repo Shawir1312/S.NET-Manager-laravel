@@ -14,20 +14,24 @@ use App\Models\SalesLog;
 use App\Models\User;
 use App\Models\Voucher;
 use App\Services\Hotspot\VoucherService;
+use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Pppoe\CustomerService;
 use App\Services\Radius\FreeRadiusService;
 use App\Services\Radius\RadiusSync;
 use App\Services\Settings\SnetSettings;
 use App\Services\Sync\Redundancy;
 use App\Services\Sync\SyncService;
+use Illuminate\Encryption\Encrypter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\FakeMikrotik;
 use Tests\TestCase;
 
 /**
@@ -235,6 +239,64 @@ class TwoWaySyncTest extends TestCase
         $this->assertDatabaseCount('nas', 0);
     }
 
+    /** Tiap server punya APP_KEY sendiri: isi terenkripsi harus dienkripsi ulang, dan yang terlanjur tidak terbaca dipulihkan. */
+    public function test_encrypted_values_are_readable_on_a_server_with_another_app_key(): void
+    {
+        $a = $this->seedServerA();
+        $a['customer']->update(['ont_wifi_pass' => 'wifi-budi']);
+        $a['router']->update(['api_password' => 'api-rahasia']);
+        app(SnetSettings::class)->put('pppoe', ['midtrans_server_key' => 'kunci-midtrans']);
+        $payload = $this->sync()->export([]);
+        $old = $payload;
+        unset($old['tables']['pppoe_customers'][0]['_plain'], $old['tables']['routers'][0]['_plain']);
+        $old['settings'] = array_map(fn ($s) => collect($s)->except('plain')->all(), $old['settings']);
+
+        foreach ([[$payload], [$old, $payload]] as $received) {
+            $this->becomeEmptyServer();
+            Crypt::swap(new Encrypter(random_bytes(32), 'aes-256-cbc'));
+            app()->forgetInstance(SnetSettings::class);
+            foreach ($received as $p) {
+                $this->assertSame([], $this->sync()->import($p)['errors']);
+            }
+
+            $this->assertSame('wifi-budi', PppoeCustomer::sole()->ont_wifi_pass);
+            $this->assertSame('api-rahasia', Router::sole()->api_password);
+            $this->assertSame('kunci-midtrans', app(SnetSettings::class)->secret('pppoe', 'midtrans_server_key'));
+        }
+
+        $this->travel(1)->minutes();
+        app(SnetSettings::class)->put('pppoe', ['midtrans_server_key' => '']);
+        $this->sync()->import($payload);
+        $this->assertNull(app(SnetSettings::class)->secret('pppoe', 'midtrans_server_key'), 'kunci yang sengaja dikosongkan tidak diisi lagi');
+    }
+
+    public function test_changing_only_the_pppoe_password_is_sent_to_the_other_server(): void
+    {
+        $a = $this->seedServerA();
+        $this->app->instance(MikrotikConnector::class, new FakeMikrotik);
+        $save = fn (array $more) => app(CustomerService::class)->update($a['customer']->refresh(), $a['customer']->only(['router_id', 'pppoe_username', 'full_name', 'phone', 'address',
+            'profile', 'monthly_price', 'is_free', 'due_day', 'status', 'ont_sn', 'ont_vlan', 'ont_wifi_ssid']) + $more, $a['tech']);
+        $save([]);
+        $cursors = $this->sync()->export([])['cursors'];
+        $this->travel(5)->minutes();
+
+        $save(['pppoe_password' => 'passwordBaru']);
+
+        $this->assertSame('passwordBaru', $this->sync()->export($cursors)['tables']['pppoe_customers'][0]['_pppoe_password'] ?? null);
+    }
+
+    public function test_new_profile_speed_reaches_unused_vouchers_on_the_other_server(): void
+    {
+        $a = $this->seedServerA();
+        $payload = $this->sync()->export([]);
+        $this->travel(1)->minutes();
+        $payload['tables'] = ['profiles' => [['rate_up' => '3M', 'rate_down' => '7M', 'updated_at' => now()->toDateTimeString()] + $payload['tables']['profiles'][0]]];
+
+        $this->sync()->import($payload);
+
+        $this->assertDatabaseHas('radreply', ['username' => $a['voucher']->username, 'attribute' => 'Mikrotik-Rate-Limit', 'value' => '3M/7M']);
+    }
+
     public function test_router_connection_settings_stay_per_server(): void
     {
         $a = $this->seedServerA();
@@ -311,6 +373,64 @@ class TwoWaySyncTest extends TestCase
         $this->assertSame([$sale->id, $other->id, $sameDay->id], SalesLog::orderBy('id')->pluck('id')->all());
         $this->assertSame(0, DB::table('sync_tombstones')->count(), 'VPS tidak ikut terhapus');
         $this->assertCount(1, Storage::disk('local')->files());
+    }
+
+    public function test_branch_compares_its_rows_with_the_vps_without_changing_anything(): void
+    {
+        $a = $this->seedServerA();
+        $this->configureBranch();
+        $this->travel(1)->hours();
+        $baru = $a['customer']->replicate(['sync_uuid', 'portal_username'])->fill(['pppoe_username' => 'baru@snet']);
+        $baru->save(); // belum sempat terkirim, bukan selisih
+        $vps = $this->sync()->versions('pppoe_customers');
+        unset($vps[$baru->sync_uuid]);
+        $reply = fn (array $customers) => Http::response(Redundancy::seal(['versions' => $customers], self::KEY));
+        $server = $vps;
+        Http::fake(function (Request $r) use (&$server, $reply) {
+            $table = Redundancy::open($r->body(), self::KEY)['table'];
+
+            return $reply($table === 'pppoe_customers' ? $server : $this->sync()->versions($table));
+        });
+
+        $this->artisan('snet:sync-cek')->expectsOutputToContain('Database cabang sama dengan VPS.')->assertSuccessful();
+
+        $uuid = $a['customer']->sync_uuid;
+        $server = ['hanya-di-vps' => '2026-01-01 00:00:00', $uuid => '2026-01-01 00:00:00'];
+        $this->assertSame(['here' => 2, 'there' => 2, 'missing_here' => 1, 'missing_there' => 0, 'different' => 1], app(Redundancy::class)->compare()['pppoe_customers']);
+        $server = [];
+        $this->assertSame(1, app(Redundancy::class)->compare()['pppoe_customers']['missing_there']);
+        $this->artisan('snet:sync-cek')->assertFailed();
+    }
+
+    public function test_vps_gives_row_versions_only_to_a_known_branch(): void
+    {
+        $a = $this->seedServerA();
+        app(SnetSettings::class)->put('redundant', ['sync_enabled' => '1', 'sync_role' => 'utama']);
+        $node = RedundantNode::register('Cabang Pangeo');
+        $ask = fn (string $table) => Redundancy::open($this->postAsBranch('versions', ['table' => $table], $node->secret, $node->node_code)->assertOk()->getContent(), $node->secret)['versions'];
+
+        $this->assertSame([$a['voucher']->sync_uuid], array_keys($ask('vouchers')));
+        $this->assertSame([], $ask('wa_config'), 'tabel lain tidak dibuka');
+        $this->postAsBranch('versions', ['table' => 'vouchers'], str_repeat('x', 40), $node->node_code)->assertForbidden();
+    }
+
+    public function test_migration_resends_only_what_may_be_unreadable(): void
+    {
+        $a = $this->seedServerA();
+        $migration = fn () => (require database_path('migrations/2026_12_28_090000_resend_encrypted_values.php'))->up();
+        $settings = app(SnetSettings::class);
+        $settings->put('redundant', ['sync_enabled' => '1', 'sync_role' => 'utama']);
+        $cursors = $this->sync()->export([])['cursors'];
+        $this->travel(1)->minutes();
+        $migration();
+        $this->assertSame(['routers', 'pppoe_customers'], array_keys($this->sync()->export($cursors)['tables']));
+
+        $this->configureBranch();
+        $settings->put('redundant', ['sync_pull_cursors' => json_encode($cursors)]);
+        $migration();
+        $left = json_decode($settings->get('redundant', 'sync_pull_cursors'), true);
+        $this->assertSame([], array_intersect(['routers', 'pppoe_customers', '_settings'], array_keys($left)));
+        $this->assertArrayHasKey('vouchers', $left);
     }
 
     /** Kasus nyata: 5.676 penjualan di cabang tidak tersambung ke profilnya, laporan menampilkan tiap profil dua kali. */
