@@ -11,23 +11,28 @@ class RouterHealth
 {
     public function __construct(private readonly MikrotikConnector $mikrotik) {}
 
-    /** @return array{online: bool, users: ?int, identity: ?string, message: string} */
-    public function probe(Router $router): array
+    /**
+     * @param  bool  $record  false = hanya mencoba (isian form belum disimpan), status router tidak diubah
+     * @return array{online: bool, users: ?int, identity: ?string, message: string}
+     */
+    public function probe(Router $router, bool $record = true): array
     {
         try {
             [$identity, $users] = $this->mikrotik->with($router, fn (MikrotikConnection $api) => [
                 $api->comm('/system/identity/print')[0]['name'] ?? '?',
                 count($api->comm('/ppp/active/print', ['.proplist' => '.id'])) + count($api->comm('/ip/hotspot/active/print', ['.proplist' => '.id'])),
             ]);
-            $this->record($router, ['is_online' => true, 'last_checked_at' => now(), 'last_seen' => now(), 'last_error' => null]);
-
-            Cache::put(self::usersKey($router), $users, now()->addMinutes(5));
+            if ($record) {
+                $this->record($router, ['is_online' => true, 'last_checked_at' => now(), 'last_seen' => now(), 'last_error' => null]);
+                Cache::put(self::usersKey($router), $users, now()->addMinutes(5));
+            }
 
             return ['online' => true, 'users' => $users, 'identity' => $identity, 'message' => "Terhubung ke {$router->name} (identity: {$identity})."];
         } catch (MikrotikException $e) {
-            $this->record($router, ['is_online' => false, 'last_checked_at' => now(), 'last_error' => Str::limit($e->getMessage(), 250, '')]);
-
-            Cache::put(self::usersKey($router), 0, now()->addMinutes(5));
+            if ($record) {
+                $this->record($router, ['is_online' => false, 'last_checked_at' => now(), 'last_error' => Str::limit($e->getMessage(), 250, '')]);
+                Cache::put(self::usersKey($router), 0, now()->addMinutes(5));
+            }
 
             return ['online' => false, 'users' => null, 'identity' => null, 'message' => $e->getMessage()];
         }

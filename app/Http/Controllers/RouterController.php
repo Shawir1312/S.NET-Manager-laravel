@@ -93,11 +93,20 @@ class RouterController extends Controller
         return redirect()->route('routers.index')->with('status', "Router {$router->name} dihapus.");
     }
 
-    /** Uji koneksi API MikroTik (tombol Test API). */
-    public function test(Request $request, Router $router, RouterHealth $health): RedirectResponse|JsonResponse
+    /** Uji koneksi API MikroTik (tombol Test API) dengan isian form yang belum disimpan; yang kosong memakai data tersimpan. */
+    public function test(Request $request, RouterHealth $health, ?Router $router = null): RedirectResponse|JsonResponse
     {
         Gate::authorize('manage-settings');
-        $r = $health->probe($router);
+        $router ??= new Router(['name' => 'baru']);
+        $need = $router->exists ? 'nullable' : 'required';
+        $typed = $request->validate([
+            'ip_address' => [$need, 'ip'],
+            'api_user' => [$need, 'string', 'max:64'],
+            'api_password' => [$need, 'string', 'max:128'],
+            'api_port' => [$need, 'integer', 'between:1,65535'],
+        ], [], ['ip_address' => 'Router IP Address', 'api_user' => 'API Username', 'api_password' => 'API Password', 'api_port' => 'API Port']);
+        $router->fill(array_filter($typed, filled(...)));
+        $r = $health->probe($router, record: $router->exists && $router->isClean());
         if ($request->wantsJson()) {
             return response()->json(['success' => $r['online']] + $r);
         }

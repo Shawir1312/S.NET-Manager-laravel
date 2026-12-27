@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Router;
 use App\Models\User;
+use App\Services\Mikrotik\MikrotikConnection;
 use App\Services\Mikrotik\MikrotikConnector;
 use App\Services\Radius\FreeRadiusService;
 use App\Services\Sync\SyncService;
@@ -49,6 +50,39 @@ class RouterTest extends TestCase
         $freeRadius->shouldHaveReceived('restart')->times(2);
         $this->delete($url)->assertSessionHasNoErrors();
         $freeRadius->shouldHaveReceived('restart')->times(3);
+    }
+
+    /** Dulu tes koneksi memakai data tersimpan, jadi isian baru selalu tampak offline sampai disimpan. */
+    public function test_connection_test_uses_the_typed_values_without_saving_them(): void
+    {
+        $fake = new class extends FakeMikrotik
+        {
+            public array $used = [];
+
+            public function connect(Router $router): MikrotikConnection
+            {
+                $this->used = [$router->ip_address, $router->api_user, $router->api_password, $router->api_port];
+
+                return parent::connect($router);
+            }
+        };
+        $this->app->instance(MikrotikConnector::class, $fake);
+        $this->actingAs(User::factory()->admin()->create());
+        $typed = ['ip_address' => '10.0.0.9', 'api_user' => 'api', 'api_password' => 'baru', 'api_port' => 8729];
+
+        $this->get('/routers/create')->assertSee('Test Koneksi API')->assertSee(route('routers.test-new'), false);
+        $this->postJson('/routers/test', $typed)->assertJson(['online' => true]);
+        $this->assertSame(['10.0.0.9', 'api', 'baru', 8729], $fake->used);
+        $this->assertSame(0, Router::count());
+        $this->postJson('/routers/test', ['api_password' => ''] + $typed)->assertStatus(422)->assertJsonValidationErrors('api_password');
+
+        $router = Router::factory()->create(['ip_address' => '10.0.0.1', 'api_user' => 'admin', 'api_password' => 'lama', 'api_port' => 8728, 'is_online' => false]);
+        $this->postJson("/routers/{$router->id}/test", ['api_password' => ''] + $typed)->assertJson(['online' => true]);
+        $this->assertSame(['10.0.0.9', 'api', 'lama', 8729], $fake->used, 'password kosong = password tersimpan');
+        $this->assertSame(['10.0.0.1', false], [$router->fresh()->ip_address, $router->fresh()->is_online], 'tidak ada yang tersimpan');
+
+        $this->postJson("/routers/{$router->id}/test")->assertJson(['online' => true]);
+        $this->assertTrue($router->fresh()->is_online);
     }
 
     public function test_dashboard_shows_real_online_offline_not_just_the_active_setting(): void

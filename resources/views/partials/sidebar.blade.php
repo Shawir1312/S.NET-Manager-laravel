@@ -89,3 +89,15 @@
         <div>&copy; {{ date('Y') }} {{ config('snet.company') }}</div>
     </div>
 </aside>
+<script>
+// Dipasang di sini (bukan di app.js) supaya posisi menu sudah benar sebelum halaman tampil.
+(() => {
+    const menu = document.getElementById('sidebar'), key = 'snet.sidebar.scroll';
+    menu.scrollTop = Number(sessionStorage.getItem(key)) || 0;
+    const active = menu.querySelector('.nav-link.active')?.getBoundingClientRect(), box = menu.getBoundingClientRect();
+    if (active && (active.top < box.top || active.bottom > box.bottom)) {
+        menu.scrollTop += active.top - box.top - menu.clientHeight / 2;
+    }
+    window.addEventListener('pagehide', () => sessionStorage.setItem(key, menu.scrollTop));
+})();
+</script>

@@ -90,13 +90,12 @@
                 </div>
             </div>
 
-            @if ($router->exists)
-            <div class="mt-3 p-3 bg-light rounded d-flex align-items-center gap-3" data-test-url="{{ route('routers.test', $router) }}">
+            <div class="mt-3 p-3 bg-light rounded d-flex flex-wrap align-items-center gap-3" data-test-url="{{ $router->exists ? route('routers.test', $router) : route('routers.test-new') }}">
                 <button type="button" class="btn btn-outline-info btn-sm" onclick="testRouterApi(this.parentElement)"><i class="bi bi-lightning me-1"></i>Test Koneksi API</button>
                 <span class="router-status-badge text-muted" style="font-size:.82rem;"></span>
                 <span class="router-users-count text-muted" style="font-size:.73rem;"></span>
+                <div class="form-text w-100 mt-0">Memakai isian di atas, tidak perlu disimpan dulu.</div>
             </div>
-            @endif
 
             <div class="mt-4 d-flex gap-2">
                 <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>{{ $router->exists ? 'Simpan Perubahan' : 'Tambah Router' }}</button>
