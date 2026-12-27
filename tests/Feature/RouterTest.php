@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Router;
 use App\Models\User;
 use App\Services\Mikrotik\MikrotikConnector;
+use App\Services\Radius\FreeRadiusService;
 use App\Services\Sync\SyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -31,6 +32,23 @@ class RouterTest extends TestCase
         DB::table('nas')->delete();
         $this->actingAs($admin)->post('/routers/sync-radius')->assertRedirect()->assertSessionHas('status');
         $this->assertDatabaseHas('nas', ['nasname' => '0.0.0.0/0', 'secret' => 'sekret']);
+    }
+
+    /** FreeRADIUS hanya membaca daftar router saat start: tanpa restart, IP / secret baru tidak pernah dipakai. */
+    public function test_freeradius_restarts_only_when_the_radius_settings_of_a_router_change(): void
+    {
+        $freeRadius = $this->spy(FreeRadiusService::class);
+        $data = ['name' => 'R1', 'ip_address' => '10.0.0.1', 'nas_ip' => '10.66.66.2', 'api_user' => 'admin', 'api_port' => 8728, 'radius_secret' => 'sekret', 'status' => 'active'];
+        $this->actingAs(User::factory()->admin()->create())->post('/routers', ['api_password' => 'x'] + $data)->assertSessionHasNoErrors();
+        $freeRadius->shouldHaveReceived('restart')->times(1);
+        $url = '/routers/'.Router::sole()->id;
+
+        $this->put($url, ['location' => 'Lusuo'] + $data)->assertSessionHasNoErrors();
+        $freeRadius->shouldHaveReceived('restart')->times(1);
+        $this->put($url, ['nas_ip' => '192.168.9.1'] + $data)->assertSessionHasNoErrors();
+        $freeRadius->shouldHaveReceived('restart')->times(2);
+        $this->delete($url)->assertSessionHasNoErrors();
+        $freeRadius->shouldHaveReceived('restart')->times(3);
     }
 
     public function test_dashboard_shows_real_online_offline_not_just_the_active_setting(): void

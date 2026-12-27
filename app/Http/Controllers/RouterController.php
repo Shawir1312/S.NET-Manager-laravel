@@ -9,6 +9,7 @@ use App\Models\Router;
 use App\Services\Audit\AuditLogger;
 use App\Services\Hotspot\VoucherService;
 use App\Services\Mikrotik\RouterHealth;
+use App\Services\Radius\FreeRadiusService;
 use App\Services\Radius\RadiusSync;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -22,7 +23,7 @@ use Illuminate\View\View;
 /** Router MikroTik + baris `nas` FreeRADIUS-nya. */
 class RouterController extends Controller
 {
-    public function __construct(private readonly AuditLogger $audit) {}
+    public function __construct(private readonly AuditLogger $audit, private readonly FreeRadiusService $freeRadius) {}
 
     public function index(): View
     {
@@ -47,6 +48,7 @@ class RouterController extends Controller
 
             return $router;
         });
+        $this->freeRadius->restart();
         $this->audit->log('router.created', $router, ['name' => $router->name]);
 
         return redirect()->route('routers.index')->with('status', "Router {$router->name} ditambahkan.");
@@ -62,10 +64,14 @@ class RouterController extends Controller
     public function update(Request $request, Router $router): RedirectResponse
     {
         Gate::authorize('manage-settings');
-        DB::transaction(function () use ($request, $router) {
+        $nasChanged = DB::transaction(function () use ($request, $router) {
             $router->update($this->validated($request, $router));
-            $router->syncNas();
+
+            return $router->syncNas();
         });
+        if ($nasChanged) {
+            $this->freeRadius->restart();
+        }
         $this->audit->log('router.updated', $router, ['name' => $router->name]);
 
         return redirect()->route('routers.index')->with('status', "Router {$router->name} diperbarui.");
@@ -81,6 +87,7 @@ class RouterController extends Controller
             DB::table('nas')->where('id', $router->nas_id)->delete();
             $router->delete();
         });
+        $this->freeRadius->restart();
         $this->audit->log('router.deleted', null, ['name' => $router->name]);
 
         return redirect()->route('routers.index')->with('status', "Router {$router->name} dihapus.");
@@ -118,7 +125,9 @@ class RouterController extends Controller
     public function syncRadius(RadiusSync $radius, VoucherService $vouchers): RedirectResponse
     {
         Gate::authorize('manage-settings');
-        Router::all()->each(fn (Router $r) => $r->syncNas());
+        if (Router::all()->filter(fn (Router $r) => $r->syncNas())->isNotEmpty()) {
+            $this->freeRadius->restart();
+        }
         $customers = 0;
         PppoeCustomer::query()->each(function (PppoeCustomer $c) use ($radius, &$customers) {
             $radius->syncCustomer($c);

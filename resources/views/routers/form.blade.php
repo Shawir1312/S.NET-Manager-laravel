@@ -34,7 +34,7 @@
                 <div class="col-md-6">
                     <label class="form-label">RADIUS NAS IP <span class="text-muted">(Optional)</span></label>
                     <input type="text" class="form-control" name="nas_ip" value="{{ old('nas_ip', $router->nas_ip ?: '0.0.0.0/0') }}" placeholder="0.0.0.0/0">
-                    <div class="form-text">IP yang dideteksi FreeRADIUS (Biarkan 0.0.0.0/0 untuk VPN/NAT)</div>
+                    <div class="form-text">IP asal permintaan RADIUS yang terlihat di server ini. Di server lokal biasanya IP LAN router, mis. 192.168.9.1. Lewat VPN/NAT boleh 0.0.0.0/0.</div>
                 </div>
                 <div class="col-md-12">
                     <label class="form-label">RADIUS Shared Secret <span class="text-danger">*</span></label>
@@ -42,7 +42,7 @@
                         <input type="password" class="form-control" name="radius_secret" id="radius_secret" required value="{{ old('radius_secret', $router->radius_secret) }}" placeholder="Shared secret antara router dan FreeRADIUS">
                         <button type="button" class="btn btn-outline-secondary" onclick="const f = document.getElementById('radius_secret'); f.type = f.type === 'password' ? 'text' : 'password';"><i class="bi bi-eye"></i></button>
                     </div>
-                    <div class="form-text">Harus sama dengan secret di konfigurasi clients.conf FreeRADIUS</div>
+                    <div class="form-text">Harus sama dengan secret di menu RADIUS MikroTik untuk server ini</div>
                 </div>
 
                 <div class="col-12"><hr class="my-1"><small class="text-muted fw-600">Koneksi RouterOS API (untuk test koneksi & provisioning)</small></div>
