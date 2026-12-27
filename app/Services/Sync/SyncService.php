@@ -436,6 +436,16 @@ class SyncService
         if ($local && ! $this->newer($changed($s), $changed((array) $local)) && ($local->acctsessiontime ?? 0) >= ($s['acctsessiontime'] ?? 0)) {
             return false;
         }
+        // Server ini mencatat sesi yang sama dengan ID lain: perbarui baris itu, jangan menyisipkan salinannya tiap putaran.
+        if (! $local && $twin = app(SessionMerger::class)->twinOf($s)) {
+            if (! $this->newer($changed($s), $changed((array) $twin))) {
+                return false;
+            }
+            DB::table('radacct')->where('radacctid', $twin->radacctid)
+                ->update(['synced_at' => now()] + collect($s)->except(['acctuniqueid', 'nasipaddress', 'acctstarttime'])->all());
+
+            return true;
+        }
         DB::table('radacct')->updateOrInsert(['acctuniqueid' => $s['acctuniqueid']], ['synced_at' => now()] + $s);
 
         return true;

@@ -540,6 +540,9 @@ class TwoWaySyncTest extends TestCase
         $this->sync()->import(['radacct' => [$branch]]);
         $this->assertSame(['vps', '10.66.66.2', 4200], [$only()->acctuniqueid, $only()->nasipaddress, (int) $only()->acctsessiontime]);
         $this->assertNotNull($only()->synced_at, 'diteruskan ke cabang lain');
+        $id = $only()->radacctid;
+        $this->assertSame(0, $this->sync()->import(['radacct' => [$branch]])['applied'], 'kiriman ulang yang sama tidak diterapkan (log tidak penuh)');
+        $this->assertSame($id, $only()->radacctid);
         app(VoucherService::class)->expire();
         $this->assertSame('active', $voucher->fresh()->status);
 

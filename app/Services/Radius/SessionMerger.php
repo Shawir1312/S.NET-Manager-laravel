@@ -30,6 +30,21 @@ class SessionMerger
         return $doubles->sum(fn (object $d) => DB::transaction(fn () => $this->mergeSession($d->username, $d->acctsessionid), 3));
     }
 
+    /**
+     * Baris sesi yang sama yang dicatat server ini dengan acctuniqueid lain.
+     *
+     * @param  array<string, mixed>  $session
+     */
+    public function twinOf(array $session): ?object
+    {
+        if (blank($session['acctsessionid'] ?? null)) {
+            return null;
+        }
+
+        return DB::table('radacct')->where('acctsessionid', $session['acctsessionid'])->where('username', $session['username'] ?? '')
+            ->orderBy('radacctid')->get()->first(fn (object $r) => $this->isSame($r, (object) ($session + ['callingstationid' => '', 'acctstarttime' => null])));
+    }
+
     private function mergeSession(string $username, string $sessionId): int
     {
         // Baris milik FreeRADIUS server ini (belum pernah diterima dari server lain) dipertahankan, karena baris itu yang terus diperbarui.
