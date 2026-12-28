@@ -6,6 +6,7 @@ use App\Http\Controllers\MonitoringController;
 use App\Models\HotspotProfile;
 use App\Models\Penagihan;
 use App\Models\Router;
+use App\Models\SalesLog;
 use App\Models\User;
 use App\Models\Voucher;
 use App\Services\Hotspot\ResellerBilling;
@@ -203,7 +204,7 @@ class HotspotVoucherTest extends TestCase
         $this->actingAs($this->operator)->getJson('/monitoring/active?format=json&type=pppoe')->assertJsonPath('count', 1);
     }
 
-    public function test_sales_report_and_rebuild(): void
+    public function test_sales_report_can_start_from_zero_without_deleting_anything(): void
     {
         $this->actingAs($this->operator)->post('/vouchers', ['profile_id' => $this->profile->id, 'qty' => 1, 'user_mode' => 'vc', 'char_length' => 6, 'char_type' => 'num']);
         $v = Voucher::first();
@@ -211,13 +212,17 @@ class HotspotVoucherTest extends TestCase
         $this->artisan('snet:vouchers-expire')->assertSuccessful();
 
         $this->actingAs($this->operator)->get('/reports/sales')->assertOk()->assertSee($v->username)->assertSee('1JAM');
-        DB::table('sales_log')->insert(['voucher_username' => 'DUPLIKAT', 'profile_name' => '1JAM', 'price' => 3000, 'sold_at' => now()]);
+        SalesLog::create(['voucher_username' => 'LAMA', 'profile_name' => '1JAM', 'price' => 7000, 'sold_at' => now()->subDays(40)]);
 
         $admin = User::factory()->admin()->create();
-        $this->actingAs($this->operator)->post('/reports/sales/rebuild')->assertForbidden();
-        $this->actingAs($admin)->post('/reports/sales/rebuild')->assertRedirect();
-        $this->assertSame(1, DB::table('sales_log')->count());
-        $this->assertDatabaseHas('sales_log', ['voucher_id' => $v->id, 'price' => 3000]);
+        $this->actingAs($this->operator)->post('/reports/sales/mulai-nol', ['mulai' => now()->toDateString()])->assertForbidden();
+        $this->actingAs($admin)->post('/reports/sales/mulai-nol', ['mulai' => now()->addDay()->toDateString()])->assertSessionHasErrors('mulai');
+        $this->actingAs($admin)->post('/reports/sales/mulai-nol', ['mulai' => now()->toDateString()])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame([2, 1], [SalesLog::count(), Voucher::count()], 'penjualan dan voucher tidak dihapus');
+        $this->actingAs($admin)->get('/reports/sales')->assertOk()->assertViewHas('summary', fn ($x) => (int) $x['cnt'] === 0);
+        $this->actingAs($admin)->get('/dashboard')->assertViewHas('monthSales', fn ($x) => (int) $x->cnt === 0);
+        $this->actingAs($admin)->get('/reports/sales?from='.now()->subDays(60)->toDateString())->assertViewHas('summary', fn ($x) => (int) $x['cnt'] === 2);
     }
 
     public function test_usage_report_clamps_duration_and_deletes_user_sessions(): void
@@ -236,27 +241,27 @@ class HotspotVoucherTest extends TestCase
         $this->assertSame(['ani'], DB::table('radacct')->pluck('username')->all());
     }
 
-    public function test_penagihan_flow_with_resellers_baseline_and_delete(): void
+    public function test_penagihan_page_records_and_deletes(): void
     {
         $router = Router::create(['name' => 'Cabang A', 'ip_address' => '10.0.0.1', 'api_user' => 'a', 'api_password' => 'b', 'api_port' => 8728, 'radius_secret' => 's', 'status' => 'active']);
         $this->profile->update(['reseller_percent' => 20, 'router_id' => $router->id]);
         $this->actingAs($this->operator)->post('/vouchers', ['profile_id' => $this->profile->id, 'qty' => 2, 'user_mode' => 'vc', 'char_length' => 6, 'char_type' => 'num']);
         $this->sell(Voucher::all());
 
-        $this->actingAs($this->operator)->getJson("/reports/penagihan/resellers?router_id={$router->id}")->assertOk()
-            ->assertJsonPath('0.vcr_baru', 2)->assertJsonPath('0.last_billed_date', 'Belum Pernah');
-        $this->actingAs($this->operator)->post('/reports/penagihan', ['router_id' => $router->id, 'profile_id' => $this->profile->id, 'total_pendapatan' => 3000])->assertRedirect();
+        $this->actingAs($this->operator)->get('/reports/penagihan')->assertOk()->assertSee('Belum pernah ditagih')->assertViewHas('bills', fn ($b) => $b->sole()['target'] === 4800.0);
+        $bill = ['router_id' => $router->id, 'profile_id' => $this->profile->id, 'tampil_target' => 4800, 'tampil_voucher' => 2];
+        $this->actingAs(User::factory()->teknisi()->create())->post('/reports/penagihan', $bill + ['uang_diterima' => 2400])->assertRedirect()->assertSessionHasNoErrors();
+        // Klik dua kali / sudah ditagih orang lain: ditolak, bukan dicatat sebagai kelebihan.
+        $this->actingAs($this->operator)->post('/reports/penagihan', $bill + ['uang_diterima' => 2400])->assertSessionHasErrors('uang_diterima');
         $p = Penagihan::firstOrFail();
         $this->assertSame('tekor', $p->status_kecocokan);
-        $this->actingAs($this->operator)->get('/reports/penagihan')->assertOk()->assertSee('Tekor 1 Voucher')->assertSee('Cabang A');
+        $this->actingAs($this->operator)->get('/reports/penagihan')->assertOk()->assertSee('Kurang Rp 2.400')->assertSee('Cabang A');
         $this->actingAs($this->operator)->get('/reports/penagihan/export')->assertOk();
 
         $this->actingAs(User::factory()->teknisi()->create())->delete("/reports/penagihan/{$p->id}")->assertForbidden();
-        $this->actingAs($this->operator)->delete("/reports/penagihan/{$p->id}")->assertRedirect();
-
-        $admin = User::factory()->admin()->create();
-        $this->actingAs($admin)->post('/reports/penagihan/baseline')->assertRedirect();
-        $this->actingAs($admin)->getJson("/reports/penagihan/resellers?router_id={$router->id}")->assertJsonPath('0.voucher_aktual', 0);
+        $this->actingAs(User::factory()->admin()->create())->delete("/reports/penagihan/{$p->id}")->assertRedirect();
+        $s = app(ResellerBilling::class)->summary($router, $this->profile);
+        $this->assertSame([4800.0, 0.0], [$s['target'], $s['tekor']], 'penagihan salah input dihapus: tagihan kembali seperti semula');
     }
 
     /** Pembeli login pertama kali (RADIUS) → voucher aktif & tercatat di penjualan, seperti di lapangan. */
@@ -284,11 +289,11 @@ class HotspotVoucherTest extends TestCase
 
         $this->assertSame([$this->operator->id], DB::table('sales_log')->distinct()->pluck('sold_by')->all(), 'penjualan tercatat atas nama pembuat voucher');
         $summary = app(ResellerBilling::class)->summary($router, $this->profile);
-        $this->assertSame([2, 6000.0, 1], [$summary['new_vouchers'], $summary['new_value'], $summary['stock']]);
+        $this->assertSame([2, 6000.0, 4800.0, 1], [$summary['vouchers'], $summary['gross'], $summary['target'], $summary['stock']]);
 
         // Penjualan yang dihapus admin dari laporan juga hilang dari target penagihan (satu sumber data).
         DB::table('sales_log')->limit(1)->delete();
-        $this->assertSame(1, app(ResellerBilling::class)->summary($router, $this->profile)['new_vouchers']);
+        $this->assertSame(1, app(ResellerBilling::class)->summary($router, $this->profile)['vouchers']);
     }
 
     public function test_operator_must_report_previous_voucher_money_before_generating_more(): void
@@ -299,18 +304,18 @@ class HotspotVoucherTest extends TestCase
         $this->sell(Voucher::all());
 
         $this->actingAs($this->operator)->getJson("/vouchers/billing-summary?profile_id={$this->profile->id}&router_id={$router->id}")
-            ->assertOk()->assertJson(['is_reseller' => true, 'required' => true, 'sold' => 2, 'sold_value' => 6000, 'target' => 2, 'stock' => 0]);
+            ->assertOk()->assertJson(['is_reseller' => true, 'required' => true, 'vouchers' => 2, 'gross' => 6000, 'target' => 4800, 'stock' => 0]);
 
-        $gen($this->operator)->assertSessionHasErrors('total_pendapatan');
+        $gen($this->operator)->assertSessionHasErrors('uang_diterima');
         $this->assertSame(2, Voucher::count(), 'voucher baru tidak dibuat sebelum uang dilaporkan');
 
-        $gen($this->operator, ['total_pendapatan' => 3000, 'catatan_tagih' => 'warung bu ani'])->assertRedirect()->assertSessionHas('status', fn ($m) => str_contains($m, 'tekor'));
+        $gen($this->operator, ['uang_diterima' => 2400, 'tampil_target' => 4800, 'tampil_voucher' => 2, 'catatan_tagih' => 'warung bu ani'])->assertRedirect()->assertSessionHas('status', fn ($m) => str_contains($m, 'tekor'));
         $this->assertSame(4, Voucher::count());
-        $this->assertDatabaseHas('penagihan', ['router_id' => $router->id, 'profile_id' => $this->profile->id, 'total_pendapatan' => 3000, 'status_kecocokan' => 'tekor', 'catatan' => 'warung bu ani', 'ditagih_oleh' => $this->operator->id]);
+        $this->assertDatabaseHas('penagihan', ['router_id' => $router->id, 'profile_id' => $this->profile->id, 'total_pendapatan' => 3000, 'pendapatan_bersih' => 2400, 'status_kecocokan' => 'tekor', 'catatan' => 'warung bu ani', 'ditagih_oleh' => $this->operator->id]);
 
-        // Kekurangan 1 voucher dibawa ke penagihan berikutnya; admin tidak diwajibkan mengisi.
+        // Kekurangan jadi tekor terpisah: tagihan kembali 0 dan tidak menghalangi generate berikutnya.
         $admin = User::factory()->admin()->create();
-        $this->actingAs($admin)->getJson("/vouchers/billing-summary?profile_id={$this->profile->id}&router_id={$router->id}")->assertJson(['required' => false, 'carry' => 1, 'target' => 1, 'stock' => 2]);
+        $this->actingAs($admin)->getJson("/vouchers/billing-summary?profile_id={$this->profile->id}&router_id={$router->id}")->assertJson(['required' => false, 'tekor' => 2400, 'target' => 0, 'stock' => 2]);
         $gen($admin)->assertRedirect()->assertSessionHasNoErrors();
     }
 
@@ -331,8 +336,8 @@ class HotspotVoucherTest extends TestCase
         $this->assertStringContainsString('Belum pernah dipakai', $check[2]['error']);
         $this->assertStringContainsString('tidak ditemukan', $check[3]['error']);
 
-        // 3 laku, 1 rusak disetujui, 1 klaim ditolak → target 2 voucher (Rp 6.000) → bayar 6.000 = sesuai.
-        $this->actingAs($this->operator)->post('/reports/penagihan', ['router_id' => $router->id, 'profile_id' => $this->profile->id, 'total_pendapatan' => 6000,
+        // 3 laku, 1 rusak disetujui, 1 klaim ditolak → target 2 voucher (bersih Rp 4.800) → bayar 4.800 = sesuai.
+        $this->actingAs($this->operator)->post('/reports/penagihan', ['router_id' => $router->id, 'profile_id' => $this->profile->id, 'uang_diterima' => 4800, 'tampil_target' => 7200, 'tampil_voucher' => 3,
             'rusak_setuju' => [$broken->username], 'rusak_tolak' => [$used->username]])->assertRedirect()->assertSessionHasNoErrors();
         $p = Penagihan::latest('id')->first();
         $this->assertSame(['sesuai', 2, 1], [$p->status_kecocokan, $p->voucher_aktual, $p->voucher_rusak]);
@@ -357,15 +362,75 @@ class HotspotVoucherTest extends TestCase
         }
         $this->sell(Voucher::all());
         $billing = app(ResellerBilling::class);
-        $billing->record($router, $this->profile, 0, $this->operator); // lupa ditagih → tekor 2
+        $billing->record($router, $this->profile, 0, $this->operator); // lupa ditagih → tekor
 
         $this->actingAs($this->operator)->post('/reports/penagihan/tutup-buku', ['router_id' => $router->id, 'profile_id' => $this->profile->id, 'alasan' => 'sudah lunas dicek owner'])->assertForbidden();
         $admin = User::factory()->admin()->create();
         $this->actingAs($admin)->post('/reports/penagihan/tutup-buku', ['router_id' => $router->id, 'profile_id' => $this->profile->id, 'alasan' => 'sudah lunas dicek owner'])->assertRedirect()->assertSessionHasNoErrors();
 
-        $this->assertSame(0, $billing->summary($router, $this->profile)['actual'], 'tunggakan reseller ini mulai dari 0');
-        $this->assertSame(2, $billing->summary($router, $other)['actual'], 'reseller lain tidak ikut di-nol-kan');
+        $s = $billing->summary($router, $this->profile);
+        $this->assertSame([0.0, 0.0], [$s['target'], $s['tekor']], 'tagihan & tekor reseller ini mulai dari 0');
+        $this->assertSame(5400.0, $billing->summary($router, $other)['target'], 'reseller lain tidak ikut di-nol-kan');
         $this->assertDatabaseHas('penagihan', ['profile_id' => $this->profile->id, 'catatan' => 'TUTUP BUKU: sudah lunas dicek owner']);
         $this->assertSame(2, Penagihan::count(), 'penagihan lama tetap tersimpan (tidak dihapus)');
+    }
+
+    public function test_weekly_billing_returns_to_zero_and_keeps_debt_apart_while_monthly_income_stays(): void
+    {
+        $this->travelTo('2027-01-04 10:00:00');
+        $router = $this->resellerOnAllBranches();
+        $billing = app(ResellerBilling::class);
+        $sales = fn (int $n, string $at) => collect(range(1, $n))->each(fn ($i) => SalesLog::create(['voucher_username' => "{$at}-{$i}", 'profile_id' => $this->profile->id,
+            'profile_name' => '1JAM', 'router_id' => $router->id, 'price' => 3000, 'sold_at' => $at]));
+        $state = fn () => array_values(collect($billing->summary($router, $this->profile))->only(['vouchers', 'target', 'tekor'])->all());
+
+        $sales(100, '2027-01-03 08:00:00');
+        $this->assertSame([100, 240000.0, 0.0], $state());
+        $billing->record($router, $this->profile, 192000, $this->operator);
+        $this->assertSame([0, 0.0, 48000.0], $state());
+
+        // Laku sebelum jam penagihan tetapi baru tersinkron dari server lain setelahnya: tetap tertagih.
+        $sales(1, '2027-01-04 09:59:00');
+        $this->travelTo('2027-01-11 10:00:00');
+        $sales(49, '2027-01-08 08:00:00');
+        $this->assertSame([50, 120000.0, 48000.0], $state());
+
+        // Hanya mencicil tekor: tagihan berjalan tidak berubah. Tidak bisa melebihi tekor.
+        $bill = ['router_id' => $router->id, 'profile_id' => $this->profile->id, 'tampil_target' => 120000, 'tampil_voucher' => 50];
+        $this->actingAs($this->operator)->post('/reports/penagihan', $bill + ['bayar_tekor' => 8000])->assertSessionHasNoErrors();
+        $this->assertSame([50, 120000.0, 40000.0], $state());
+        $this->actingAs($this->operator)->post('/reports/penagihan', $bill + ['bayar_tekor' => 50000])->assertSessionHasErrors('bayar_tekor');
+
+        // Voucher yang laku setelah halaman dibuka masuk tagihan berikutnya, bukan jadi tekor.
+        $sales(1, '2027-01-11 09:59:30');
+        $this->actingAs($this->operator)->post('/reports/penagihan', $bill + ['uang_diterima' => 130000, 'bayar_tekor' => 30000])->assertSessionHasNoErrors();
+        $this->assertSame([1, 2400.0, 0.0], $state(), 'kelebihan 10.000 melunasi sisa tekor');
+
+        // Mengubah persen reseller tidak mengubah pendapatan yang sudah lewat; penagihan tidak mengurangi pendapatan sebulan.
+        $this->profile->update(['reseller_percent' => 50]);
+        $this->actingAs($this->operator)->get('/reports/sales')->assertViewHas('summary', fn ($x) => [(int) $x['cnt'], (float) $x['revenue'], (float) $x['net']] === [151, 453000.0, 362400.0]);
+        $this->actingAs($this->operator)->get('/dashboard')->assertViewHas('monthSales', fn ($x) => (float) $x->net === 362400.0);
+
+        // Mulai dari 0: tagihan dan tekor nol, riwayat tetap ada.
+        $billing->record($router, $this->profile, 0, $this->operator);
+        $this->travel(1)->minutes();
+        $this->actingAs(User::factory()->admin()->create())->post('/reports/sales/mulai-nol', ['mulai' => '2027-01-11'])->assertSessionHasNoErrors();
+        $this->assertSame([0, 0.0, 0.0], $state());
+        $this->assertSame([151, 4], [SalesLog::count(), Penagihan::count()]);
+    }
+
+    public function test_old_unpaid_vouchers_become_debt_in_rupiah_when_upgrading(): void
+    {
+        $router = $this->resellerOnAllBranches();
+        $migration = require database_path('migrations/2026_12_28_120000_add_net_billing_columns.php');
+        $migration->down();
+        DB::table('sales_log')->insert(['voucher_username' => 'LAMA', 'profile_id' => $this->profile->id, 'price' => 3000, 'sold_at' => now()->subDay()]);
+        DB::table('penagihan')->insert(['router_id' => $router->id, 'profile_id' => $this->profile->id, 'total_pendapatan' => 3000, 'estimasi_voucher' => 1, 'voucher_aktual' => 3,
+            'status_kecocokan' => 'tekor', 'ditagih_oleh' => $this->operator->id, 'tanggal' => now()->toDateString(), 'created_at' => now(), 'updated_at' => now()]);
+        $migration->up();
+
+        $s = app(ResellerBilling::class)->summary($router, $this->profile);
+        $this->assertSame([0.0, 4800.0], [$s['target'], $s['tekor']]);
+        $this->assertSame(20.0, (float) SalesLog::sole()->reseller_percent);
     }
 }

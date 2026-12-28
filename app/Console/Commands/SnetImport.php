@@ -322,6 +322,9 @@ class SnetImport extends Command
         }, fn ($r) => isset($vouchers[$r['voucher_id']]) ? 'v'.$r['voucher_id'] : $r['voucher_username'].'|'.$r['sold_at'],
             // Voucher yang di v2 sudah dinyatakan rusak: penjualannya memang dihapus, jangan dimunculkan lagi.
             skip: fn ($r) => ($vouchers[$this->ref('vouchers', $r['voucher_id'])] ?? null) === 'rusak');
+        foreach (DB::table('profiles')->get(['id', 'reseller_percent']) as $profile) {
+            DB::table('sales_log')->where('profile_id', $profile->id)->whereNull('reseller_percent')->update(['reseller_percent' => $profile->reseller_percent]);
+        }
         // Sisa impor versi lama: tanpa updated_at penjualan tidak pernah terkirim ke server cabang.
         DB::table('sales_log')->whereNull('updated_at')->update(['created_at' => DB::raw('sold_at'), 'updated_at' => DB::raw('sold_at')]);
     }

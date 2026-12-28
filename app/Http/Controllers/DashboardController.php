@@ -10,6 +10,7 @@ use App\Models\SalesLog;
 use App\Models\Voucher;
 use App\Models\WgPortForward;
 use App\Models\WgRouter;
+use App\Services\Hotspot\ResellerBilling;
 use App\Services\Mikrotik\RouterHealth;
 use App\Services\WireGuard\WireGuardService;
 use Carbon\CarbonImmutable;
@@ -19,7 +20,7 @@ use Illuminate\View\View;
 /** Dashboard S.NET: ringkasan Hotspot, Broadband PPPoE, WireGuard (+ ONT dari GenieACS). */
 class DashboardController extends Controller
 {
-    public function __invoke(WireGuardService $wireguard): View
+    public function __invoke(WireGuardService $wireguard, ResellerBilling $billing): View
     {
         $today = CarbonImmutable::today();
         $month = $today->startOfMonth();
@@ -32,7 +33,10 @@ class DashboardController extends Controller
         $activeByRouter = $routers->mapWithKeys(fn (Router $r) => [$r->id => RouterHealth::activeUsers($r)
             ?? (int) $activeByNas->only([$r->ip_address, explode('/', (string) $r->nas_ip)[0]])->sum()]);
 
-        $sales = fn ($from) => SalesLog::where('sold_at', '>=', $from)->selectRaw('count(*) as cnt, coalesce(sum(price), 0) as total')->first();
+        $start = $billing->startedAt();
+        $since = fn ($from) => SalesLog::where('sold_at', '>=', $from)->when($start, fn ($q) => $q->where('sold_at', '>', $start));
+        $net = 'coalesce(sum('.SalesLog::NET.'), 0)';
+        $sales = fn ($from) => $since($from)->selectRaw("count(*) as cnt, coalesce(sum(price), 0) as gross, {$net} as net")->first();
         $peerStatus = $wireguard->peerStatus();
         $wgKeys = WgRouter::pluck('public_key');
 
@@ -43,15 +47,16 @@ class DashboardController extends Controller
             'vouchers' => Voucher::selectRaw('status, count(*) as total')->groupBy('status')->pluck('total', 'status'),
             'todaySales' => $sales($today),
             'monthSales' => $sales($month),
+            'salesStart' => $start,
             'routerSales' => $routers->map(fn (Router $r) => [
                 'name' => $r->name,
-                'today' => (float) SalesLog::where('router_id', $r->id)->where('sold_at', '>=', $today)->sum('price'),
-                'month' => (float) SalesLog::where('router_id', $r->id)->where('sold_at', '>=', $month)->sum('price'),
+                'today' => (float) $since($today)->where('router_id', $r->id)->selectRaw("{$net} as net")->value('net'),
+                'month' => (float) $since($month)->where('router_id', $r->id)->selectRaw("{$net} as net")->value('net'),
             ]),
             'recentBatches' => Voucher::whereNotNull('batch_id')->where('status', '!=', 'deleted')
                 ->selectRaw("batch_id, max(created_at) as created_at, max(profile_id) as profile_id, max(router_id) as router_id, count(*) as qty, sum(case when status = 'unused' then 1 else 0 end) as sisa")
                 ->groupBy('batch_id')->orderByDesc('created_at')->limit(8)->with(['profile:id,name', 'router:id,name'])->get(),
-            'chart' => SalesLog::where('sold_at', '>=', $today->subDays(6))->selectRaw('date(sold_at) as day, count(*) as cnt, coalesce(sum(price), 0) as revenue')->groupBy('day')->orderBy('day')->get(),
+            'chart' => $since($today->subDays(6))->selectRaw("date(sold_at) as day, count(*) as cnt, {$net} as revenue")->groupBy('day')->orderBy('day')->get(),
             'pppoe' => PppoeCustomer::selectRaw("count(*) as total, sum(case when status = 'active' then 1 else 0 end) as active, sum(case when status = 'isolated' then 1 else 0 end) as isolated")->first(),
             'pppoePaidMonth' => (float) PppoePayment::where('period_month', $today->month)->where('period_year', $today->year)->where('midtrans_status', 'paid')->sum('amount'),
             'wgTotal' => $wgKeys->count(),

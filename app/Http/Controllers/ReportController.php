@@ -6,13 +6,12 @@ use App\Models\HotspotProfile;
 use App\Models\Penagihan;
 use App\Models\Router;
 use App\Models\SalesLog;
-use App\Models\Voucher;
 use App\Services\Hotspot\ResellerBilling;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
@@ -30,24 +29,38 @@ class ReportController extends Controller
         return [$from, $to];
     }
 
-    public function sales(Request $request): View
+    /** Periode penjualan: awal bulan ini, atau sejak "mulai dari 0" bila lebih baru. @return array{0: CarbonImmutable, 1: CarbonImmutable} */
+    private function salesRange(Request $request, ?CarbonImmutable $start): array
+    {
+        [$from, $to] = $this->range($request);
+        // Tanggal yang lebih lama tetap bisa dipilih untuk melihat data lama.
+        if ($start && ($start->isSameDay($from) || (! $request->query('from') && $start->gt($from)))) {
+            $from = $start->addSecond(); // sama dengan dashboard & tagihan: sesudah waktu mulai
+        }
+
+        return [$from, $to];
+    }
+
+    public function sales(Request $request, ResellerBilling $billing): View
     {
         Gate::authorize('operate');
-        [$from, $to] = $this->range($request);
+        $start = $billing->startedAt();
+        [$from, $to] = $this->salesRange($request, $start);
         $base = SalesLog::from('sales_log as sl')->whereBetween('sl.sold_at', [$from, $to])
             ->when($request->integer('router_id'), fn ($q, $id) => $q->where('sl.router_id', $id))
             ->when($request->integer('profile_id'), fn ($q, $id) => $q->where('sl.profile_id', $id));
+        $sums = 'count(*) as cnt, coalesce(sum(price), 0) as revenue, coalesce(sum('.SalesLog::NET.'), 0) as net';
 
         return view('reports.sales', [
-            'filter_from' => $from->toDateString(), 'filter_to' => $to->toDateString(),
+            'filter_from' => $from->toDateString(), 'filter_to' => $to->toDateString(), 'sales_start' => $start,
             'filter_router' => $request->integer('router_id'), 'filter_profile' => $request->integer('profile_id'),
             'all_routers' => Router::orderBy('name')->get(['id', 'name'])->toArray(),
             'profiles' => HotspotProfile::orderBy('name')->get(['id', 'name'])->toArray(),
-            'summary' => ['cnt' => (clone $base)->count(), 'total' => (float) (clone $base)->sum('sl.price')],
-            'by_day' => (clone $base)->selectRaw('date(sl.sold_at) as day, count(*) as cnt, sum(sl.price) as revenue')->groupByRaw('date(sl.sold_at)')->orderBy('day')->get()->toArray(),
+            'summary' => (clone $base)->selectRaw($sums)->first()->toArray(),
+            'by_day' => (clone $base)->selectRaw("date(sl.sold_at) as day, {$sums}")->groupByRaw('date(sl.sold_at)')->orderBy('day')->get()->toArray(),
             'by_profile' => (clone $base)->leftJoin('routers as r', 'r.id', '=', 'sl.router_id')
-                ->selectRaw('max(sl.profile_id) as profile_id, sl.profile_name, sl.router_id, r.name as router_name, count(*) as cnt, coalesce(sum(sl.price), 0) as revenue')
-                ->groupBy('sl.router_id', 'sl.profile_name', 'r.name')->orderBy('r.name')->orderByDesc('revenue')->get()->toArray(),
+                ->selectRaw("max(sl.profile_id) as profile_id, sl.profile_name, sl.router_id, r.name as router_name, {$sums}")
+                ->groupBy('sl.router_id', 'sl.profile_name', 'r.name')->orderBy('r.name')->orderByDesc('net')->get()->toArray(),
             'details' => (clone $base)->leftJoin('routers as r', 'r.id', '=', 'sl.router_id')->leftJoin('users as u', 'u.id', '=', 'sl.sold_by')
                 ->select('sl.*', 'r.name as router_name', 'u.name as sold_by_name')->orderByDesc('sl.sold_at')->limit(500)->get()
                 ->map(fn ($r) => $r->getAttributes())->all(),
@@ -62,40 +75,30 @@ class ReportController extends Controller
         return back()->with('status', 'Data penjualan dihapus.');
     }
 
-    /** Kosongkan sales_log & penagihan lalu bangun ulang 1 penjualan per voucher yang benar-benar terpakai. */
-    public function salesRebuild(): RedirectResponse
+    /** Pendapatan & tagihan reseller dihitung dari 0 sejak tanggal ini. Tidak ada data yang dihapus. */
+    public function startFromZero(Request $request, ResellerBilling $billing): RedirectResponse
     {
         Gate::authorize('manage-settings');
-        $n = DB::transaction(function () {
-            // Hapus per baris agar penghapusan tercatat & ikut tersinkron ke server pasangan.
-            SalesLog::query()->lazyById()->each->delete();
-            Penagihan::query()->lazyById()->each->delete();
-            $n = 0;
-            Voucher::with('profile')->whereIn('status', ['active', 'expired'])->whereNotNull('used_at')
-                ->whereHas('profile', fn ($q) => $q->where('include_in_sales', true))
-                ->each(function (Voucher $v) use (&$n) {
-                    SalesLog::create(['voucher_id' => $v->id, 'voucher_username' => $v->username, 'profile_id' => $v->profile_id, 'profile_name' => $v->profile->name,
-                        'router_id' => $v->router_id, 'sold_by' => $v->generated_by, 'price' => $v->profile->price, 'sold_at' => $v->used_at]);
-                    $n++;
-                });
+        $d = $request->validate(['mulai' => ['required', 'date_format:Y-m-d', 'before_or_equal:today']], [], ['mulai' => 'tanggal mulai']);
+        $at = CarbonImmutable::createFromFormat('!Y-m-d', $d['mulai']);
+        $at = $at->isToday() ? CarbonImmutable::now() : $at;
+        $billing->startFromZero($at);
 
-            return $n;
-        });
-
-        return back()->with('status', "Pendapatan dihitung ulang: {$n} transaksi voucher.");
+        return back()->with('status', 'Pendapatan dan tagihan reseller dihitung dari 0 sejak '.$at->format('d/m/Y H:i').'. Data lama tetap tersimpan.');
     }
 
-    public function salesExport(Request $request): StreamedResponse
+    public function salesExport(Request $request, ResellerBilling $billing): StreamedResponse
     {
         Gate::authorize('operate');
-        [$from, $to] = $this->range($request);
+        [$from, $to] = $this->salesRange($request, $billing->startedAt());
         $rows = SalesLog::whereBetween('sold_at', [$from, $to])->when($request->integer('router_id'), fn ($q, $id) => $q->where('router_id', $id))->orderBy('sold_at')->cursor();
 
         return response()->streamDownload(function () use ($rows) {
             $out = fopen('php://output', 'w');
-            fputcsv($out, ['Waktu', 'Voucher', 'Profil', 'Router ID', 'Harga']);
+            fputcsv($out, ['Waktu', 'Voucher', 'Profil', 'Router ID', 'Harga', 'Bagian Reseller', 'Bersih']);
             foreach ($rows as $r) {
-                fputcsv($out, [$r->sold_at?->format('Y-m-d H:i'), $r->voucher_username, $r->profile_name, $r->router_id, $r->price]);
+                $share = round($r->price * $r->reseller_percent / 100, 2);
+                fputcsv($out, [$r->sold_at?->format('Y-m-d H:i'), $r->voucher_username, $r->profile_name, $r->router_id, $r->price, $share, $r->price - $share]);
             }
             fclose($out);
         }, 'penjualan-'.$from->format('Ymd').'-'.$to->format('Ymd').'.csv', ['Content-Type' => 'text/csv']);
@@ -232,63 +235,56 @@ class ReportController extends Controller
     }
 
     /** Laporan penagihan reseller (port pages/reports/penagihan.php). */
-    public function penagihan(Request $request): View
+    public function penagihan(Request $request, ResellerBilling $billing): View
     {
         Gate::authorize('operate');
         $routers = Router::orderBy('name')->get(['id', 'name']);
         $history = $this->penagihanHistory($request)->get()->map(fn ($h) => $h->getAttributes())->all();
-        $perRouter = $routers->mapWithKeys(fn ($r) => [$r->name => ['kotor' => 0, 'bersih' => 0, 'transaksi' => 0]])->all();
+        $bills = $this->bills($routers, $request->integer('router_id'), $billing);
+        $perRouter = [];
+        foreach ($routers as $r) {
+            $perRouter[$r->name] = ['uang' => 0, 'transaksi' => 0, 'tagihan' => $bills->where('router_id', $r->id)->sum('target'), 'tekor' => $bills->where('router_id', $r->id)->sum('tekor')];
+        }
         foreach ($history as $h) {
-            $name = $h['router_name'] ?: 'Tanpa Router';
-            $perRouter[$name] ??= ['kotor' => 0, 'bersih' => 0, 'transaksi' => 0];
-            $perRouter[$name]['kotor'] += (float) $h['total_pendapatan'];
-            $perRouter[$name]['bersih'] += (float) $h['pendapatan_bersih'];
-            $perRouter[$name]['transaksi']++;
+            $perRouter[$h['router_name']]['uang'] += $h['pendapatan_bersih'] + $h['bayar_tekor'];
+            $perRouter[$h['router_name']]['transaksi']++;
         }
 
         return view('reports.penagihan', [
-            'admin' => ['id' => $request->user()->id], 'all_routers' => $routers->toArray(), 'history' => $history,
+            'admin' => ['id' => $request->user()->id], 'all_routers' => $routers->toArray(), 'history' => $history, 'bills' => $bills,
             'filter_start' => $request->query('start_date', now()->startOfMonth()->toDateString()), 'filter_end' => $request->query('end_date', now()->toDateString()),
-            'router_filter' => $request->integer('router_id'), 'total_transaksi' => count($history), 'totals_per_router' => $perRouter,
-            'total_kotor' => array_sum(array_column($history, 'total_pendapatan')), 'total_bersih' => array_sum(array_column($history, 'pendapatan_bersih')),
+            'router_filter' => $request->integer('router_id'), 'totals_per_router' => $perRouter,
+            'total_uang' => array_sum(array_column($perRouter, 'uang')), 'total_transaksi' => count($history),
         ]);
     }
 
-    /** Daftar profil reseller per cabang + ringkasan tagihan (port process/get_resellers.php). */
-    public function penagihanResellers(Request $request, ResellerBilling $billing): JsonResponse
+    /** Hari sejak penagihan terakhir yang dianggap terlambat. */
+    private const BILL_OVERDUE_DAYS = 14;
+
+    /** Daftar reseller per cabang: yang masih punya tagihan/tekor dan paling lama belum ditagih di atas. */
+    private function bills(Collection $routers, int $routerId, ResellerBilling $billing): Collection
     {
-        Gate::authorize('operate');
-        $router = Router::findOrFail($request->integer('router_id'));
-
-        return response()->json(HotspotProfile::with('router:id,name')->where('is_active', true)->where('reseller_percent', '>', 0)
-            ->where(fn ($q) => $q->where('router_id', $router->id)->orWhereNull('router_id'))->orderBy('name')->get()
-            ->map(function (HotspotProfile $p) use ($router, $billing) {
-                $s = $billing->summary($router, $p);
-
-                return ['id' => $p->id, 'name' => $p->name, 'reseller_percent' => (float) $p->reseller_percent, 'price' => (float) $p->price,
-                    'router_id' => $p->router_id, 'router_name' => $p->router?->name,
-                    'last_billed_date' => $s['last']?->created_at?->format('d/m/Y H:i') ?? 'Belum Pernah', 'last_status' => $s['last']?->status_kecocokan,
-                    'vcr_baru' => $s['new_vouchers'], 'sisa_sebelumnya' => $s['carry'], 'voucher_aktual' => $s['actual'], 'stok' => $s['stock'],
-                    'tekor_count' => Penagihan::where('router_id', $router->id)->where('profile_id', $p->id)->where('status_kecocokan', 'tekor')->count()];
-            }));
-    }
-
-    /** Titik awal baru: catat penagihan Rp 0 untuk semua reseller agar voucher lama dianggap lunas. */
-    public function penagihanBaseline(Request $request): RedirectResponse
-    {
-        Gate::authorize('manage-settings');
-        $active = Router::where('status', 'active')->pluck('id');
-        $n = 0;
-        foreach (HotspotProfile::where('is_active', true)->where('reseller_percent', '>', 0)->get() as $p) {
-            foreach ($p->router_id ? [$p->router_id] : $active as $routerId) {
-                Penagihan::create(['router_id' => $routerId, 'profile_id' => $p->id, 'total_pendapatan' => 0, 'bagian_reseller' => 0, 'pendapatan_bersih' => 0,
-                    'estimasi_voucher' => 0, 'voucher_aktual' => 0, 'status_kecocokan' => 'sesuai', 'catatan' => 'Titik Awal Baru (Reset Baseline Saldo 0)',
-                    'ditagih_oleh' => $request->user()->id, 'tanggal' => now()->toDateString()]);
-                $n++;
+        $rows = collect();
+        foreach (HotspotProfile::where('is_active', true)->where('reseller_percent', '>', 0)->orderBy('name')->get() as $p) {
+            foreach ($routers as $r) {
+                if (($routerId && $r->id !== $routerId) || ($p->router_id && $p->router_id !== $r->id)) {
+                    continue;
+                }
+                $s = $billing->summary($r, $p);
+                $owed = $s['target'] + $s['tekor'] > 0;
+                // Profil "semua cabang" yang tidak dipakai di cabang ini tidak perlu tampil.
+                if (! $p->router_id && ! $owed && ! $s['stock'] && ! $s['last']) {
+                    continue;
+                }
+                $counted = max($s['last']?->created_at?->toImmutable(), $s['since']);
+                $rows->push(['router_id' => $r->id, 'router_name' => $r->name, 'profile_id' => $p->id, 'name' => $p->name, 'percent' => (float) $p->reseller_percent,
+                    'last' => $s['last']?->created_at?->format('d/m/Y H:i'), 'days' => $counted ? (int) $counted->diffInDays(now()) : null,
+                    'vouchers' => $s['vouchers'], 'gross' => $s['gross'], 'target' => $s['target'], 'tekor' => $s['tekor'], 'stock' => $s['stock'], 'owed' => $owed,
+                    'overdue' => $owed && (! $counted || $counted->diffInDays(now()) > self::BILL_OVERDUE_DAYS)]);
             }
         }
 
-        return back()->with('status', "Titik awal baru disetel untuk {$n} kombinasi reseller/cabang. Target tagihan dimulai dari 0 voucher.");
+        return $rows->sortBy([['owed', 'desc'], fn ($a, $b) => ($b['days'] ?? PHP_INT_MAX) <=> ($a['days'] ?? PHP_INT_MAX), ['name', 'asc']])->values();
     }
 
     /** Hapus penagihan: hanya milik sendiri & dibuat hari ini (admin boleh semua). */
@@ -309,10 +305,10 @@ class ReportController extends Controller
 
         return response()->streamDownload(function () use ($rows) {
             $out = fopen('php://output', 'w');
-            fputcsv($out, ['Waktu', 'Cabang', 'Reseller', 'Total Pendapatan', 'Bagian Reseller', 'Pendapatan Bersih', 'Estimasi Voucher', 'Voucher Aktual', 'Status', 'Catatan', 'Ditagih Oleh']);
+            fputcsv($out, ['Waktu', 'Cabang', 'Reseller', 'Total Kotor', 'Bagian Reseller', 'Uang Diterima (Bersih)', 'Harus Disetor', 'Bayar Tekor', 'Perubahan Tekor', 'Voucher Laku', 'Status', 'Catatan', 'Ditagih Oleh']);
             foreach ($rows as $r) {
                 fputcsv($out, [$r->created_at, $r->router_name, $r->profile_name, $r->total_pendapatan, $r->bagian_reseller, $r->pendapatan_bersih,
-                    $r->estimasi_voucher, $r->voucher_aktual, $r->status_kecocokan, $r->catatan, $r->admin_name]);
+                    $r->target_bersih, $r->bayar_tekor, $r->tekor_perubahan, $r->voucher_aktual, $r->status_kecocokan, $r->catatan, $r->admin_name]);
             }
             fclose($out);
         }, 'penagihan-'.now()->format('Ymd').'.csv', ['Content-Type' => 'text/csv']);
@@ -323,17 +319,22 @@ class ReportController extends Controller
         Gate::authorize('operate');
         $d = $request->validate([
             'router_id' => ['required', 'exists:routers,id'], 'profile_id' => ['required', 'exists:profiles,id'],
-            'total_pendapatan' => ['required', 'numeric', 'min:0'], 'catatan' => ['nullable', 'string', 'max:500'],
+            'uang_diterima' => ['nullable', 'integer', 'min:0', 'required_without:bayar_tekor'], 'bayar_tekor' => ['nullable', 'integer', 'min:0'],
+            'tampil_target' => ['required', 'integer', 'min:0'], 'tampil_voucher' => ['required', 'integer', 'min:0'], 'catatan' => ['nullable', 'string', 'max:500'],
             'rusak_setuju' => ['array', 'max:200'], 'rusak_setuju.*' => ['string', 'max:64'],
             'rusak_tolak' => ['array', 'max:200'], 'rusak_tolak.*' => ['string', 'max:64'],
-        ]);
-        $p = $billing->record(Router::findOrFail($d['router_id']), HotspotProfile::findOrFail($d['profile_id']), (float) $d['total_pendapatan'], $request->user(), $d['catatan'] ?? '',
-            $request->boolean('ignore_previous'), $d['rusak_setuju'] ?? [], $d['rusak_tolak'] ?? []);
+        ], ['uang_diterima.required_without' => 'Isi uang yang diterima (0 bila tidak ada).']);
+        $profile = HotspotProfile::findOrFail($d['profile_id']);
+        // Uang tagihan kosong = hanya membayar tekor lama, tagihan berjalan tidak disentuh.
+        $billed = isset($d['uang_diterima']);
+        $p = $billing->record(Router::findOrFail($d['router_id']), $profile, (float) ($d['uang_diterima'] ?? 0), $request->user(), $d['catatan'] ?? '', (float) ($d['bayar_tekor'] ?? 0),
+            ['target' => $billed ? (float) $d['tampil_target'] : 0.0, 'vouchers' => $billed ? (int) $d['tampil_voucher'] : 0],
+            $billed ? $d['rusak_setuju'] ?? [] : [], $billed ? $d['rusak_tolak'] ?? [] : []);
 
-        return back()->with('status', "Penagihan dicatat: {$p->status_kecocokan} (estimasi {$p->estimasi_voucher}, aktual {$p->voucher_aktual} voucher".($p->voucher_rusak ? ", {$p->voucher_rusak} rusak dikeluarkan" : '').').');
+        return back()->with('status', "Penagihan {$profile->name} dicatat: ".ResellerBilling::describe($p).'.');
     }
 
-    /** Tutup buku satu reseller (admin): tunggakan lama dianggap selesai, tagihan dimulai dari 0. */
+    /** Tutup buku satu reseller (admin): tekor lama dianggap selesai, tagihan dimulai dari 0. */
     public function penagihanClose(Request $request, ResellerBilling $billing): RedirectResponse
     {
         Gate::authorize('manage-settings');
@@ -344,6 +345,6 @@ class ReportController extends Controller
         $profile = HotspotProfile::findOrFail($d['profile_id']);
         $billing->closeBook(Router::findOrFail($d['router_id']), $profile, $request->user(), $d['alasan']);
 
-        return back()->with('status', "Tutup buku {$profile->name}: tagihan dimulai dari 0 lagi.");
+        return back()->with('status', "Tutup buku {$profile->name}: tagihan dan tekor dimulai dari 0 lagi.");
     }
 }

@@ -24,7 +24,8 @@
             <div class="card-body">
                 <form method="POST" action="{{ route('vouchers.store') }}" id="genForm" autocomplete="off">
                     @csrf
-                    <input type="hidden" name="total_pendapatan" id="hid_total" value="{{ old('total_pendapatan') }}">
+                    <input type="hidden" name="uang_diterima" id="hid_uang">
+                    <input type="hidden" name="tampil_target" id="hid_target"><input type="hidden" name="tampil_voucher" id="hid_voucher">
                     <input type="hidden" name="catatan_tagih" id="hid_catatan" value="{{ old('catatan_tagih') }}">
 
                     <div class="row g-3">
@@ -184,13 +185,14 @@
                 <div class="mb-2"><strong id="bm_reseller"></strong> · <span id="bm_router"></span><div class="text-muted small">Ditagih terakhir: <span id="bm_last"></span></div></div>
                 <table class="table table-sm mb-3">
                     <tr><th>Voucher laku sejak ditagih terakhir</th><td class="text-end" id="bm_sold"></td></tr>
-                    <tr><th>Tunggakan (+) / lebih (−) sebelumnya</th><td class="text-end" id="bm_carry"></td></tr>
-                    <tr class="table-primary"><th>Yang harus ditagih</th><td class="text-end fw-bold" id="bm_target"></td></tr>
+                    <tr><th>Bagian reseller (<span id="bm_percent"></span>%)</th><td class="text-end" id="bm_share"></td></tr>
+                    <tr class="table-primary"><th>Harus disetor</th><td class="text-end fw-bold" id="bm_target"></td></tr>
+                    <tr><th>Tekor lama <span class="text-muted fw-normal">(terpisah)</span></th><td class="text-end text-danger" id="bm_tekor"></td></tr>
                     <tr><th>Sisa stok belum terjual</th><td class="text-end" id="bm_stock"></td></tr>
                 </table>
                 @include('hotspot._claims', ['id' => 'gen'])
                 <div class="mb-3"></div>
-                <label class="form-label fw-semibold" for="bm_amount">Uang diterima dari reseller (total kotor, sebelum dipotong bagian reseller) <span class="text-danger" id="bm_req">*</span></label>
+                <label class="form-label fw-semibold" for="bm_amount">Uang diterima (yang dibawa pulang, bagian reseller sudah keluar) <span class="text-danger" id="bm_req">*</span></label>
                 <input type="number" class="form-control form-control-lg fw-bold" id="bm_amount" min="0" step="1" inputmode="numeric" placeholder="Contoh: 150000">
                 <div class="small mt-2" id="bm_calc"></div>
                 <input type="text" class="form-control form-control-sm mt-2" id="bm_note" maxlength="500" placeholder="Catatan (opsional)" aria-label="Catatan penagihan">
@@ -217,16 +219,16 @@ form?.addEventListener('submit', async function (e) {
     const params = new URLSearchParams({ profile_id: document.getElementById('profile_id').value, router_id: document.getElementById('filter_router_id').value });
     let s = { is_reseller: false };
     try { s = await (await fetch(@json(route('vouchers.billing-summary')) + '?' + params, { headers: { Accept: 'application/json' } })).json(); } catch (err) {}
-    if (!s.is_reseller || (!s.required && s.target <= 0 && s.stock <= 0)) { billingConfirmed = true; form.submit(); return; }
+    if (!s.is_reseller || (!s.required && s.vouchers <= 0 && s.stock <= 0)) { billingConfirmed = true; form.submit(); return; }
 
     const el = id => document.getElementById(id);
     el('bm_reseller').textContent = s.reseller; el('bm_router').textContent = s.router; el('bm_last').textContent = s.last_billed || 'Belum pernah';
-    el('bm_sold').textContent = `${s.sold} voucher = ${rupiah(s.sold_value)}`;
-    el('bm_carry').textContent = `${s.carry} voucher = ${rupiah(s.carry * s.price)}`;
+    el('bm_sold').textContent = `${s.vouchers} voucher = ${rupiah(s.gross)}`;
+    el('bm_percent').textContent = s.percent; el('bm_share').textContent = rupiah(s.gross - s.target); el('bm_tekor').textContent = rupiah(s.tekor);
     let rusak = 0;
     const showTarget = () => {
-        const t = Math.max(0, s.target - rusak);
-        el('bm_target').innerHTML = `${t} voucher = ${rupiah(s.target_value - rusak * s.price)}` + (rusak ? ` <span class="badge bg-warning text-dark">−${rusak} rusak</span>` : '');
+        const t = Math.max(0, Math.round(s.target - rusak * s.price * (1 - s.percent / 100)));
+        el('bm_target').innerHTML = rupiah(t) + (rusak ? ` <span class="badge bg-warning text-dark">−${rusak} rusak</span>` : '');
         return t;
     };
     showTarget();
@@ -236,21 +238,21 @@ form?.addEventListener('submit', async function (e) {
     el('bm_stock').textContent = `${s.stock} voucher`;
     el('bm_req').classList.toggle('d-none', !s.required);
     el('bm_skip').classList.toggle('d-none', s.required);
-    el('bm_amount').value = el('hid_total').value;
     const calc = () => {
-        const a = Number(el('bm_amount').value) || 0, est = s.price > 0 ? Math.floor(a / s.price) : 0, share = a * s.percent / 100;
-        const diff = est - Math.max(0, s.target - rusak);
-        el('bm_calc').innerHTML = `Bagian reseller (${s.percent}%): <b>${rupiah(share)}</b> · Bersih: <b class="text-success">${rupiah(a - share)}</b><br>`
-            + `Setara ${est} voucher → ` + (diff === 0 ? '<span class="badge bg-success">Sesuai</span>' : diff < 0 ? `<span class="badge bg-danger">Tekor ${-diff} voucher</span>` : `<span class="badge bg-info">Lebih ${diff} voucher</span>`);
+        if (el('bm_amount').value === '') { el('bm_calc').innerHTML = ''; return; }
+        const diff = Number(el('bm_amount').value) - showTarget();
+        el('bm_calc').innerHTML = diff === 0 ? '<span class="badge bg-success">Lunas</span>'
+            : diff < 0 ? `<span class="badge bg-danger">Kurang ${rupiah(-diff)}</span> dicatat sebagai tekor`
+            : `<span class="badge bg-info">Lebih ${rupiah(diff)}</span> ` + (s.tekor > 0 ? 'memotong tekor lama' : 'dicatat sebagai kelebihan');
     };
     el('bm_amount').oninput = calc; calc();
     const modal = bootstrap.Modal.getOrCreateInstance(el('billModal'));
     el('bm_ok').onclick = () => {
         if (el('bm_amount').value === '' && s.required) { el('bm_err').classList.remove('d-none'); return; }
-        el('hid_total').value = el('bm_amount').value; el('hid_catatan').value = el('bm_note').value;
+        el('hid_uang').value = el('bm_amount').value; el('hid_target').value = s.target; el('hid_voucher').value = s.vouchers; el('hid_catatan').value = el('bm_note').value;
         billingConfirmed = true; modal.hide(); window.showLoader?.(); form.submit();
     };
-    el('bm_skip').onclick = () => { el('hid_total').value = ''; billingConfirmed = true; modal.hide(); window.showLoader?.(); form.submit(); };
+    el('bm_skip').onclick = () => { el('hid_uang').value = ''; billingConfirmed = true; modal.hide(); window.showLoader?.(); form.submit(); };
     window.hideLoader?.();
     modal.show();
 });

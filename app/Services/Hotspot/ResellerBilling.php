@@ -9,34 +9,64 @@ use App\Models\SalesLog;
 use App\Models\User;
 use App\Models\Voucher;
 use App\Models\VoucherClaim;
+use App\Services\Settings\SnetSettings;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
- * Penagihan reseller voucher: uang setoran dibandingkan voucher yang laku sejak penagihan terakhir.
+ * Penagihan reseller voucher: uang setoran dibandingkan voucher yang laku dan belum ditagih.
  * Voucher laku diambil dari sales_log — sumber yang SAMA dengan Laporan Penjualan Hotspot, supaya
- * angka penjualan dan penagihan selalu cocok. Selisih (tekor/lebih) dibawa ke penagihan berikutnya.
+ * angka penjualan dan penagihan selalu cocok. Semua uang di sini bersih (sudah dipotong bagian reseller).
+ * Setiap penagihan membuat tagihan kembali 0; kekurangannya dicatat sebagai tekor yang terpisah.
  */
 class ResellerBilling
 {
-    /** @return array{last: ?Penagihan, new_vouchers: int, new_value: float, carry: int, actual: int, target_value: float, stock: int} */
-    public function summary(Router $router, HotspotProfile $profile, bool $ignorePrevious = false): array
+    public function __construct(private readonly SnetSettings $settings) {}
+
+    /** Pendapatan & tagihan dihitung sejak waktu ini; data sebelumnya tetap tersimpan. */
+    public function startedAt(): ?CarbonImmutable
     {
-        $last = Penagihan::where('router_id', $router->id)->where('profile_id', $profile->id)->latest('id')->first();
-        $carry = match (true) {
-            ! $last || $ignorePrevious => 0,
-            $last->status_kecocokan === 'tekor' => max(0, $last->voucher_aktual - $last->estimasi_voucher),
-            $last->status_kecocokan === 'lebih' => -max(0, $last->estimasi_voucher - $last->voucher_aktual),
-            default => 0,
-        };
+        $at = $this->settings->get('pppoe', 'pendapatan_mulai');
+
+        return $at ? CarbonImmutable::parse($at) : null;
+    }
+
+    public function startFromZero(CarbonImmutable $at): void
+    {
+        $this->settings->put('pppoe', ['pendapatan_mulai' => $at->toDateTimeString()]);
+    }
+
+    /**
+     * Tagihan = semua voucher laku dikurangi yang sudah pernah ditagih, bukan "laku setelah jam penagihan":
+     * penjualan yang terlambat tiba (sinkron dari server lain) tetap ikut tertagih.
+     *
+     * @return array{last: ?Penagihan, since: ?CarbonImmutable, vouchers: int, gross: float, target: float, tekor: float, stock: int}
+     */
+    public function summary(Router $router, HotspotProfile $profile): array
+    {
+        $rows = Penagihan::where('router_id', $router->id)->where('profile_id', $profile->id)->orderBy('created_at')->orderBy('id')->get();
+        $since = $this->startedAt();
+        $current = $since ? $rows->filter(fn (Penagihan $p) => $p->created_at?->gt($since))->values() : $rows;
+        $closed = $current->keys()->last(fn (int $i) => $current[$i]->target_bersih === null);
+        if ($closed !== null) {
+            $current = $current->slice($closed);
+            $since = $current->first()->created_at?->toImmutable() ?? $since;
+        }
+        $billed = $current->whereNotNull('target_bersih');
         $sold = SalesLog::where('profile_id', $profile->id)
             ->where(fn ($q) => $q->where('router_id', $router->id)->orWhereNull('router_id'))
-            ->when($last, fn ($q) => $q->where('sold_at', '>', $last->created_at));
-        [$new, $value] = ($ignorePrevious && ! $last) ? [0, 0.0] : [(clone $sold)->count(), (float) (clone $sold)->sum('price')];
-        $actual = max(0, $new + $carry);
+            ->when($since, fn ($q) => $q->where('sold_at', '>', $since))
+            ->selectRaw('count(*) as cnt, coalesce(sum(price), 0) as gross, coalesce(sum('.SalesLog::NET.'), 0) as net')->toBase()->first();
 
         return [
-            'last' => $last, 'new_vouchers' => $new, 'new_value' => $value, 'carry' => $carry, 'actual' => $actual,
-            'target_value' => $value + $carry * (float) $profile->price,
+            // Kunjungan yang hanya membayar tekor bukan penagihan.
+            'last' => $rows->last(fn (Penagihan $p) => $p->target_bersih === null || $p->target_bersih > 0 || $p->pendapatan_bersih > 0),
+            'since' => $since,
+            'vouchers' => max(0, (int) $sold->cnt - (int) $billed->sum('voucher_aktual')),
+            'gross' => max(0.0, round($sold->gross - $billed->sum('target_kotor'))),
+            'target' => max(0.0, round($sold->net - $billed->sum('target_bersih'))),
+            'tekor' => max(0.0, round((float) $current->sum('tekor_perubahan'))),
             // Voucher yang sudah dibuat tapi belum dipakai = stok yang masih dipegang reseller.
             'stock' => Voucher::where('profile_id', $profile->id)->where('status', 'unused')
                 ->where(fn ($q) => $q->where('router_id', $router->id)->orWhereNull('router_id'))->count(),
@@ -96,49 +126,57 @@ class ResellerBilling
     }
 
     /**
-     * Catat penagihan. Voucher rusak yang disetujui dikeluarkan dari tagihan (dan dari laporan penjualan, agar keduanya tetap sama)
-     * lalu dicabut dari RADIUS; klaim yang ditolak dicatat beserta buktinya.
+     * Catat uang yang diterima dari reseller (setelah bagian reseller). Voucher rusak yang disetujui dikeluarkan dari tagihan
+     * (dan dari laporan penjualan, agar keduanya tetap sama) lalu dicabut dari RADIUS; klaim yang ditolak dicatat beserta buktinya.
      *
+     * @param  array{target: float, vouchers: int}|null  $shown  tagihan yang dilihat petugas; voucher yang laku setelahnya masuk tagihan berikutnya
      * @param  list<string>  $approved  kode voucher rusak yang disetujui
      * @param  list<string>  $rejected  kode voucher yang klaimnya ditolak
      */
-    public function record(Router $router, HotspotProfile $profile, float $amount, User $by, string $notes = '', bool $ignorePrevious = false, array $approved = [], array $rejected = []): Penagihan
+    public function record(Router $router, HotspotProfile $profile, float $received, User $by, string $notes = '', float $tekorPaid = 0, ?array $shown = null, array $approved = [], array $rejected = []): Penagihan
     {
-        return DB::transaction(function () use ($router, $profile, $amount, $by, $notes, $ignorePrevious, $approved, $rejected) {
-            $last = Penagihan::where('router_id', $router->id)->where('profile_id', $profile->id)->latest('id')->first();
+        return DB::transaction(function () use ($router, $profile, $received, $by, $notes, $tekorPaid, $shown, $approved, $rejected) {
+            HotspotProfile::whereKey($profile->id)->lockForUpdate()->first(); // dua kiriman bersamaan diproses bergantian
+            $before = $this->summary($router, $profile);
+            $shown ??= $before;
+            if ($before['target'] < $shown['target'] || $before['vouchers'] < $shown['vouchers']) {
+                throw ValidationException::withMessages(['uang_diterima' => "Tagihan {$profile->name} sudah berubah (mungkin baru saja ditagih). Periksa lagi angkanya lalu isi ulang."]);
+            }
+            if ($tekorPaid > $before['tekor']) {
+                throw ValidationException::withMessages(['bayar_tekor' => "Tekor {$profile->name} tinggal ".format_price($before['tekor']).'.']);
+            }
+
             $claims = [];
-            $deduct = 0;
             foreach ([['disetujui', $approved], ['ditolak', $rejected]] as [$status, $codes]) {
                 foreach ($this->checkClaims($router, $profile, $codes) as $c) {
                     if ($c['error']) {
                         continue;
                     }
                     if ($status === 'disetujui') {
-                        $sale = SalesLog::where('voucher_id', $c['voucher_id']);
-                        // Penjualan di periode ini cukup dihapus; yang sudah ditagih sebelumnya dikurangkan dari tunggakan.
-                        $inWindow = (clone $sale)->when($last, fn ($q) => $q->where('sold_at', '>', $last->created_at))->exists() && ! ($ignorePrevious && ! $last);
-                        $deduct += $inWindow ? 0 : 1;
-                        $sale->get()->each->delete();
+                        SalesLog::where('voucher_id', $c['voucher_id'])->get()->each->delete();
                         app(VoucherService::class)->retire(Voucher::find($c['voucher_id']), 'rusak');
                     }
                     $claims[] = ['voucher_id' => $c['voucher_id'], 'voucher_username' => $c['kode'], 'status' => $status, 'evidence' => $c['bukti']];
                 }
             }
-
-            $price = (float) $profile->price;
-            $estimate = $price > 0 ? (int) floor($amount / $price) : 0;
-            $actual = max(0, $this->summary($router, $profile, $ignorePrevious)['actual'] - $deduct);
-            if ($ignorePrevious && $actual === 0) {
-                $actual = $estimate;
-            }
-            $share = $amount * ((float) $profile->reseller_percent / 100);
             $rusak = count(array_filter($claims, fn ($c) => $c['status'] === 'disetujui'));
 
+            $now = $rusak ? $this->summary($router, $profile) : $before;
+            $target = max(0.0, $shown['target'] - ($before['target'] - $now['target']));
+            $vouchers = max(0, $shown['vouchers'] - ($before['vouchers'] - $now['vouchers']));
+            $percent = (float) $profile->reseller_percent;
+            $ratio = $now['target'] > 0 ? $now['gross'] / $now['target'] : ($percent < 100 ? 100 / (100 - $percent) : 1);
+            $gross = round($received * $ratio);
+            $price = (float) $profile->price;
+
             $penagihan = Penagihan::create([
-                'router_id' => $router->id, 'profile_id' => $profile->id, 'total_pendapatan' => $amount,
-                'bagian_reseller' => $share, 'pendapatan_bersih' => $amount - $share,
-                'estimasi_voucher' => $estimate, 'voucher_aktual' => $actual, 'voucher_rusak' => $rusak,
-                'status_kecocokan' => $estimate === $actual ? 'sesuai' : ($estimate < $actual ? 'tekor' : 'lebih'),
+                'router_id' => $router->id, 'profile_id' => $profile->id, 'total_pendapatan' => $gross,
+                'bagian_reseller' => $gross - $received, 'pendapatan_bersih' => $received,
+                'estimasi_voucher' => $price > 0 ? (int) round($gross / $price) : 0, 'voucher_aktual' => $vouchers, 'voucher_rusak' => $rusak,
+                'target_kotor' => $target === $now['target'] ? $now['gross'] : round($target * $ratio), 'target_bersih' => $target,
+                // Kurang bayar menambah tekor; bayar tekor & kelebihan menguranginya, paling banyak sampai lunas.
+                'bayar_tekor' => $tekorPaid, 'tekor_perubahan' => max(-$before['tekor'], $target - $received - $tekorPaid),
+                'status_kecocokan' => $received < $target ? 'tekor' : ($received > $target ? 'lebih' : 'sesuai'),
                 'catatan' => $notes, 'ditagih_oleh' => $by->id, 'tanggal' => now()->toDateString(),
             ]);
             foreach ($claims as $c) {
@@ -147,6 +185,18 @@ class ResellerBilling
 
             return $penagihan;
         });
+    }
+
+    public static function describe(Penagihan $p): string
+    {
+        $parts = array_filter([
+            $p->target_bersih > 0 || $p->pendapatan_bersih > 0 ? 'uang diterima '.format_price((float) $p->pendapatan_bersih).' dari '.format_price((float) $p->target_bersih) : null,
+            $p->bayar_tekor > 0 ? 'bayar tekor '.format_price((float) $p->bayar_tekor) : null,
+            $p->tekor_perubahan > 0 ? 'tekor bertambah '.format_price((float) $p->tekor_perubahan) : null,
+            $p->voucher_rusak ? "{$p->voucher_rusak} voucher rusak dikeluarkan" : null,
+        ]);
+
+        return implode(', ', $parts) ?: 'tidak ada tagihan';
     }
 
     /** Tutup buku satu reseller: tagihan & tunggakan dimulai dari 0 lagi (riwayat lama tetap tersimpan). */

@@ -296,6 +296,10 @@ class SyncService
             }
         }
 
+        if ($table === 'sales_log') { // dikirim server yang belum diperbarui: persen reseller diambil dari profil
+            $data['reseller_percent'] ??= DB::table('profiles')->where('id', $data['profile_id'] ?? null)->value('reseller_percent');
+        }
+
         $secrets = array_map(Crypt::encryptString(...), array_intersect_key($row['_plain'] ?? [], array_flip($cfg['encrypted'] ?? [])));
         $data = $secrets + $data;
 

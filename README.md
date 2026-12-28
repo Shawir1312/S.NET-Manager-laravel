@@ -53,10 +53,10 @@ Aplikasi manajemen ISP / RT-RW Net berbasis web untuk jaringan **S.NET**: pelang
 - Penjualan tercatat saat voucher pertama kali dipakai, atas nama petugas pembuatnya.
 - **Penagihan reseller**:
   - Saat operator/teknisi generate voucher baru, muncul pop-up penghasilan voucher sebelumnya dan uangnya wajib diisi.
-  - Selisih **sesuai / tekor / lebih** dibawa ke penagihan berikutnya.
+  - Ditagih kapan saja: petugas mengisi uang yang dibawa pulang, tagihan kembali ke 0, dan kekurangannya dicatat sebagai **tekor** terpisah yang bisa dicicil.
   - **Klaim voucher rusak** dengan bukti pemakaian dari RADIUS (login, lama, data, perangkat). Klaim yang disetujui dikeluarkan dari tagihan.
   - **Tutup buku** per reseller untuk admin.
-- Laporan penjualan hotspot dan pemakaian data.
+- Laporan penjualan hotspot (kotor, bagian reseller, bersih) dan pemakaian data.
 
 ### Jaringan
 - **Peta jaringan**: server/OLT → splitter → ODC (bisa berantai ODC-1 → ODC-2 → ODC-3) → ODP → pelanggan, dengan jalur kabel yang bisa digeser atau mengikuti jalan, dan peta satelit.

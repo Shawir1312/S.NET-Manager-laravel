@@ -29,6 +29,16 @@
         <i class="bi bi-chevron-right fs-4"></i>
     </div>
 </a>
+<a href="{{ route('reports.sales') }}" class="card shadow-sm border-0 border-start border-4 border-success mb-4 text-decoration-none">
+    <div class="card-body p-3 d-flex justify-content-between align-items-center gap-3 flex-wrap">
+        <div>
+            <div class="text-uppercase fw-bold text-muted small"><i class="bi bi-piggy-bank me-1 text-success"></i> Keuntungan Bersih Voucher Bulan Ini</div>
+            <div class="fs-2 fw-bold text-success">{{ $rp($monthSales->net) }}</div>
+            <div class="small text-muted">Kotor {{ $rp($monthSales->gross) }} · bagian reseller {{ $rp($monthSales->gross - $monthSales->net) }}</div>
+        </div>
+        <span class="btn btn-outline-success btn-sm">Lihat rincian</span>
+    </div>
+</a>
 @endcan
 <div class="row g-3 mb-4">
     <div class="col-12 col-md-6 {{ $isAdmin ? 'col-xl-3' : 'col-xl-4' }}">
@@ -143,17 +153,19 @@
                     <div class="col-6 {{ $loop->first ? 'border-end' : '' }} d-flex flex-column align-items-center justify-content-center text-center p-3">
                         <div class="text-muted mb-2" style="font-size:0.8rem;text-transform:uppercase;letter-spacing:0.5px;font-weight:600;">{{ $label }}</div>
                         <div class="mb-1" style="font-size:2rem;font-weight:800;color:var(--blue);line-height:1;">{{ $s->cnt }} <span style="font-size:0.8rem;font-weight:normal;color:#6c757d">pcs</span></div>
-                        <div style="font-size:1.15rem;font-weight:700;color:var(--red);">{{ $rp($s->total) }}</div>
+                        <a href="{{ route('reports.sales', $loop->first ? ['from' => now()->toDateString()] : []) }}" class="text-decoration-none text-success" style="font-size:1.15rem;font-weight:700;">{{ $rp($s->net) }}</a>
+                        <div class="text-muted" style="font-size:0.72rem;">Bersih · kotor {{ $rp($s->gross) }}</div>
                     </div>
                 @endforeach
             </div></div>
             @can('operate')
-                <div class="card-footer bg-transparent border-top-0 pt-0 pb-3"><a href="{{ route('reports.sales') }}" class="btn btn-outline-primary btn-sm w-100"><i class="bi bi-bar-chart me-1"></i>Lihat Laporan Lengkap</a></div>
+                <div class="card-footer bg-transparent border-top-0 pt-0 pb-3"><a href="{{ route('reports.sales') }}" class="btn btn-outline-primary btn-sm w-100"><i class="bi bi-bar-chart me-1"></i>Lihat Rincian Kotor &amp; Bersih</a>
+                    @if ($salesStart)<div class="text-muted text-center mt-2" style="font-size:0.72rem;">Dihitung dari 0 sejak {{ $salesStart->format('d/m/Y H:i') }}</div>@endif</div>
             @endcan
         </div>
 
         <div class="card">
-            <div class="card-header"><h5 class="card-title"><i class="bi bi-shop"></i> Pendapatan per Cabang</h5></div>
+            <div class="card-header"><h5 class="card-title"><i class="bi bi-shop"></i> Pendapatan Bersih per Cabang</h5></div>
             <div class="card-body p-0"><div class="list-group list-group-flush">
                 @forelse ($routerSales as $rs)
                     <div class="list-group-item d-flex justify-content-between align-items-center p-3">
@@ -216,7 +228,7 @@
             labels: chartData.map(d => new Date(d.day).toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short' })),
             datasets: [
                 { label: 'Voucher Terjual', data: chartData.map(d => +d.cnt), backgroundColor: barGrad, borderRadius: { topLeft: 8, topRight: 8 }, borderSkipped: false, yAxisID: 'y', order: 2 },
-                { label: 'Pendapatan (Rp)', data: chartData.map(d => +d.revenue), type: 'line', borderColor: '#C62828', backgroundColor: revGrad, borderWidth: 2.5,
+                { label: 'Pendapatan bersih (Rp)', data: chartData.map(d => +d.revenue), type: 'line', borderColor: '#C62828', backgroundColor: revGrad, borderWidth: 2.5,
                   pointBackgroundColor: '#fff', pointBorderColor: '#C62828', pointBorderWidth: 2, pointRadius: 5, tension: 0.45, fill: true, yAxisID: 'y2', order: 1 },
             ],
         },

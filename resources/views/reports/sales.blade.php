@@ -7,12 +7,13 @@
 <div class="page-header">
     <div>
         <h1 class="page-title">Laporan Penjualan</h1>
-        <p class="page-subtitle">Histori penjualan voucher per periode dan router</p>
+        <p class="page-subtitle">Pendapatan kotor, bagian reseller, dan bersih per periode</p>
+        @if ($sales_start)<div class="small text-muted">Dihitung dari 0 sejak {{ $sales_start->format('d/m/Y H:i') }}. Pilih tanggal sebelumnya untuk melihat data lama.</div>@endif
     </div>
     <div class="d-flex gap-2 flex-wrap">
         @can('manage-settings')
-        <button type="button" class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#rebuildSalesModal">
-            <i class="bi bi-arrow-repeat me-1"></i>Reset &amp; Hitung Ulang
+        <button type="button" class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#startZeroModal">
+            <i class="bi bi-arrow-repeat me-1"></i>Mulai dari 0
         </button>
         @endcan
         <a href="{{ route('reports.sales.export', ['from' => $filter_from, 'to' => $filter_to, 'router_id' => $filter_router ?: null]) }}"
@@ -62,36 +63,20 @@
 
 <!-- Summary Cards -->
 <div class="row g-3 mb-4">
+    @foreach ([
+        ['green', 'bi-piggy-bank', format_price((float) $summary['net']), 'Pendapatan Bersih'],
+        ['blue', 'bi-cash-stack', format_price((float) $summary['revenue']), 'Pendapatan Kotor'],
+        ['orange', 'bi-shop', format_price($summary['revenue'] - $summary['net']), 'Bagian Reseller'],
+        ['red', 'bi-ticket-perforated', number_format($summary['cnt']), 'Voucher Terjual'],
+    ] as [$color, $icon, $value, $label])
     <div class="col-6 col-md-3">
-        <div class="stat-card blue h-100">
-            <div class="stat-icon"><i class="bi bi-ticket-perforated"></i></div>
-            <div class="stat-value">{!! number_format($summary['cnt']) !!}</div>
-            <div class="stat-label">Voucher Terjual</div>
+        <div class="stat-card {{ $color }} h-100">
+            <div class="stat-icon"><i class="bi {{ $icon }}"></i></div>
+            <div class="stat-value" style="font-size:1.3rem;">{{ $value }}</div>
+            <div class="stat-label">{{ $label }}</div>
         </div>
     </div>
-    <div class="col-6 col-md-3">
-        <div class="stat-card red h-100">
-            <div class="stat-icon"><i class="bi bi-cash-stack"></i></div>
-            <div class="stat-value" style="font-size:1.3rem;">{!! format_price((float)$summary['total']) !!}</div>
-            <div class="stat-label">Total Pendapatan</div>
-        </div>
-    </div>
-    <div class="col-6 col-md-3">
-        <div class="stat-card green h-100">
-            <div class="stat-icon"><i class="bi bi-calendar-range"></i></div>
-            <div class="stat-value">{!! count($by_day) !!}</div>
-            <div class="stat-label">Hari Aktif</div>
-        </div>
-    </div>
-    <div class="col-6 col-md-3">
-        <div class="stat-card orange h-100">
-            <div class="stat-icon"><i class="bi bi-graph-up"></i></div>
-            <div class="stat-value" style="font-size:1.3rem;">
-                {!! $summary['cnt'] > 0 ? format_price((float)$summary['total'] / $summary['cnt']) : 'Rp 0' !!}
-            </div>
-            <div class="stat-label">Rata-rata per Voucher</div>
-        </div>
-    </div>
+    @endforeach
 </div>
 
 <!-- Chart -->
@@ -103,7 +88,7 @@
 <!-- Profile Breakdown & Detail -->
 <div class="row g-4 mb-4">
     <div class="col-12 col-lg-5 d-flex flex-column gap-3">
-        <h5 class="fw-bold mb-0 text-dark" style="font-size: 1.1rem;"><i class="bi bi-pie-chart text-primary me-1"></i> Penjualan per Profil</h5>
+        <h5 class="fw-bold mb-0 text-dark" style="font-size: 1.1rem;"><i class="bi bi-pie-chart text-primary me-1"></i> Bersih per Reseller / Profil</h5>
         
         @if (empty($by_profile))
         <div class="card"><div class="card-body text-center text-muted py-4">Belum ada data penjualan</div></div>
@@ -117,7 +102,7 @@
 
         foreach ($profiles_by_router as $router_name => $router_profiles): 
             $max_rev = 0;
-            foreach ($router_profiles as $p) { if ($p['revenue'] > $max_rev) $max_rev = $p['revenue']; }; @endphp
+            foreach ($router_profiles as $p) { if ($p['net'] > $max_rev) $max_rev = $p['net']; }; @endphp
         <div class="card border-0 shadow-sm">
             <div class="card-header bg-white border-bottom py-2">
                 <h6 class="card-title mb-0" style="font-size:0.85rem; font-weight:700; color:var(--blue);">
@@ -127,7 +112,7 @@
             <div class="card-body p-3">
                 @php $count = count($router_profiles);
                 foreach ($router_profiles as $i => $p): 
-                    $pct = $max_rev > 0 ? ($p['revenue'] / $max_rev) * 100 : 0;
+                    $pct = $max_rev > 0 ? ($p['net'] / $max_rev) * 100 : 0;
                     $is_last = ($i === $count - 1); @endphp
                 <div class="{!! $is_last ? '' : 'mb-3' !!}">
                     <div class="d-flex justify-content-between mb-1" style="font-size:0.82rem;">
@@ -135,10 +120,11 @@
                             {{ $p['profile_name'] ?: 'Tanpa Profil' }}
                         </a>
                         <div class="fw-bold" style="color:var(--orange);">
-                            {!! format_price((float)$p['revenue']) !!} 
+                            {!! format_price((float)$p['net']) !!}
                             <span class="text-muted fw-normal ms-1">({!! number_format($p['cnt']) !!} vcr)</span>
                         </div>
                     </div>
+                    <div class="text-muted mb-1" style="font-size:0.75rem;">Kotor {{ format_price((float) $p['revenue']) }} − reseller {{ format_price($p['revenue'] - $p['net']) }}</div>
                     <div class="progress" style="height: 10px; border-radius: 5px; background-color: var(--bs-gray-200);">
                         <div class="progress-bar bg-primary" role="progressbar" style="width: {!! $pct !!}%; border-radius: 5px;"></div>
                     </div>
@@ -159,11 +145,11 @@
     <div class="table-responsive">
         <table class="table" id="data-table">
             <thead><tr>
-                <th>Waktu</th><th>Username Voucher</th><th>Profil</th><th>Router</th><th>Harga</th><th>Oleh</th><th class="text-end">Aksi</th>
+                <th>Waktu</th><th>Username Voucher</th><th>Profil</th><th>Router</th><th>Kotor</th><th>Reseller</th><th>Bersih</th><th>Oleh</th><th class="text-end">Aksi</th>
             </tr></thead>
             <tbody>
             @if (empty($details))
-            <tr><td colspan="7" class="text-center text-muted py-4">Tidak ada data</td></tr>
+            <tr><td colspan="9" class="text-center text-muted py-4">Tidak ada data</td></tr>
             @else
             @foreach ($details as $d)
             <tr>
@@ -171,7 +157,10 @@
                 <td class="font-mono fw-600">{{ $d['voucher_username'] }}</td>
                 <td>{{ $d['profile_name'] ?? '-' }}</td>
                 <td>{{ $d['router_name'] ?? 'Semua' }}</td>
-                <td class="fw-600 text-red">{!! format_price((float)$d['price']) !!}</td>
+                @php($share = $d['price'] * $d['reseller_percent'] / 100)
+                <td>{{ format_price((float) $d['price']) }}</td>
+                <td class="text-muted">{{ format_price($share) }}</td>
+                <td class="fw-600 text-success">{{ format_price($d['price'] - $share) }}</td>
                 <td class="text-muted">{{ $d['sold_by_name'] ?? '-' }}</td>
                 <td class="text-end">
                     @can('manage-settings')<form method="POST" action="{{ route('reports.sales.destroy', $d['id']) }}" class="d-inline">@csrf @method('DELETE')<button type="submit" class="btn btn-sm btn-outline-danger" data-confirm="Hapus data penjualan ini secara permanen?" title="Hapus"><i class="bi bi-trash"></i></button></form>@endcan
@@ -195,7 +184,7 @@ const labels = bd.map(d => {
     return dt.toLocaleDateString('id-ID', { day:'numeric', month:'short' });
 });
 const cnts = bd.map(d => parseInt(d.cnt));
-const revs = bd.map(d => parseFloat(d.revenue));
+const revs = bd.map(d => parseFloat(d.net));
 
 const canvas = document.getElementById('salesChart');
 if (!canvas) return;
@@ -231,7 +220,7 @@ new Chart(ctxg, {
                 order: 2,
             },
             {
-                label: 'Pendapatan (Rp)',
+                label: 'Pendapatan bersih (Rp)',
                 data: revs,
                 type: 'line',
                 borderColor: '#C62828',
@@ -315,44 +304,31 @@ new Chart(ctxg, {
 </script>
 
 @can('manage-settings')
-<!-- Modal Reset & Hitung Ulang Pendapatan -->
-<div class="modal fade" id="rebuildSalesModal" tabindex="-1" aria-labelledby="rebuildSalesModalLabel" aria-hidden="true">
+<!-- Modal mulai dari 0 -->
+<div class="modal fade" id="startZeroModal" tabindex="-1" aria-labelledby="startZeroLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content border-0 shadow">
-            <div class="modal-header bg-danger text-white">
-                <h5 class="modal-title" id="rebuildSalesModalLabel"><i class="bi bi-exclamation-triangle-fill me-2"></i>Reset &amp; Hitung Ulang Pendapatan</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        <form class="modal-content" method="POST" action="{{ route('reports.sales.start-zero') }}">
+            @csrf
+            <div class="modal-header">
+                <h5 class="modal-title" id="startZeroLabel">Hitung pendapatan mulai dari 0</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
             </div>
-            <form method="POST" action="{{ route('reports.sales.rebuild') }}">
-                @csrf
-                <div class="modal-body p-4">
-                    <div class="alert alert-warning mb-3">
-                        <h6 class="fw-bold mb-1"><i class="bi bi-info-circle-fill me-1"></i> Apa yang akan diproses?</h6>
-                        <ul class="mb-0 ps-3 mt-2" style="font-size: 0.88rem;">
-                            <li><strong>Kosongkan Data Lama:</strong> Menghapus riwayat penjualan voucher (<code>sales_log</code>) dan riwayat tagihan reseller (<code>penagihan</code>) yang amburadul / duplikat.</li>
-                            <li><strong>Cek Sesi FreeRADIUS:</strong> Menyelaraskan status voucher dengan riwayat login asli di <code>radacct</code>.</li>
-                            <li><strong>Hitung Ulang Murni:</strong> Membangun kembali 1 transaksi penjualan bersih untuk setiap voucher yang benar-benar aktif/terpakai.</li>
-                            <li><strong>Dashboard &amp; Laporan:</strong> Otomatis menampilkan omset bersih dan valid tanpa duplikasi.</li>
-                        </ul>
-                    </div>
-
-                    <div class="form-check p-3 border rounded bg-light">
-                        <input class="form-check-input ms-0 me-2" type="checkbox" id="confirmRebuildCheck" required>
-                        <label class="form-check-label text-dark fw-semibold" for="confirmRebuildCheck" style="font-size: 0.9rem;">
-                            Saya memahami dan setuju untuk mereset riwayat lama dan menghitung ulang pendapatan dari awal.
-                        </label>
-                    </div>
-                </div>
-                <div class="modal-footer bg-light">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
-                    <button type="submit" class="btn btn-danger"><i class="bi bi-arrow-repeat me-1"></i>Ya, Hitung Ulang Sekarang</button>
-                </div>
-            </form>
-        </div>
+            <div class="modal-body">
+                <ul class="ps-3">
+                    <li>Pendapatan, tagihan, dan tekor semua reseller dihitung dari 0 sejak tanggal ini.</li>
+                    <li>Voucher, data penjualan, dan riwayat penagihan <strong>tidak dihapus</strong>.</li>
+                    <li>Salah tanggal? Buka lagi tombol ini dan pilih tanggal yang benar.</li>
+                </ul>
+                <label class="form-label fw-semibold" for="startZeroDate">Mulai tanggal</label>
+                <input type="date" class="form-control" id="startZeroDate" name="mulai" value="{{ now()->toDateString() }}" max="{{ now()->toDateString() }}" required>
+                <div class="form-text">Hari ini = mulai saat tombol ditekan. Tanggal lain = mulai jam 00:00.</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Batal</button>
+                <button type="submit" class="btn btn-danger">Mulai dari 0</button>
+            </div>
+        </form>
     </div>
 </div>
 @endcan
-
-
-
 @endsection

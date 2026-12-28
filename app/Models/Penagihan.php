@@ -13,12 +13,13 @@ class Penagihan extends Model
     protected $table = 'penagihan';
 
     /** @var list<string> */
-    protected $fillable = ['router_id', 'profile_id', 'total_pendapatan', 'bagian_reseller', 'pendapatan_bersih', 'estimasi_voucher', 'voucher_aktual', 'voucher_rusak', 'status_kecocokan', 'catatan', 'ditagih_oleh', 'tanggal'];
+    protected $fillable = ['router_id', 'profile_id', 'total_pendapatan', 'bagian_reseller', 'pendapatan_bersih', 'estimasi_voucher', 'voucher_aktual', 'voucher_rusak', 'target_kotor', 'target_bersih', 'bayar_tekor', 'tekor_perubahan', 'status_kecocokan', 'catatan', 'ditagih_oleh', 'tanggal'];
 
     /** @return array<string, string> */
     protected function casts(): array
     {
-        return ['tanggal' => 'date', 'total_pendapatan' => 'decimal:2', 'bagian_reseller' => 'decimal:2', 'pendapatan_bersih' => 'decimal:2'];
+        return ['tanggal' => 'date', 'total_pendapatan' => 'decimal:2', 'bagian_reseller' => 'decimal:2', 'pendapatan_bersih' => 'decimal:2',
+            'target_kotor' => 'decimal:2', 'target_bersih' => 'decimal:2', 'bayar_tekor' => 'decimal:2', 'tekor_perubahan' => 'decimal:2'];
     }
 
     public function router(): BelongsTo
