@@ -417,6 +417,8 @@ class HotspotVoucherTest extends TestCase
         $this->actingAs(User::factory()->admin()->create())->post('/reports/sales/mulai-nol', ['mulai' => '2027-01-11'])->assertSessionHasNoErrors();
         $this->assertSame([0, 0.0, 0.0], $state());
         $this->assertSame([151, 4], [SalesLog::count(), Penagihan::count()]);
+        $this->actingAs($this->operator)->get('/reports/penagihan')->assertViewHas('total_transaksi', 0)->assertViewHas('total_uang', 0);
+        $this->actingAs($this->operator)->get('/reports/penagihan?start_date=2027-01-01')->assertViewHas('total_transaksi', 4);
     }
 
     public function test_old_unpaid_vouchers_become_debt_in_rupiah_when_upgrading(): void

@@ -224,11 +224,20 @@ class ReportController extends Controller
         return back()->with('status', "{$n} sesi {$d['username']} dihapus.");
     }
 
-    private function penagihanHistory(Request $request): \Illuminate\Database\Eloquent\Builder
+    /** Awal riwayat penagihan: awal bulan ini, atau sejak "mulai dari 0" bila lebih baru. Tanggal lama tetap bisa dipilih. */
+    private function penagihanFrom(Request $request, ?CarbonImmutable $start): string
     {
+        return (string) ($request->query('start_date') ?: max(now()->startOfMonth()->toDateString(), $start?->toDateString()));
+    }
+
+    private function penagihanHistory(Request $request, ?CarbonImmutable $start): \Illuminate\Database\Eloquent\Builder
+    {
+        $from = $this->penagihanFrom($request, $start);
+
         return Penagihan::query()->from('penagihan as p')->join('routers as r', 'r.id', '=', 'p.router_id')->join('profiles as pr', 'pr.id', '=', 'p.profile_id')
             ->leftJoin('users as u', 'u.id', '=', 'p.ditagih_oleh')
-            ->whereDate('p.tanggal', '>=', (string) $request->query('start_date', now()->startOfMonth()->toDateString()))
+            ->whereDate('p.tanggal', '>=', $from)
+            ->when($start?->toDateString() === $from, fn ($q) => $q->where('p.created_at', '>', $start))
             ->whereDate('p.tanggal', '<=', (string) $request->query('end_date', now()->toDateString()))
             ->when($request->integer('router_id'), fn ($q, $id) => $q->where('p.router_id', $id))
             ->select('p.*', 'r.name as router_name', 'pr.name as profile_name', 'u.name as admin_name')->orderByDesc('p.created_at');
@@ -239,7 +248,7 @@ class ReportController extends Controller
     {
         Gate::authorize('operate');
         $routers = Router::orderBy('name')->get(['id', 'name']);
-        $history = $this->penagihanHistory($request)->get()->map(fn ($h) => $h->getAttributes())->all();
+        $history = $this->penagihanHistory($request, $billing->startedAt())->get()->map(fn ($h) => $h->getAttributes())->all();
         $bills = $this->bills($routers, $request->integer('router_id'), $billing);
         $perRouter = [];
         foreach ($routers as $r) {
@@ -252,7 +261,7 @@ class ReportController extends Controller
 
         return view('reports.penagihan', [
             'admin' => ['id' => $request->user()->id], 'all_routers' => $routers->toArray(), 'history' => $history, 'bills' => $bills,
-            'filter_start' => $request->query('start_date', now()->startOfMonth()->toDateString()), 'filter_end' => $request->query('end_date', now()->toDateString()),
+            'filter_start' => $this->penagihanFrom($request, $billing->startedAt()), 'filter_end' => $request->query('end_date', now()->toDateString()),
             'router_filter' => $request->integer('router_id'), 'totals_per_router' => $perRouter,
             'total_uang' => array_sum(array_column($perRouter, 'uang')), 'total_transaksi' => count($history),
         ]);
@@ -298,10 +307,10 @@ class ReportController extends Controller
         return back()->with('status', 'Data penagihan dihapus.');
     }
 
-    public function penagihanExport(Request $request): StreamedResponse
+    public function penagihanExport(Request $request, ResellerBilling $billing): StreamedResponse
     {
         Gate::authorize('operate');
-        $rows = $this->penagihanHistory($request)->get();
+        $rows = $this->penagihanHistory($request, $billing->startedAt())->get();
 
         return response()->streamDownload(function () use ($rows) {
             $out = fopen('php://output', 'w');
