@@ -34,7 +34,7 @@ class DashboardController extends Controller
             ?? (int) $activeByNas->only([$r->ip_address, explode('/', (string) $r->nas_ip)[0]])->sum()]);
 
         $now = CarbonImmutable::now();
-        $since = fn ($from) => $billing->sinceStart(SalesLog::where('sold_at', '>=', $from), 'sold_at', 'router_id', $now);
+        $since = fn ($from) => $billing->sinceStart(SalesLog::where('sold_at', '>=', $from), SalesLog::MADE_AT, 'router_id', $now);
         $net = 'coalesce(sum('.SalesLog::NET.'), 0)';
         $sales = fn ($from) => $since($from)->selectRaw("count(*) as cnt, coalesce(sum(price), 0) as gross, {$net} as net")->first();
         $peerStatus = $wireguard->peerStatus();

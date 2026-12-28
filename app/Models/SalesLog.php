@@ -14,16 +14,20 @@ class SalesLog extends Model
     protected $table = 'sales_log';
 
     /** @var list<string> */
-    protected $fillable = ['voucher_id', 'voucher_username', 'profile_id', 'profile_name', 'router_id', 'sold_by', 'price', 'reseller_percent', 'sold_at', 'synced_to_master'];
+    protected $fillable = ['voucher_id', 'voucher_username', 'profile_id', 'profile_name', 'router_id', 'sold_by', 'price', 'reseller_percent', 'sold_at', 'voucher_created_at', 'synced_to_master'];
 
     /** Harga setelah dipotong bagian reseller (SQL). */
     public const NET = 'price * (1 - coalesce(reseller_percent, 0) / 100.0)';
+
+    /** Waktu yang dibandingkan dengan "mulai dari 0": kapan vouchernya dibuat (SQL). */
+    public const MADE_AT = 'coalesce(voucher_created_at, sold_at)';
 
     protected static function booted(): void
     {
         // Persen dikunci saat terjual: mengubah bagian reseller tidak mengubah pendapatan yang sudah lewat.
         static::creating(function (SalesLog $sale) {
             $sale->reseller_percent ??= HotspotProfile::whereKey($sale->profile_id)->value('reseller_percent');
+            $sale->voucher_created_at ??= Voucher::whereKey($sale->voucher_id)->value('created_at');
         });
     }
 
@@ -37,6 +41,6 @@ class SalesLog extends Model
     /** @return array<string, string> */
     protected function casts(): array
     {
-        return ['price' => 'decimal:2', 'sold_at' => 'datetime', 'synced_to_master' => 'boolean'];
+        return ['price' => 'decimal:2', 'sold_at' => 'datetime', 'voucher_created_at' => 'datetime', 'synced_to_master' => 'boolean'];
     }
 }

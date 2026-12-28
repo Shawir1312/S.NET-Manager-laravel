@@ -31,7 +31,7 @@ class ResellerBilling
         return 'pendapatan_mulai'.($router ? ':'.$router->sync_uuid : '');
     }
 
-    /** Pendapatan & tagihan cabang dihitung sejak waktu ini; data sebelumnya tetap tersimpan. */
+    /** Pendapatan & tagihan cabang hanya dari voucher yang dibuat setelah waktu ini; data sebelumnya tetap tersimpan. */
     public function startedAt(?Router $router): ?CarbonImmutable
     {
         $at = ($router ? $this->settings->get('pppoe', self::startKey($router)) : null) ?? $this->settings->get('pppoe', self::startKey(null));
@@ -54,15 +54,16 @@ class ResellerBilling
      * @template T of \Illuminate\Contracts\Database\Query\Builder
      *
      * @param  T  $query
+     * @param  string  $time  kolom / ekspresi SQL yang dibandingkan dengan waktu mulai
      * @return T
      */
-    public function sinceStart($query, string $timeColumn, string $routerColumn, CarbonImmutable $until)
+    public function sinceStart($query, string $time, string $routerColumn, CarbonImmutable $until)
     {
         foreach ([null, ...Router::all()] as $router) {
             $start = $this->startedAt($router);
             if ($start && $start->lte($until)) {
                 $query->where(fn ($q) => ($router ? $q->where($routerColumn, '!=', $router->id)->orWhereNull($routerColumn) : $q->whereNotNull($routerColumn))
-                    ->orWhere($timeColumn, '>', $start));
+                    ->orWhereRaw("{$time} > ?", [$start->toDateTimeString()]));
             }
         }
 
@@ -73,12 +74,12 @@ class ResellerBilling
      * Tagihan = semua voucher laku dikurangi yang sudah pernah ditagih, bukan "laku setelah jam penagihan":
      * penjualan yang terlambat tiba (sinkron dari server lain) tetap ikut tertagih.
      *
-     * @return array{last: ?Penagihan, since: ?CarbonImmutable, vouchers: int, gross: float, target: float, tekor: float, stock: int}
+     * @return array{last: ?Penagihan, since: ?CarbonImmutable, vouchers: int, gross: float, target: float, tekor: float, stock: int, old_sold: int, old_stock: int}
      */
     public function summary(Router $router, HotspotProfile $profile): array
     {
         $rows = Penagihan::where('router_id', $router->id)->where('profile_id', $profile->id)->orderBy('created_at')->orderBy('id')->get();
-        $since = $this->startedAt($router);
+        $start = $since = $this->startedAt($router);
         $current = $since ? $rows->filter(fn (Penagihan $p) => $p->created_at?->gt($since))->values() : $rows;
         $closed = $current->keys()->last(fn (int $i) => $current[$i]->target_bersih === null);
         if ($closed !== null) {
@@ -86,10 +87,17 @@ class ResellerBilling
             $since = $current->first()->created_at?->toImmutable() ?? $since;
         }
         $billed = $current->whereNotNull('target_bersih');
-        $sold = SalesLog::where('profile_id', $profile->id)
+        $sales = SalesLog::where('profile_id', $profile->id)
             ->where(fn ($q) => $q->where('router_id', $router->id)->orWhereNull('router_id'))
-            ->when($since, fn ($q) => $q->where('sold_at', '>', $since))
+            ->when($since, fn ($q) => $q->where('sold_at', '>', $since));
+        // Voucher lama yang baru laku setelah "mulai dari 0" tidak ditagih, hanya ditampilkan.
+        $oldSold = $start ? (clone $sales)->whereRaw(SalesLog::MADE_AT.' <= ?', [$start->toDateTimeString()])->count() : 0;
+        $sold = $sales->when($start, fn ($q) => $q->whereRaw(SalesLog::MADE_AT.' > ?', [$start->toDateTimeString()]))
             ->selectRaw('count(*) as cnt, coalesce(sum(price), 0) as gross, coalesce(sum('.SalesLog::NET.'), 0) as net')->toBase()->first();
+
+        $unused = Voucher::where('profile_id', $profile->id)->where('status', 'unused')
+            ->where(fn ($q) => $q->where('router_id', $router->id)->orWhereNull('router_id'));
+        $oldStock = $start ? (clone $unused)->where('created_at', '<=', $start)->count() : 0;
 
         return [
             // Kunjungan yang hanya membayar tekor bukan penagihan.
@@ -100,8 +108,9 @@ class ResellerBilling
             'target' => max(0.0, round($sold->net - $billed->sum('target_bersih'))),
             'tekor' => max(0.0, round((float) $current->sum('tekor_perubahan'))),
             // Voucher yang sudah dibuat tapi belum dipakai = stok yang masih dipegang reseller.
-            'stock' => Voucher::where('profile_id', $profile->id)->where('status', 'unused')
-                ->where(fn ($q) => $q->where('router_id', $router->id)->orWhereNull('router_id'))->count(),
+            'stock' => $unused->count() - $oldStock,
+            'old_sold' => $oldSold,
+            'old_stock' => $oldStock,
         ];
     }
 
@@ -145,10 +154,12 @@ class ResellerBilling
 
         return array_map(function (string $code) use ($router, $profile) {
             $v = Voucher::where('username', $code)->first();
+            $start = $this->startedAt($router);
             $error = match (true) {
                 ! $v => 'Kode voucher tidak ditemukan.',
                 $v->profile_id !== $profile->id || ($v->router_id && $v->router_id !== $router->id) => 'Bukan voucher reseller/cabang ini.',
                 VoucherClaim::where('voucher_id', $v->id)->where('status', 'disetujui')->exists() => 'Sudah pernah diklaim rusak & disetujui.',
+                $start && $v->created_at?->lte($start) => 'Voucher lama (dibuat sebelum mulai dari 0), jadi tidak ditagih.',
                 $v->status === 'unused' => 'Belum pernah dipakai, jadi tidak ditagih (tidak perlu diklaim).',
                 default => null,
             };

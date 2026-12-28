@@ -296,8 +296,9 @@ class SyncService
             }
         }
 
-        if ($table === 'sales_log') { // dikirim server yang belum diperbarui: persen reseller diambil dari profil
+        if ($table === 'sales_log') { // dikirim server yang belum diperbarui: dilengkapi dari profil & vouchernya
             $data['reseller_percent'] ??= DB::table('profiles')->where('id', $data['profile_id'] ?? null)->value('reseller_percent');
+            $data['voucher_created_at'] ??= DB::table('vouchers')->where('id', $data['voucher_id'] ?? null)->value('created_at');
         }
 
         $secrets = array_map(Crypt::encryptString(...), array_intersect_key($row['_plain'] ?? [], array_flip($cfg['encrypted'] ?? [])));

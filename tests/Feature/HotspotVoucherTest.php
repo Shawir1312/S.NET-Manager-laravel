@@ -442,4 +442,33 @@ class HotspotVoucherTest extends TestCase
         $this->assertSame([0.0, 4800.0], [$s['target'], $s['tekor']]);
         $this->assertSame(20.0, (float) SalesLog::sole()->reseller_percent);
     }
+
+    public function test_vouchers_made_before_starting_from_zero_are_not_counted(): void
+    {
+        $this->travelTo('2027-01-05 08:00:00');
+        $router = $this->resellerOnAllBranches();
+        $make = fn (int $qty) => $this->actingAs($this->operator)->post('/vouchers', ['profile_id' => $this->profile->id, 'router_id' => $router->id, 'qty' => $qty,
+            'user_mode' => 'vc', 'char_length' => 6, 'char_type' => 'num'])->assertSessionHasNoErrors();
+        $make(3);
+        $old = Voucher::all();
+        $this->travelTo('2027-01-05 10:00:00');
+        app(ResellerBilling::class)->startFromZero($router, now()->toImmutable());
+        $this->travelTo('2027-01-06 10:00:00');
+        $make(2);
+        $new = Voucher::whereNotIn('id', $old->pluck('id'))->get();
+
+        // Voucher lama laku setelah di-0-kan: tidak masuk pendapatan & tagihan, tetapi tetap tercatat.
+        $this->sell([$old[0], $old[1], $new[0]]);
+        $s = app(ResellerBilling::class)->summary($router, $this->profile);
+        $this->assertSame([1, 2400.0, 1, 2, 1], [$s['vouchers'], $s['target'], $s['stock'], $s['old_sold'], $s['old_stock']]);
+        $this->assertSame(3, SalesLog::count());
+        $this->assertSame('active', $old[0]->fresh()->status, 'pembeli voucher lama tetap bisa memakainya');
+        $this->actingAs($this->operator)->get('/dashboard')->assertViewHas('monthSales', fn ($x) => (float) $x->net === 2400.0);
+        $this->actingAs($this->operator)->get('/reports/penagihan')->assertOk()->assertSee('Voucher lama (tidak dihitung): 2 laku');
+        $this->assertStringContainsString('Voucher lama', app(ResellerBilling::class)->checkClaims($router, $this->profile, [$old[0]->username])[0]['error']);
+
+        // Voucher yang dihapus dari daftar tidak mengubah hitungan.
+        DB::table('vouchers')->whereIn('id', $old->pluck('id'))->delete();
+        $this->assertSame(1, app(ResellerBilling::class)->summary($router, $this->profile)['vouchers']);
+    }
 }

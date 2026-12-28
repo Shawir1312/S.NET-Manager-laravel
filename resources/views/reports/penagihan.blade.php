@@ -39,6 +39,7 @@
                 <div class="fw-bold">{{ $b['name'] }} <span class="badge bg-primary">{{ $b['router_name'] }}</span></div>
                 <div class="small {{ $b['overdue'] ? 'text-danger fw-semibold' : 'text-muted' }}">{{ $b['last'] ? "Ditagih terakhir {$b['last']}" : 'Belum pernah ditagih' }}@if ($b['owed'] && $b['days'] !== null) · {{ $b['days'] }} hari belum ditagih @endif</div>
                 <div class="small text-muted">{{ $b['vouchers'] }} voucher laku · sisa {{ $b['stock'] }} voucher</div>
+                @if ($b['old_sold'] + $b['old_stock'] > 0)<div class="small text-muted">Voucher lama (tidak dihitung): {{ $b['old_sold'] }} laku · sisa {{ $b['old_stock'] }}</div>@endif
             </div>
             <div class="d-flex align-items-center gap-3 ms-auto">
                 <div class="text-end">

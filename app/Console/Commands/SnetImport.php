@@ -325,6 +325,8 @@ class SnetImport extends Command
         foreach (DB::table('profiles')->get(['id', 'reseller_percent']) as $profile) {
             DB::table('sales_log')->where('profile_id', $profile->id)->whereNull('reseller_percent')->update(['reseller_percent' => $profile->reseller_percent]);
         }
+        DB::table('sales_log')->whereNull('voucher_created_at')->whereNotNull('voucher_id')
+            ->update(['voucher_created_at' => DB::raw('(select v.created_at from vouchers v where v.id = sales_log.voucher_id)')]);
         // Sisa impor versi lama: tanpa updated_at penjualan tidak pernah terkirim ke server cabang.
         DB::table('sales_log')->whereNull('updated_at')->update(['created_at' => DB::raw('sold_at'), 'updated_at' => DB::raw('sold_at')]);
     }

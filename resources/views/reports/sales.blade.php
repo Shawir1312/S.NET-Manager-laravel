@@ -319,6 +319,7 @@ new Chart(ctxg, {
             <div class="modal-body">
                 <ul class="ps-3">
                     <li>Pendapatan, tagihan, dan tekor reseller di cabang yang dipilih dihitung dari 0. Cabang lain tidak berubah.</li>
+                    <li>Hanya voucher yang <strong>dibuat setelahnya</strong> yang dihitung. Voucher lama tetap bisa dipakai pembeli, tetapi tidak masuk pendapatan dan tagihan.</li>
                     <li>Voucher, data penjualan, dan riwayat penagihan <strong>tidak dihapus</strong>.</li>
                     <li>Salah tanggal? Buka lagi tombol ini dan pilih tanggal yang benar.</li>
                 </ul>

@@ -33,7 +33,7 @@ class ReportController extends Controller
     {
         Gate::authorize('operate');
         [$from, $to] = $this->range($request);
-        $base = $billing->sinceStart(SalesLog::from('sales_log as sl')->whereBetween('sl.sold_at', [$from, $to]), 'sl.sold_at', 'sl.router_id', $to)
+        $base = $billing->sinceStart(SalesLog::from('sales_log as sl')->whereBetween('sl.sold_at', [$from, $to]), SalesLog::MADE_AT, 'sl.router_id', $to)
             ->when($request->integer('router_id'), fn ($q, $id) => $q->where('sl.router_id', $id))
             ->when($request->integer('profile_id'), fn ($q, $id) => $q->where('sl.profile_id', $id));
         $sums = 'count(*) as cnt, coalesce(sum(price), 0) as revenue, coalesce(sum('.SalesLog::NET.'), 0) as net';
@@ -80,7 +80,7 @@ class ReportController extends Controller
     {
         Gate::authorize('operate');
         [$from, $to] = $this->range($request);
-        $rows = $billing->sinceStart(SalesLog::whereBetween('sold_at', [$from, $to]), 'sold_at', 'router_id', $to)->when($request->integer('router_id'), fn ($q, $id) => $q->where('router_id', $id))->orderBy('sold_at')->cursor();
+        $rows = $billing->sinceStart(SalesLog::whereBetween('sold_at', [$from, $to]), SalesLog::MADE_AT, 'router_id', $to)->when($request->integer('router_id'), fn ($q, $id) => $q->where('router_id', $id))->orderBy('sold_at')->cursor();
 
         return response()->streamDownload(function () use ($rows) {
             $out = fopen('php://output', 'w');
@@ -264,13 +264,13 @@ class ReportController extends Controller
                 $s = $billing->summary($r, $p);
                 $owed = $s['target'] + $s['tekor'] > 0;
                 // Profil "semua cabang" yang tidak dipakai di cabang ini tidak perlu tampil.
-                if (! $p->router_id && ! $owed && ! $s['stock'] && ! $s['last']) {
+                if (! $p->router_id && ! $owed && ! $s['stock'] && ! $s['old_stock'] && ! $s['last']) {
                     continue;
                 }
                 $counted = max($s['last']?->created_at?->toImmutable(), $s['since']);
                 $rows->push(['router_id' => $r->id, 'router_name' => $r->name, 'profile_id' => $p->id, 'name' => $p->name, 'percent' => (float) $p->reseller_percent,
                     'last' => $s['last']?->created_at?->format('d/m/Y H:i'), 'days' => $counted ? (int) $counted->diffInDays(now()) : null,
-                    'vouchers' => $s['vouchers'], 'gross' => $s['gross'], 'target' => $s['target'], 'tekor' => $s['tekor'], 'stock' => $s['stock'], 'owed' => $owed,
+                    'vouchers' => $s['vouchers'], 'gross' => $s['gross'], 'target' => $s['target'], 'tekor' => $s['tekor'], 'stock' => $s['stock'], 'old_sold' => $s['old_sold'], 'old_stock' => $s['old_stock'], 'owed' => $owed,
                     'overdue' => $owed && (! $counted || $counted->diffInDays(now()) > self::BILL_OVERDUE_DAYS)]);
             }
         }
