@@ -142,15 +142,24 @@
         @can('operate')
         <div class="row g-3">
             @foreach ($routers->filter->isActive() as $router)
-                <div class="col-12 col-md-6">
+                {{-- Jumlah ganjil: kartu terakhir selebar penuh supaya tidak ada ruang kosong. --}}
+                <div class="col-12 {{ $loop->last && $loop->odd ? '' : 'col-md-6' }}">
                     <div class="card h-100" data-traffic-url="{{ route('routers.traffic', $router) }}" data-traffic-id="{{ $router->id }}">
-                        <div class="card-header d-flex justify-content-between align-items-center gap-2 p-2">
-                            <h5 class="card-title m-0 text-truncate" style="font-size:.85rem;" title="Internet {{ $router->name }}"><i class="bi bi-activity"></i> {{ $router->name }}</h5>
-                            <select class="form-select form-select-sm py-0" style="font-size:.75rem;height:26px;width:auto;max-width:50%;" aria-label="Interface {{ $router->name }}"><option value="">Memuat…</option></select>
+                        <div class="card-header d-flex justify-content-between align-items-center gap-2">
+                            <h5 class="card-title m-0 text-truncate" title="Internet {{ $router->name }}"><i class="bi bi-activity"></i> {{ $router->name }}</h5>
+                            <select class="form-select form-select-sm" style="width:auto;max-width:50%;" aria-label="Interface {{ $router->name }}"><option value="">Memuat…</option></select>
                         </div>
-                        <div class="card-body p-2">
-                            <div class="js-traffic-now text-muted mb-1" style="font-size:.75rem;">Menunggu data…</div>
-                            <div style="height:150px;position:relative;"><canvas></canvas></div>
+                        <div class="card-body">
+                            <div class="d-flex gap-4 mb-2">
+                                @foreach (['rx' => ['Download', 'bi-arrow-down', '#10b981'], 'tx' => ['Upload', 'bi-arrow-up', '#3b82f6']] as $dir => [$label, $icon, $color])
+                                    <div>
+                                        <div class="text-muted" style="font-size:.75rem;"><i class="bi {{ $icon }}" style="color:{{ $color }};"></i> {{ $label }}</div>
+                                        <div class="js-traffic-{{ $dir }}" style="font-size:1.25rem;font-weight:700;line-height:1.2;">–</div>
+                                    </div>
+                                @endforeach
+                            </div>
+                            <div class="js-traffic-error text-danger" style="font-size:.75rem;" role="status"></div>
+                            <div style="height:170px;position:relative;"><canvas></canvas></div>
                         </div>
                     </div>
                 </div>
@@ -267,20 +276,37 @@
 // Grafik internet per cabang: kecepatan interface MikroTik tiap 5 detik.
 document.querySelectorAll('[data-traffic-url]').forEach(card => {
     if (typeof Chart === 'undefined') return;
-    const sel = card.querySelector('select'), now = card.querySelector('.js-traffic-now'), key = 'traffic_iface_' + card.dataset.trafficId;
+    const sel = card.querySelector('select'), error = card.querySelector('.js-traffic-error'), key = 'traffic_iface_' + card.dataset.trafficId;
     const isDark = document.documentElement.getAttribute('data-bs-theme') === 'dark';
-    const fmt = b => b >= 1e9 ? (b / 1e9).toFixed(2) + ' Gbps' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' Mbps' : (b / 1e3).toFixed(0) + ' kbps';
-    const line = (label, color, fill) => ({ label, data: Array(30).fill(null), borderColor: color, backgroundColor: fill, borderWidth: 2, fill: true, tension: 0.4, pointRadius: 0 });
+    const fmt = b => b >= 1e9 ? (b / 1e9).toFixed(2) + ' Gbps' : b >= 1e6 ? +(b / 1e6).toFixed(1) + ' Mbps' : (b / 1e3).toFixed(0) + ' kbps';
+    const fade = rgb => c => {
+        const area = c.chart.chartArea;
+        if (!area) return 'transparent';
+        const g = c.chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+        g.addColorStop(0, `rgba(${rgb},.35)`); g.addColorStop(1, `rgba(${rgb},0)`);
+        return g;
+    };
+    // Titik hanya di data terbaru.
+    const line = (label, rgb) => ({ label, data: [], borderColor: `rgb(${rgb})`, backgroundColor: fade(rgb), pointBackgroundColor: `rgb(${rgb})`, borderWidth: 2, fill: true,
+        cubicInterpolationMode: 'monotone', pointRadius: c => c.dataIndex === c.dataset.data.length - 1 ? 3 : 0 });
     const chart = new Chart(card.querySelector('canvas'), {
         type: 'line',
-        data: { labels: Array(30).fill(''), datasets: [line('Download (RX)', '#10b981', 'rgba(16,185,129,.12)'), line('Upload (TX)', '#3b82f6', 'rgba(59,130,246,.12)')] },
+        data: { labels: [], datasets: [line('Download', '16,185,129'), line('Upload', '59,130,246')] },
         options: {
             responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
             plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => ` ${c.dataset.label}: ${fmt(c.raw)}` } } },
-            scales: { x: { display: false }, y: { beginAtZero: true, suggestedMax: 1e6, ticks: { maxTicksLimit: 5, font: { size: 10 }, color: isDark ? '#adb5bd' : '#6c757d', callback: fmt }, grid: { color: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)' } } },
+            scales: { x: { grid: { display: false }, border: { display: false }, ticks: { maxTicksLimit: 4, maxRotation: 0, font: { size: 10 }, color: isDark ? '#adb5bd' : '#6c757d' } },
+                y: { beginAtZero: true, suggestedMax: 1e6, border: { display: false }, ticks: { maxTicksLimit: 4, font: { size: 10 }, color: isDark ? '#adb5bd' : '#6c757d', callback: fmt }, grid: { color: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)' } } },
         },
     });
-    const push = (rx, tx) => { [rx, tx].forEach((v, i) => { const d = chart.data.datasets[i].data; d.push(v); d.shift(); }); chart.update(); };
+    // Garis selalu selebar kartu dan memuat sampai 5 menit terakhir.
+    const push = (rx, tx) => {
+        const rows = [chart.data.labels, ...chart.data.datasets.map(d => d.data)];
+        [new Date().toLocaleTimeString('id-ID'), rx, tx].forEach((v, i) => { rows[i].push(v); if (rows[i].length > 60) rows[i].shift(); });
+        chart.update();
+        card.querySelector('.js-traffic-rx').textContent = rx === null ? '–' : fmt(rx);
+        card.querySelector('.js-traffic-tx').textContent = tx === null ? '–' : fmt(tx);
+    };
     const get = async iface => {
         const r = await fetch(card.dataset.trafficUrl + (iface ? '?interface=' + encodeURIComponent(iface) : ''), { headers: { Accept: 'application/json' } });
         const d = r.ok ? await r.json() : { message: 'Data tidak bisa diambil' };
@@ -304,17 +330,18 @@ document.querySelectorAll('[data-traffic-url]').forEach(card => {
                 const d = await get(picked);
                 if (picked === sel.value) {
                     push(d.rx, d.tx);
-                    now.innerHTML = `<span style="color:#10b981;">●</span> Download <strong>${fmt(d.rx)}</strong> &nbsp; <span style="color:#3b82f6;">●</span> Upload <strong>${fmt(d.tx)}</strong>`;
+                    error.textContent = '';
                 }
             }
         } catch (e) {
             push(null, null);
-            now.textContent = e.message || 'Data tidak bisa diambil';
+            error.textContent = e.message || 'Data tidak bisa diambil';
         } finally { busy = false; }
     }
     sel.addEventListener('change', () => {
         localStorage.setItem(key, sel.value);
-        chart.data.datasets.forEach(s => s.data.fill(null));
+        chart.data.labels = [];
+        chart.data.datasets.forEach(s => { s.data = []; });
         chart.update();
         poll();
     });
