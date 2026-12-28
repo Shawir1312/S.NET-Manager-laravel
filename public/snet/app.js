@@ -415,9 +415,11 @@ window.RouterStatus = (() => {
     function poll(el) {
         if (busy.has(el)) return; // jangan tumpuk request bila router lambat menjawab
         busy.add(el);
-        fetch(el.dataset.routerStatusUrl, { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
+        // Grafik dashboard mengisi trafficInterface: kecepatan ikut dalam pengecekan yang sama.
+        const iface = el.dataset.trafficInterface;
+        fetch(el.dataset.routerStatusUrl + (iface ? '?interface=' + encodeURIComponent(iface) : ''), { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
             .then(r => (r.ok ? r.json() : Promise.reject()))
-            .then(d => paint(el, d))
+            .then(d => { paint(el, d); el.dispatchEvent(new CustomEvent('router-status', { detail: d })); })
             .catch(() => paint(el, { state: 'error', message: 'Status tidak bisa diambil' }))
             .finally(() => busy.delete(el));
     }

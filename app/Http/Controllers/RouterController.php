@@ -117,52 +117,48 @@ class RouterController extends Controller
         return $r['online'] ? back()->with('status', $r['message']) : back()->withErrors(['router' => $r['message']]);
     }
 
-    /** GET status realtime (dipanggil dashboard & daftar router tiap 10 detik, seperti S.NET lama). */
-    public function status(Router $router, RouterHealth $health): JsonResponse
+    /** GET status realtime (dashboard & daftar router tiap 10 detik); `interface` = sekalian kecepatannya untuk grafik dashboard. */
+    public function status(Request $request, Router $router, RouterHealth $health): JsonResponse
     {
         Gate::authorize('operate');
+        $interface = $request->validate(['interface' => ['nullable', 'string', 'max:100']])['interface'] ?? null;
         if (! $router->isActive()) {
             return response()->json(['state' => 'disabled', 'online' => false, 'users' => null, 'message' => 'Router dinonaktifkan di setelan']);
         }
         // Banyak tab / petugas membuka dashboard bersamaan: cukup satu pengecekan ke MikroTik per 8 detik.
-        $r = Cache::remember("snet.router.{$router->id}.status", 8, fn () => $health->probe($router));
+        $r = Cache::remember("snet.router.{$router->id}.status.".md5((string) $interface), 8, fn () => $health->probe($router, interface: $interface));
+        $online = $r['online'] || $router->refresh()->connectionState() === 'online';
 
-        return response()->json($r + [
-            'state' => $r['online'] ? 'online' : 'offline',
+        return response()->json([
+            'online' => $online,
+            'users' => $online ? $r['users'] ?? RouterHealth::activeUsers($router) : null,
+            'state' => $online ? 'online' : 'offline',
             'last_seen' => $router->last_seen?->diffForHumans(),
-        ]);
+            'interface' => $interface,
+        ] + $r);
     }
 
-    /** GET grafik internet dashboard: tanpa `interface` = daftar interface, dengan `interface` = kecepatan saat ini (bit/detik). */
-    public function traffic(Request $request, Router $router, MikrotikConnector $mikrotik): JsonResponse
+    /** GET daftar interface untuk grafik internet dashboard. */
+    public function interfaces(Router $router, MikrotikConnector $mikrotik): JsonResponse
     {
         Gate::authorize('operate');
-        $interface = $request->validate(['interface' => ['nullable', 'string', 'max:100']])['interface'] ?? null;
-        if (! $router->isActive() || $router->knownOffline()) {
-            return response()->json(['online' => false, 'message' => $router->isActive() ? 'Router offline' : 'Router nonaktif']);
+        $key = "snet.router.{$router->id}.interfaces";
+        if ($cached = Cache::get($key)) {
+            return response()->json($cached);
         }
+        try {
+            $all = $mikrotik->with($router, fn (MikrotikConnection $api) => $api->comm('/interface/print', ['.proplist' => 'name,type,disabled,rx-byte']));
+        } catch (MikrotikException $e) {
+            return response()->json(['message' => $e->getMessage()], 503);
+        }
+        // Interface sesi pelanggan (pppoe-in) bisa ratusan: tidak ditampilkan.
+        $list = collect($all)->filter(fn (array $i) => ($i['disabled'] ?? 'false') === 'false' && ($i['type'] ?? '') !== 'pppoe-in');
+        // Port internet = port fisik yang paling banyak menerima data; petugas bisa memilih yang lain.
+        $data = ['interfaces' => $list->pluck('name')->values()->all(),
+            'default' => $list->where('type', 'ether')->sortByDesc(fn (array $i) => (int) ($i['rx-byte'] ?? 0))->first()['name'] ?? null];
+        Cache::put($key, $data, now()->addMinutes(10));
 
-        // Banyak tab / petugas membuka dashboard bersamaan: cukup satu pengecekan ke MikroTik per 4 detik.
-        return response()->json(Cache::remember("snet.router.{$router->id}.traffic.".md5((string) $interface), 4, function () use ($router, $mikrotik, $interface) {
-            try {
-                return $mikrotik->with($router, function (MikrotikConnection $api) use ($interface) {
-                    if ($interface !== null) {
-                        $now = $api->comm('/interface/monitor-traffic', ['interface' => $interface, 'once' => ''])[0] ?? [];
-
-                        return ['online' => true, 'rx' => (int) ($now['rx-bits-per-second'] ?? 0), 'tx' => (int) ($now['tx-bits-per-second'] ?? 0)];
-                    }
-                    // Interface sesi pelanggan (pppoe-in) bisa ratusan: tidak ditampilkan.
-                    $list = collect($api->comm('/interface/print', ['.proplist' => 'name,type,disabled,rx-byte']))
-                        ->filter(fn (array $i) => ($i['disabled'] ?? 'false') === 'false' && ($i['type'] ?? '') !== 'pppoe-in');
-
-                    // Port internet = port fisik yang paling banyak menerima data; petugas bisa memilih yang lain.
-                    return ['online' => true, 'interfaces' => $list->pluck('name')->values()->all(),
-                        'default' => $list->where('type', 'ether')->sortByDesc(fn (array $i) => (int) ($i['rx-byte'] ?? 0))->first()['name'] ?? null];
-                });
-            } catch (MikrotikException $e) {
-                return ['online' => false, 'message' => $e->getMessage()];
-            }
-        }));
+        return response()->json($data);
     }
 
     /** Tulis ulang tabel nas, akun PPPoE, dan voucher belum terpakai ke FreeRADIUS. */

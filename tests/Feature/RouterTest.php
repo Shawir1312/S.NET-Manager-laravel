@@ -6,6 +6,7 @@ use App\Models\Router;
 use App\Models\User;
 use App\Services\Mikrotik\MikrotikConnection;
 use App\Services\Mikrotik\MikrotikConnector;
+use App\Services\Mikrotik\MikrotikException;
 use App\Services\Radius\FreeRadiusService;
 use App\Services\Sync\SyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -135,21 +136,44 @@ class RouterTest extends TestCase
         ];
         $fake->responses['/interface/monitor-traffic'] = [['rx-bits-per-second' => '25000000', 'tx-bits-per-second' => '4000000']];
         $router = Router::factory()->create(['status' => 'active']);
-        $url = "/routers/{$router->id}/traffic";
+        $url = "/routers/{$router->id}/interfaces";
         $teknisi = User::factory()->teknisi()->create();
 
-        $this->actingAs($teknisi)->get('/dashboard')->assertSee(route('routers.traffic', $router), false);
-        $this->getJson($url)->assertOk()->assertExactJson(['online' => true, 'interfaces' => ['ether2-LAN', 'ether1-WAN'], 'default' => 'ether1-WAN']);
-        $this->getJson("{$url}?interface=ether1-WAN")->assertOk()->assertExactJson(['online' => true, 'rx' => 25000000, 'tx' => 4000000]);
-        $this->assertSame(['/interface/monitor-traffic', ['interface' => 'ether1-WAN', 'once' => '']], end($fake->commands));
+        $this->actingAs($teknisi)->get('/dashboard')->assertSee(route('routers.interfaces', $router), false);
+        $this->getJson($url)->assertOk()->assertExactJson(['interfaces' => ['ether2-LAN', 'ether1-WAN'], 'default' => 'ether1-WAN']);
 
+        // Kecepatan ikut pengecekan status: tetap satu login MikroTik.
+        $logins = 0;
+        $fake->onCommand = function (string $command) use (&$logins) {
+            $logins += $command === '/system/identity/print' ? 1 : 0;
+        };
+        $status = "/routers/{$router->id}/status?interface=ether1-WAN";
+        $this->getJson($status)->assertOk()->assertJson(['state' => 'online', 'interface' => 'ether1-WAN', 'rx' => 25000000, 'tx' => 4000000]);
+        $this->getJson($status)->assertOk();
+        $this->assertSame(1, $logins);
+
+        // Interface yang sudah dihapus di router tidak membuat router dianggap offline.
+        $fake->onCommand = function (string $command) {
+            if ($command === '/interface/monitor-traffic') {
+                throw new MikrotikException('input does not match any value of interface');
+            }
+        };
+        $this->getJson("/routers/{$router->id}/status?interface=hilang")->assertOk()->assertJson(['state' => 'online', 'rx' => null]);
+        $fake->onCommand = null;
+
+        // Sekali tidak menjawab: tetap online; 90 detik tanpa jawaban: offline.
+        $fake->active = ['budi'];
         $this->travel(10)->seconds();
+        $this->getJson($status)->assertJson(['state' => 'online', 'users' => 1]);
         $fake->offline = true;
-        $this->getJson("{$url}?interface=ether1-WAN")->assertOk()->assertJson(['online' => false]);
+        $this->travel(10)->seconds();
+        $this->getJson($status)->assertJson(['state' => 'online', 'online' => true, 'users' => 1])->assertJsonMissing(['rx' => 25000000]);
+        $this->travel(90)->seconds();
+        $this->getJson($status)->assertJson(['state' => 'offline', 'online' => false, 'users' => null]);
 
         $viewer = User::factory()->viewer()->create();
         $this->actingAs($viewer)->getJson($url)->assertForbidden();
-        $this->actingAs($viewer)->get('/dashboard')->assertDontSee(route('routers.traffic', $router), false);
+        $this->actingAs($viewer)->get('/dashboard')->assertDontSee(route('routers.interfaces', $router), false);
     }
 
     public function test_dashboard_active_users_card_matches_the_routers(): void
@@ -178,7 +202,7 @@ class RouterTest extends TestCase
         $updatedAt = $router->fresh()->updated_at->toDateTimeString();
 
         foreach ([false, true] as $offline) {
-            $this->travel(1)->minutes();
+            $this->travel(2)->minutes();
             $fake->offline = $offline;
             $this->artisan('snet:routers-check')->assertSuccessful();
 

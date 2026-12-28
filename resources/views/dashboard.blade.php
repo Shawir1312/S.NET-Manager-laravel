@@ -121,7 +121,7 @@
                     <div class="row g-3">
                         @foreach ($routers as $router)
                             <div class="col-sm-6 col-md-4">
-                                <div class="router-card {{ ['online' => 'online', 'offline' => 'offline', 'disabled' => 'offline'][$router->connectionState()] ?? '' }}" data-router-status-url="{{ route('routers.status', $router) }}">
+                                <div class="router-card {{ ['online' => 'online', 'offline' => 'offline', 'disabled' => 'offline'][$router->connectionState()] ?? '' }}" id="router-{{ $router->id }}" data-router-status-url="{{ route('routers.status', $router) }}">
                                     {{-- Badge di baris sendiri: kartu sempit, badge di samping nama terpotong. --}}
                                     <div class="mb-2" style="min-width:0;">
                                         <div class="router-name text-break">{{ $router->name }}</div>
@@ -144,7 +144,7 @@
             @foreach ($routers->filter->isActive() as $router)
                 {{-- Jumlah ganjil: kartu terakhir selebar penuh supaya tidak ada ruang kosong. --}}
                 <div class="col-12 {{ $loop->last && $loop->odd ? '' : 'col-md-6' }}">
-                    <div class="card h-100" data-traffic-url="{{ route('routers.traffic', $router) }}" data-traffic-id="{{ $router->id }}">
+                    <div class="card h-100" data-interfaces-url="{{ route('routers.interfaces', $router) }}" data-traffic-id="{{ $router->id }}">
                         <div class="card-header d-flex justify-content-between align-items-center gap-2">
                             <h5 class="card-title m-0 text-truncate" title="Internet {{ $router->name }}"><i class="bi bi-activity"></i> {{ $router->name }}</h5>
                             <select class="form-select form-select-sm" style="width:auto;max-width:50%;" aria-label="Interface {{ $router->name }}"><option value="">Memuat…</option></select>
@@ -273,10 +273,10 @@
     });
 })();
 
-// Grafik internet per cabang: kecepatan interface MikroTik tiap 5 detik.
-document.querySelectorAll('[data-traffic-url]').forEach(card => {
+// Grafik internet per cabang: ikut pengecekan status router tiap 10 detik (satu login MikroTik, tidak menambah beban).
+document.querySelectorAll('[data-interfaces-url]').forEach(card => {
     if (typeof Chart === 'undefined') return;
-    const sel = card.querySelector('select'), error = card.querySelector('.js-traffic-error'), key = 'traffic_iface_' + card.dataset.trafficId;
+    const sel = card.querySelector('select'), error = card.querySelector('.js-traffic-error'), status = document.getElementById('router-' + card.dataset.trafficId), key = 'traffic_iface_' + card.dataset.trafficId;
     const isDark = document.documentElement.getAttribute('data-bs-theme') === 'dark';
     const fmt = b => b >= 1e9 ? (b / 1e9).toFixed(2) + ' Gbps' : b >= 1e6 ? +(b / 1e6).toFixed(1) + ' Mbps' : (b / 1e3).toFixed(0) + ' kbps';
     const fade = rgb => c => {
@@ -299,7 +299,7 @@ document.querySelectorAll('[data-traffic-url]').forEach(card => {
                 y: { beginAtZero: true, suggestedMax: 1e6, border: { display: false }, ticks: { maxTicksLimit: 4, font: { size: 10 }, color: isDark ? '#adb5bd' : '#6c757d', callback: fmt }, grid: { color: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)' } } },
         },
     });
-    // Garis selalu selebar kartu dan memuat sampai 5 menit terakhir.
+    // Garis selalu selebar kartu dan memuat sampai 10 menit terakhir.
     const push = (rx, tx) => {
         const rows = [chart.data.labels, ...chart.data.datasets.map(d => d.data)];
         [new Date().toLocaleTimeString('id-ID'), rx, tx].forEach((v, i) => { rows[i].push(v); if (rows[i].length > 60) rows[i].shift(); });
@@ -307,46 +307,29 @@ document.querySelectorAll('[data-traffic-url]').forEach(card => {
         card.querySelector('.js-traffic-rx').textContent = rx === null ? '–' : fmt(rx);
         card.querySelector('.js-traffic-tx').textContent = tx === null ? '–' : fmt(tx);
     };
-    const get = async iface => {
-        const r = await fetch(card.dataset.trafficUrl + (iface ? '?interface=' + encodeURIComponent(iface) : ''), { headers: { Accept: 'application/json' } });
-        const d = r.ok ? await r.json() : { message: 'Data tidak bisa diambil' };
-        if (!d.online) throw new Error(d.message);
-        return d;
-    };
-    let busy = false;
-    async function poll() {
-        if (busy || document.hidden) return;
-        busy = true;
-        const iface = sel.value;
-        try {
-            if (!iface) {
-                const d = await get();
-                const saved = localStorage.getItem(key);
-                sel.replaceChildren(...d.interfaces.map(n => new Option(n, n)));
-                sel.value = d.interfaces.includes(saved) ? saved : (d.default ?? d.interfaces[0] ?? '');
-            }
-            const picked = sel.value;
-            if (picked) {
-                const d = await get(picked);
-                if (picked === sel.value) {
-                    push(d.rx, d.tx);
-                    error.textContent = '';
-                }
-            }
-        } catch (e) {
-            push(null, null);
-            error.textContent = e.message || 'Data tidak bisa diambil';
-        } finally { busy = false; }
+    async function loadInterfaces() {
+        const r = await fetch(card.dataset.interfacesUrl, { headers: { Accept: 'application/json' } }).catch(() => null);
+        if (!r?.ok) return;
+        const d = await r.json(), saved = localStorage.getItem(key);
+        sel.replaceChildren(...d.interfaces.map(n => new Option(n, n)));
+        sel.value = d.interfaces.includes(saved) ? saved : (d.default ?? d.interfaces[0] ?? '');
+        pick();
     }
+    const pick = () => { status.dataset.trafficInterface = sel.value; window.RouterStatus?.poll(status); };
+    status.addEventListener('router-status', ({ detail: d }) => {
+        error.textContent = d.state === 'online' ? '' : 'Router offline';
+        if (d.state !== 'online') return push(null, null);
+        if (!sel.value) return loadInterfaces();
+        // Sekali tidak terjawab dilewati saja, garis tidak diputus.
+        if (d.interface === sel.value && d.rx != null) push(d.rx, d.tx);
+    });
     sel.addEventListener('change', () => {
         localStorage.setItem(key, sel.value);
         chart.data.labels = [];
         chart.data.datasets.forEach(s => { s.data = []; });
         chart.update();
-        poll();
+        pick();
     });
-    poll();
-    setInterval(poll, 5000);
 });
 </script>
 @endpush

@@ -8,4 +8,4 @@ Route::post('/routers/test', [RouterController::class, 'test'])->name('routers.t
 Route::resource('routers', RouterController::class)->except('show');
 Route::post('/routers/{router}/test', [RouterController::class, 'test'])->name('routers.test');
 Route::get('/routers/{router}/status', [RouterController::class, 'status'])->middleware('throttle:120,1')->name('routers.status');
-Route::get('/routers/{router}/traffic', [RouterController::class, 'traffic'])->middleware('throttle:240,1,router-traffic')->name('routers.traffic');
+Route::get('/routers/{router}/interfaces', [RouterController::class, 'interfaces'])->middleware('throttle:60,1,router-interfaces')->name('routers.interfaces');
