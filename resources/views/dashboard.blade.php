@@ -159,8 +159,7 @@
                 @endforeach
             </div></div>
             @can('operate')
-                <div class="card-footer bg-transparent border-top-0 pt-0 pb-3"><a href="{{ route('reports.sales') }}" class="btn btn-outline-primary btn-sm w-100"><i class="bi bi-bar-chart me-1"></i>Lihat Rincian Kotor &amp; Bersih</a>
-                    @if ($salesStart)<div class="text-muted text-center mt-2" style="font-size:0.72rem;">Dihitung dari 0 sejak {{ $salesStart->format('d/m/Y H:i') }}</div>@endif</div>
+                <div class="card-footer bg-transparent border-top-0 pt-0 pb-3"><a href="{{ route('reports.sales') }}" class="btn btn-outline-primary btn-sm w-100"><i class="bi bi-bar-chart me-1"></i>Lihat Rincian Kotor &amp; Bersih</a></div>
             @endcan
         </div>
 
@@ -172,6 +171,7 @@
                         <div>
                             <h6 class="mb-1" style="font-size:0.9rem; font-weight:700; color:var(--blue);">{{ $rs['name'] }}</h6>
                             <div class="text-muted" style="font-size:0.75rem;">Hari ini: <strong>{{ $rp($rs['today']) }}</strong></div>
+                            @if ($rs['start'])<div class="text-muted" style="font-size:0.72rem;">Dihitung sejak {{ $rs['start']->format('d/m/Y H:i') }}</div>@endif
                         </div>
                         <div class="text-end">
                             <div style="font-size:0.7rem; font-weight:600; text-transform:uppercase; letter-spacing:0.5px; color:#6c757d; margin-bottom:2px;">Bulan Ini</div>

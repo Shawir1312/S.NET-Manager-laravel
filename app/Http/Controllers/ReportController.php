@@ -29,30 +29,18 @@ class ReportController extends Controller
         return [$from, $to];
     }
 
-    /** Periode penjualan: awal bulan ini, atau sejak "mulai dari 0" bila lebih baru. @return array{0: CarbonImmutable, 1: CarbonImmutable} */
-    private function salesRange(Request $request, ?CarbonImmutable $start): array
-    {
-        [$from, $to] = $this->range($request);
-        // Tanggal yang lebih lama tetap bisa dipilih untuk melihat data lama.
-        if ($start && ($start->isSameDay($from) || (! $request->query('from') && $start->gt($from)))) {
-            $from = $start->addSecond(); // sama dengan dashboard & tagihan: sesudah waktu mulai
-        }
-
-        return [$from, $to];
-    }
-
     public function sales(Request $request, ResellerBilling $billing): View
     {
         Gate::authorize('operate');
-        $start = $billing->startedAt();
-        [$from, $to] = $this->salesRange($request, $start);
-        $base = SalesLog::from('sales_log as sl')->whereBetween('sl.sold_at', [$from, $to])
+        [$from, $to] = $this->range($request);
+        $base = $billing->sinceStart(SalesLog::from('sales_log as sl')->whereBetween('sl.sold_at', [$from, $to]), 'sl.sold_at', 'sl.router_id', $to)
             ->when($request->integer('router_id'), fn ($q, $id) => $q->where('sl.router_id', $id))
             ->when($request->integer('profile_id'), fn ($q, $id) => $q->where('sl.profile_id', $id));
         $sums = 'count(*) as cnt, coalesce(sum(price), 0) as revenue, coalesce(sum('.SalesLog::NET.'), 0) as net';
 
         return view('reports.sales', [
-            'filter_from' => $from->toDateString(), 'filter_to' => $to->toDateString(), 'sales_start' => $start,
+            'filter_from' => $from->toDateString(), 'filter_to' => $to->toDateString(),
+            'sales_starts' => Router::orderBy('name')->get()->mapWithKeys(fn (Router $r) => [$r->name => $billing->startedAt($r)?->format('d/m/Y H:i')])->filter()->all(),
             'filter_router' => $request->integer('router_id'), 'filter_profile' => $request->integer('profile_id'),
             'all_routers' => Router::orderBy('name')->get(['id', 'name'])->toArray(),
             'profiles' => HotspotProfile::orderBy('name')->get(['id', 'name'])->toArray(),
@@ -75,23 +63,24 @@ class ReportController extends Controller
         return back()->with('status', 'Data penjualan dihapus.');
     }
 
-    /** Pendapatan & tagihan reseller dihitung dari 0 sejak tanggal ini. Tidak ada data yang dihapus. */
+    /** Pendapatan & tagihan reseller satu cabang dihitung dari 0 sejak tanggal ini. Tidak ada data yang dihapus. */
     public function startFromZero(Request $request, ResellerBilling $billing): RedirectResponse
     {
         Gate::authorize('manage-settings');
-        $d = $request->validate(['mulai' => ['required', 'date_format:Y-m-d', 'before_or_equal:today']], [], ['mulai' => 'tanggal mulai']);
+        $d = $request->validate(['router_id' => ['required', 'exists:routers,id'], 'mulai' => ['required', 'date_format:Y-m-d', 'before_or_equal:today']], [], ['mulai' => 'tanggal mulai', 'router_id' => 'cabang']);
         $at = CarbonImmutable::createFromFormat('!Y-m-d', $d['mulai']);
         $at = $at->isToday() ? CarbonImmutable::now() : $at;
-        $billing->startFromZero($at);
+        $router = Router::findOrFail($d['router_id']);
+        $billing->startFromZero($router, $at);
 
-        return back()->with('status', 'Pendapatan dan tagihan reseller dihitung dari 0 sejak '.$at->format('d/m/Y H:i').'. Data lama tetap tersimpan.');
+        return back()->with('status', "Pendapatan dan tagihan reseller {$router->name} dihitung dari 0 sejak ".$at->format('d/m/Y H:i').'. Data lama tetap tersimpan, cabang lain tidak berubah.');
     }
 
     public function salesExport(Request $request, ResellerBilling $billing): StreamedResponse
     {
         Gate::authorize('operate');
-        [$from, $to] = $this->salesRange($request, $billing->startedAt());
-        $rows = SalesLog::whereBetween('sold_at', [$from, $to])->when($request->integer('router_id'), fn ($q, $id) => $q->where('router_id', $id))->orderBy('sold_at')->cursor();
+        [$from, $to] = $this->range($request);
+        $rows = $billing->sinceStart(SalesLog::whereBetween('sold_at', [$from, $to]), 'sold_at', 'router_id', $to)->when($request->integer('router_id'), fn ($q, $id) => $q->where('router_id', $id))->orderBy('sold_at')->cursor();
 
         return response()->streamDownload(function () use ($rows) {
             $out = fopen('php://output', 'w');
@@ -224,20 +213,13 @@ class ReportController extends Controller
         return back()->with('status', "{$n} sesi {$d['username']} dihapus.");
     }
 
-    /** Awal riwayat penagihan: awal bulan ini, atau sejak "mulai dari 0" bila lebih baru. Tanggal lama tetap bisa dipilih. */
-    private function penagihanFrom(Request $request, ?CarbonImmutable $start): string
+    private function penagihanHistory(Request $request, ResellerBilling $billing): \Illuminate\Database\Eloquent\Builder
     {
-        return (string) ($request->query('start_date') ?: max(now()->startOfMonth()->toDateString(), $start?->toDateString()));
-    }
+        $until = rescue(fn () => CarbonImmutable::parse($request->query('end_date') ?: 'today'), CarbonImmutable::today(), report: false)->endOfDay();
 
-    private function penagihanHistory(Request $request, ?CarbonImmutable $start): \Illuminate\Database\Eloquent\Builder
-    {
-        $from = $this->penagihanFrom($request, $start);
-
-        return Penagihan::query()->from('penagihan as p')->join('routers as r', 'r.id', '=', 'p.router_id')->join('profiles as pr', 'pr.id', '=', 'p.profile_id')
+        return $billing->sinceStart(Penagihan::query(), 'p.created_at', 'p.router_id', $until)->from('penagihan as p')->join('routers as r', 'r.id', '=', 'p.router_id')->join('profiles as pr', 'pr.id', '=', 'p.profile_id')
             ->leftJoin('users as u', 'u.id', '=', 'p.ditagih_oleh')
-            ->whereDate('p.tanggal', '>=', $from)
-            ->when($start?->toDateString() === $from, fn ($q) => $q->where('p.created_at', '>', $start))
+            ->whereDate('p.tanggal', '>=', (string) $request->query('start_date', now()->startOfMonth()->toDateString()))
             ->whereDate('p.tanggal', '<=', (string) $request->query('end_date', now()->toDateString()))
             ->when($request->integer('router_id'), fn ($q, $id) => $q->where('p.router_id', $id))
             ->select('p.*', 'r.name as router_name', 'pr.name as profile_name', 'u.name as admin_name')->orderByDesc('p.created_at');
@@ -247,8 +229,8 @@ class ReportController extends Controller
     public function penagihan(Request $request, ResellerBilling $billing): View
     {
         Gate::authorize('operate');
-        $routers = Router::orderBy('name')->get(['id', 'name']);
-        $history = $this->penagihanHistory($request, $billing->startedAt())->get()->map(fn ($h) => $h->getAttributes())->all();
+        $routers = Router::orderBy('name')->get(['id', 'name', 'sync_uuid']);
+        $history = $this->penagihanHistory($request, $billing)->get()->map(fn ($h) => $h->getAttributes())->all();
         $bills = $this->bills($routers, $request->integer('router_id'), $billing);
         $perRouter = [];
         foreach ($routers as $r) {
@@ -261,7 +243,7 @@ class ReportController extends Controller
 
         return view('reports.penagihan', [
             'admin' => ['id' => $request->user()->id], 'all_routers' => $routers->toArray(), 'history' => $history, 'bills' => $bills,
-            'filter_start' => $this->penagihanFrom($request, $billing->startedAt()), 'filter_end' => $request->query('end_date', now()->toDateString()),
+            'filter_start' => $request->query('start_date', now()->startOfMonth()->toDateString()), 'filter_end' => $request->query('end_date', now()->toDateString()),
             'router_filter' => $request->integer('router_id'), 'totals_per_router' => $perRouter,
             'total_uang' => array_sum(array_column($perRouter, 'uang')), 'total_transaksi' => count($history),
         ]);
@@ -310,7 +292,7 @@ class ReportController extends Controller
     public function penagihanExport(Request $request, ResellerBilling $billing): StreamedResponse
     {
         Gate::authorize('operate');
-        $rows = $this->penagihanHistory($request, $billing->startedAt())->get();
+        $rows = $this->penagihanHistory($request, $billing)->get();
 
         return response()->streamDownload(function () use ($rows) {
             $out = fopen('php://output', 'w');

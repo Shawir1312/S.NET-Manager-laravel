@@ -12,6 +12,7 @@ use App\Models\VoucherClaim;
 use App\Services\Settings\SnetSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -24,17 +25,48 @@ class ResellerBilling
 {
     public function __construct(private readonly SnetSettings $settings) {}
 
-    /** Pendapatan & tagihan dihitung sejak waktu ini; data sebelumnya tetap tersimpan. */
-    public function startedAt(): ?CarbonImmutable
+    /** Kunci memakai sync_uuid karena ID router berbeda di tiap server; tanpa router = berlaku untuk semua cabang (pengaturan lama). */
+    private static function startKey(?Router $router): string
     {
-        $at = $this->settings->get('pppoe', 'pendapatan_mulai');
+        return 'pendapatan_mulai'.($router ? ':'.$router->sync_uuid : '');
+    }
+
+    /** Pendapatan & tagihan cabang dihitung sejak waktu ini; data sebelumnya tetap tersimpan. */
+    public function startedAt(?Router $router): ?CarbonImmutable
+    {
+        $at = ($router ? $this->settings->get('pppoe', self::startKey($router)) : null) ?? $this->settings->get('pppoe', self::startKey(null));
 
         return $at ? CarbonImmutable::parse($at) : null;
     }
 
-    public function startFromZero(CarbonImmutable $at): void
+    public function startFromZero(Router $router, CarbonImmutable $at): void
     {
-        $this->settings->put('pppoe', ['pendapatan_mulai' => $at->toDateTimeString()]);
+        if (! $router->sync_uuid) { // sama seperti sinkron: tanpa mengubah updated_at
+            $router->sync_uuid = (string) Str::uuid();
+            Router::whereKey($router->id)->toBase()->update(['sync_uuid' => $router->sync_uuid]);
+        }
+        $this->settings->put('pppoe', [self::startKey($router) => $at->toDateTimeString()]);
+    }
+
+    /**
+     * Buang data sebelum "mulai dari 0" cabangnya. Periode yang seluruhnya sebelum waktu mulai ($until) tetap menampilkan data lama.
+     *
+     * @template T of \Illuminate\Contracts\Database\Query\Builder
+     *
+     * @param  T  $query
+     * @return T
+     */
+    public function sinceStart($query, string $timeColumn, string $routerColumn, CarbonImmutable $until)
+    {
+        foreach ([null, ...Router::all()] as $router) {
+            $start = $this->startedAt($router);
+            if ($start && $start->lte($until)) {
+                $query->where(fn ($q) => ($router ? $q->where($routerColumn, '!=', $router->id)->orWhereNull($routerColumn) : $q->whereNotNull($routerColumn))
+                    ->orWhere($timeColumn, '>', $start));
+            }
+        }
+
+        return $query;
     }
 
     /**
@@ -46,7 +78,7 @@ class ResellerBilling
     public function summary(Router $router, HotspotProfile $profile): array
     {
         $rows = Penagihan::where('router_id', $router->id)->where('profile_id', $profile->id)->orderBy('created_at')->orderBy('id')->get();
-        $since = $this->startedAt();
+        $since = $this->startedAt($router);
         $current = $since ? $rows->filter(fn (Penagihan $p) => $p->created_at?->gt($since))->values() : $rows;
         $closed = $current->keys()->last(fn (int $i) => $current[$i]->target_bersih === null);
         if ($closed !== null) {

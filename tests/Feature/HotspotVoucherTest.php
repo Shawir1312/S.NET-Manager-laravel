@@ -206,23 +206,29 @@ class HotspotVoucherTest extends TestCase
 
     public function test_sales_report_can_start_from_zero_without_deleting_anything(): void
     {
-        $this->actingAs($this->operator)->post('/vouchers', ['profile_id' => $this->profile->id, 'qty' => 1, 'user_mode' => 'vc', 'char_length' => 6, 'char_type' => 'num']);
+        $router = $this->resellerOnAllBranches();
+        $this->actingAs($this->operator)->post('/vouchers', ['profile_id' => $this->profile->id, 'router_id' => $router->id, 'qty' => 1, 'user_mode' => 'vc', 'char_length' => 6, 'char_type' => 'num']);
         $v = Voucher::first();
         DB::table('radacct')->insert(['acctsessionid' => 's1', 'acctuniqueid' => 'u1', 'username' => $v->username, 'nasipaddress' => '10.0.0.1', 'acctstarttime' => now(), 'acctsessiontime' => 60]);
         $this->artisan('snet:vouchers-expire')->assertSuccessful();
 
         $this->actingAs($this->operator)->get('/reports/sales')->assertOk()->assertSee($v->username)->assertSee('1JAM');
-        SalesLog::create(['voucher_username' => 'LAMA', 'profile_name' => '1JAM', 'price' => 7000, 'sold_at' => now()->subDays(40)]);
+        $other = Router::factory()->create(['name' => 'Cabang Lain']);
+        SalesLog::create(['voucher_username' => 'LAMA', 'router_id' => $router->id, 'profile_name' => '1JAM', 'price' => 7000, 'sold_at' => now()->subDays(40)]);
+        SalesLog::create(['voucher_username' => 'LAIN', 'router_id' => $other->id, 'profile_name' => '1JAM', 'price' => 5000, 'sold_at' => now()]);
+        SalesLog::create(['voucher_username' => 'TANPA CABANG', 'profile_name' => '1JAM', 'price' => 1000, 'sold_at' => now()]);
 
         $admin = User::factory()->admin()->create();
-        $this->actingAs($this->operator)->post('/reports/sales/mulai-nol', ['mulai' => now()->toDateString()])->assertForbidden();
-        $this->actingAs($admin)->post('/reports/sales/mulai-nol', ['mulai' => now()->addDay()->toDateString()])->assertSessionHasErrors('mulai');
-        $this->actingAs($admin)->post('/reports/sales/mulai-nol', ['mulai' => now()->toDateString()])->assertRedirect()->assertSessionHasNoErrors();
+        $zero = ['router_id' => $router->id, 'mulai' => now()->toDateString()];
+        $this->actingAs($this->operator)->post('/reports/sales/mulai-nol', $zero)->assertForbidden();
+        $this->actingAs($admin)->post('/reports/sales/mulai-nol', ['mulai' => now()->addDay()->toDateString()])->assertSessionHasErrors(['mulai', 'router_id']);
+        $this->actingAs($admin)->post('/reports/sales/mulai-nol', $zero)->assertRedirect()->assertSessionHasNoErrors();
 
-        $this->assertSame([2, 1], [SalesLog::count(), Voucher::count()], 'penjualan dan voucher tidak dihapus');
-        $this->actingAs($admin)->get('/reports/sales')->assertOk()->assertViewHas('summary', fn ($x) => (int) $x['cnt'] === 0);
-        $this->actingAs($admin)->get('/dashboard')->assertViewHas('monthSales', fn ($x) => (int) $x->cnt === 0);
-        $this->actingAs($admin)->get('/reports/sales?from='.now()->subDays(60)->toDateString())->assertViewHas('summary', fn ($x) => (int) $x['cnt'] === 2);
+        $this->assertSame([4, 1], [SalesLog::count(), Voucher::count()], 'penjualan dan voucher tidak dihapus');
+        $sold = fn (string $query = '') => (float) $this->actingAs($admin)->get("/reports/sales{$query}")->assertOk()->viewData('summary')['revenue'];
+        $this->assertSame([6000.0, 0.0, 5000.0], [$sold(), $sold("?router_id={$router->id}"), $sold("?router_id={$other->id}")], 'hanya cabang yang dipilih kembali 0');
+        $this->actingAs($admin)->get('/dashboard')->assertViewHas('monthSales', fn ($x) => (float) $x->gross === 6000.0);
+        $this->assertSame(7000.0, $sold('?from='.now()->subDays(60)->toDateString().'&to='.now()->subDays(30)->toDateString()), 'periode lama tetap bisa dilihat');
     }
 
     public function test_usage_report_clamps_duration_and_deletes_user_sessions(): void
@@ -414,11 +420,12 @@ class HotspotVoucherTest extends TestCase
         // Mulai dari 0: tagihan dan tekor nol, riwayat tetap ada.
         $billing->record($router, $this->profile, 0, $this->operator);
         $this->travel(1)->minutes();
-        $this->actingAs(User::factory()->admin()->create())->post('/reports/sales/mulai-nol', ['mulai' => '2027-01-11'])->assertSessionHasNoErrors();
+        $this->actingAs(User::factory()->admin()->create())->post('/reports/sales/mulai-nol', ['router_id' => $router->id, 'mulai' => '2027-01-11'])->assertSessionHasNoErrors();
         $this->assertSame([0, 0.0, 0.0], $state());
         $this->assertSame([151, 4], [SalesLog::count(), Penagihan::count()]);
-        $this->actingAs($this->operator)->get('/reports/penagihan')->assertViewHas('total_transaksi', 0)->assertViewHas('total_uang', 0);
-        $this->actingAs($this->operator)->get('/reports/penagihan?start_date=2027-01-01')->assertViewHas('total_transaksi', 4);
+        $this->actingAs($this->operator)->get('/reports/penagihan')->assertViewHas('total_transaksi', 0)->assertViewHas('total_uang', 0)
+            ->assertViewHas('bills', fn ($b) => $b->sum('target') + $b->sum('tekor') === 0.0);
+        $this->actingAs($this->operator)->get('/reports/penagihan?start_date=2027-01-01&end_date=2027-01-10')->assertViewHas('total_transaksi', 1);
     }
 
     public function test_old_unpaid_vouchers_become_debt_in_rupiah_when_upgrading(): void

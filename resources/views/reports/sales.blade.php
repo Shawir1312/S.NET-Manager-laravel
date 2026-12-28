@@ -8,7 +8,10 @@
     <div>
         <h1 class="page-title">Laporan Penjualan</h1>
         <p class="page-subtitle">Pendapatan kotor, bagian reseller, dan bersih per periode</p>
-        @if ($sales_start)<div class="small text-muted">Dihitung dari 0 sejak {{ $sales_start->format('d/m/Y H:i') }}. Pilih tanggal sebelumnya untuk melihat data lama.</div>@endif
+        @if ($sales_starts)
+        <div class="small text-muted">Mulai dari 0: @foreach ($sales_starts as $name => $at){{ $name }} sejak {{ $at }}{{ $loop->last ? '.' : ', ' }}@endforeach
+            Data lama: pilih "Sampai" sebelum tanggal itu.</div>
+        @endif
     </div>
     <div class="d-flex gap-2 flex-wrap">
         @can('manage-settings')
@@ -315,10 +318,17 @@ new Chart(ctxg, {
             </div>
             <div class="modal-body">
                 <ul class="ps-3">
-                    <li>Pendapatan, tagihan, dan tekor semua reseller dihitung dari 0 sejak tanggal ini.</li>
+                    <li>Pendapatan, tagihan, dan tekor reseller di cabang yang dipilih dihitung dari 0. Cabang lain tidak berubah.</li>
                     <li>Voucher, data penjualan, dan riwayat penagihan <strong>tidak dihapus</strong>.</li>
                     <li>Salah tanggal? Buka lagi tombol ini dan pilih tanggal yang benar.</li>
                 </ul>
+                <label class="form-label fw-semibold" for="startZeroRouter">Cabang</label>
+                <select class="form-select mb-3" id="startZeroRouter" name="router_id" required>
+                    <option value="">— Pilih Cabang —</option>
+                    @foreach ($all_routers as $r)
+                    <option value="{{ $r['id'] }}">{{ $r['name'] }}</option>
+                    @endforeach
+                </select>
                 <label class="form-label fw-semibold" for="startZeroDate">Mulai tanggal</label>
                 <input type="date" class="form-control" id="startZeroDate" name="mulai" value="{{ now()->toDateString() }}" max="{{ now()->toDateString() }}" required>
                 <div class="form-text">Hari ini = mulai saat tombol ditekan. Tanggal lain = mulai jam 00:00.</div>

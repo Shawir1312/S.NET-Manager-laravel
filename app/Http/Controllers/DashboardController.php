@@ -33,8 +33,8 @@ class DashboardController extends Controller
         $activeByRouter = $routers->mapWithKeys(fn (Router $r) => [$r->id => RouterHealth::activeUsers($r)
             ?? (int) $activeByNas->only([$r->ip_address, explode('/', (string) $r->nas_ip)[0]])->sum()]);
 
-        $start = $billing->startedAt();
-        $since = fn ($from) => SalesLog::where('sold_at', '>=', $from)->when($start, fn ($q) => $q->where('sold_at', '>', $start));
+        $now = CarbonImmutable::now();
+        $since = fn ($from) => $billing->sinceStart(SalesLog::where('sold_at', '>=', $from), 'sold_at', 'router_id', $now);
         $net = 'coalesce(sum('.SalesLog::NET.'), 0)';
         $sales = fn ($from) => $since($from)->selectRaw("count(*) as cnt, coalesce(sum(price), 0) as gross, {$net} as net")->first();
         $peerStatus = $wireguard->peerStatus();
@@ -47,9 +47,8 @@ class DashboardController extends Controller
             'vouchers' => Voucher::selectRaw('status, count(*) as total')->groupBy('status')->pluck('total', 'status'),
             'todaySales' => $sales($today),
             'monthSales' => $sales($month),
-            'salesStart' => $start,
             'routerSales' => $routers->map(fn (Router $r) => [
-                'name' => $r->name,
+                'name' => $r->name, 'start' => $billing->startedAt($r),
                 'today' => (float) $since($today)->where('router_id', $r->id)->selectRaw("{$net} as net")->value('net'),
                 'month' => (float) $since($month)->where('router_id', $r->id)->selectRaw("{$net} as net")->value('net'),
             ]),
