@@ -139,6 +139,25 @@
             </div>
         </div>
 
+        @can('operate')
+        <div class="row g-3">
+            @foreach ($routers->filter->isActive() as $router)
+                <div class="col-12 col-md-6">
+                    <div class="card h-100" data-traffic-url="{{ route('routers.traffic', $router) }}" data-traffic-id="{{ $router->id }}">
+                        <div class="card-header d-flex justify-content-between align-items-center gap-2 p-2">
+                            <h5 class="card-title m-0 text-truncate" style="font-size:.85rem;" title="Internet {{ $router->name }}"><i class="bi bi-activity"></i> {{ $router->name }}</h5>
+                            <select class="form-select form-select-sm py-0" style="font-size:.75rem;height:26px;width:auto;max-width:50%;" aria-label="Interface {{ $router->name }}"><option value="">Memuat…</option></select>
+                        </div>
+                        <div class="card-body p-2">
+                            <div class="js-traffic-now text-muted mb-1" style="font-size:.75rem;">Menunggu data…</div>
+                            <div style="height:150px;position:relative;"><canvas></canvas></div>
+                        </div>
+                    </div>
+                </div>
+            @endforeach
+        </div>
+        @endcan
+
         <div class="card">
             <div class="card-header"><h5 class="card-title"><i class="bi bi-graph-up"></i> Penjualan 7 Hari Terakhir</h5></div>
             <div class="card-body" style="height: 300px; position: relative;"><canvas id="salesChart"></canvas></div>
@@ -244,5 +263,63 @@
         },
     });
 })();
+
+// Grafik internet per cabang: kecepatan interface MikroTik tiap 5 detik.
+document.querySelectorAll('[data-traffic-url]').forEach(card => {
+    if (typeof Chart === 'undefined') return;
+    const sel = card.querySelector('select'), now = card.querySelector('.js-traffic-now'), key = 'traffic_iface_' + card.dataset.trafficId;
+    const isDark = document.documentElement.getAttribute('data-bs-theme') === 'dark';
+    const fmt = b => b >= 1e9 ? (b / 1e9).toFixed(2) + ' Gbps' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' Mbps' : (b / 1e3).toFixed(0) + ' kbps';
+    const line = (label, color, fill) => ({ label, data: Array(30).fill(null), borderColor: color, backgroundColor: fill, borderWidth: 2, fill: true, tension: 0.4, pointRadius: 0 });
+    const chart = new Chart(card.querySelector('canvas'), {
+        type: 'line',
+        data: { labels: Array(30).fill(''), datasets: [line('Download (RX)', '#10b981', 'rgba(16,185,129,.12)'), line('Upload (TX)', '#3b82f6', 'rgba(59,130,246,.12)')] },
+        options: {
+            responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+            plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => ` ${c.dataset.label}: ${fmt(c.raw)}` } } },
+            scales: { x: { display: false }, y: { beginAtZero: true, suggestedMax: 1e6, ticks: { maxTicksLimit: 5, font: { size: 10 }, color: isDark ? '#adb5bd' : '#6c757d', callback: fmt }, grid: { color: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)' } } },
+        },
+    });
+    const push = (rx, tx) => { [rx, tx].forEach((v, i) => { const d = chart.data.datasets[i].data; d.push(v); d.shift(); }); chart.update(); };
+    const get = async iface => {
+        const r = await fetch(card.dataset.trafficUrl + (iface ? '?interface=' + encodeURIComponent(iface) : ''), { headers: { Accept: 'application/json' } });
+        const d = r.ok ? await r.json() : { message: 'Data tidak bisa diambil' };
+        if (!d.online) throw new Error(d.message);
+        return d;
+    };
+    let busy = false;
+    async function poll() {
+        if (busy || document.hidden) return;
+        busy = true;
+        const iface = sel.value;
+        try {
+            if (!iface) {
+                const d = await get();
+                const saved = localStorage.getItem(key);
+                sel.replaceChildren(...d.interfaces.map(n => new Option(n, n)));
+                sel.value = d.interfaces.includes(saved) ? saved : (d.default ?? d.interfaces[0] ?? '');
+            }
+            const picked = sel.value;
+            if (picked) {
+                const d = await get(picked);
+                if (picked === sel.value) {
+                    push(d.rx, d.tx);
+                    now.innerHTML = `<span style="color:#10b981;">●</span> Download <strong>${fmt(d.rx)}</strong> &nbsp; <span style="color:#3b82f6;">●</span> Upload <strong>${fmt(d.tx)}</strong>`;
+                }
+            }
+        } catch (e) {
+            push(null, null);
+            now.textContent = e.message || 'Data tidak bisa diambil';
+        } finally { busy = false; }
+    }
+    sel.addEventListener('change', () => {
+        localStorage.setItem(key, sel.value);
+        chart.data.datasets.forEach(s => s.data.fill(null));
+        chart.update();
+        poll();
+    });
+    poll();
+    setInterval(poll, 5000);
+});
 </script>
 @endpush

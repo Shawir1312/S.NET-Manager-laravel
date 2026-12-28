@@ -8,6 +8,9 @@ use App\Models\PppoeCustomer;
 use App\Models\Router;
 use App\Services\Audit\AuditLogger;
 use App\Services\Hotspot\VoucherService;
+use App\Services\Mikrotik\MikrotikConnection;
+use App\Services\Mikrotik\MikrotikConnector;
+use App\Services\Mikrotik\MikrotikException;
 use App\Services\Mikrotik\RouterHealth;
 use App\Services\Radius\FreeRadiusService;
 use App\Services\Radius\RadiusSync;
@@ -128,6 +131,38 @@ class RouterController extends Controller
             'state' => $r['online'] ? 'online' : 'offline',
             'last_seen' => $router->last_seen?->diffForHumans(),
         ]);
+    }
+
+    /** GET grafik internet dashboard: tanpa `interface` = daftar interface, dengan `interface` = kecepatan saat ini (bit/detik). */
+    public function traffic(Request $request, Router $router, MikrotikConnector $mikrotik): JsonResponse
+    {
+        Gate::authorize('operate');
+        $interface = $request->validate(['interface' => ['nullable', 'string', 'max:100']])['interface'] ?? null;
+        if (! $router->isActive() || $router->knownOffline()) {
+            return response()->json(['online' => false, 'message' => $router->isActive() ? 'Router offline' : 'Router nonaktif']);
+        }
+
+        // Banyak tab / petugas membuka dashboard bersamaan: cukup satu pengecekan ke MikroTik per 4 detik.
+        return response()->json(Cache::remember("snet.router.{$router->id}.traffic.".md5((string) $interface), 4, function () use ($router, $mikrotik, $interface) {
+            try {
+                return $mikrotik->with($router, function (MikrotikConnection $api) use ($interface) {
+                    if ($interface !== null) {
+                        $now = $api->comm('/interface/monitor-traffic', ['interface' => $interface, 'once' => ''])[0] ?? [];
+
+                        return ['online' => true, 'rx' => (int) ($now['rx-bits-per-second'] ?? 0), 'tx' => (int) ($now['tx-bits-per-second'] ?? 0)];
+                    }
+                    // Interface sesi pelanggan (pppoe-in) bisa ratusan: tidak ditampilkan.
+                    $list = collect($api->comm('/interface/print', ['.proplist' => 'name,type,disabled,rx-byte']))
+                        ->filter(fn (array $i) => ($i['disabled'] ?? 'false') === 'false' && ($i['type'] ?? '') !== 'pppoe-in');
+
+                    // Port internet = port fisik yang paling banyak menerima data; petugas bisa memilih yang lain.
+                    return ['online' => true, 'interfaces' => $list->pluck('name')->values()->all(),
+                        'default' => $list->where('type', 'ether')->sortByDesc(fn (array $i) => (int) ($i['rx-byte'] ?? 0))->first()['name'] ?? null];
+                });
+            } catch (MikrotikException $e) {
+                return ['online' => false, 'message' => $e->getMessage()];
+            }
+        }));
     }
 
     /** Tulis ulang tabel nas, akun PPPoE, dan voucher belum terpakai ke FreeRADIUS. */

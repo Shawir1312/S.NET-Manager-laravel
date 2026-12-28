@@ -123,6 +123,35 @@ class RouterTest extends TestCase
         $this->actingAs($admin)->getJson("/routers/{$router->id}/status")->assertJson(['state' => 'disabled']);
     }
 
+    public function test_dashboard_internet_graph_per_branch(): void
+    {
+        $fake = new FakeMikrotik;
+        $this->app->instance(MikrotikConnector::class, $fake);
+        $fake->responses['/interface/print'] = [
+            ['name' => 'ether2-LAN', 'type' => 'ether', 'disabled' => 'false', 'rx-byte' => '100'],
+            ['name' => 'ether1-WAN', 'type' => 'ether', 'disabled' => 'false', 'rx-byte' => '9000000000'],
+            ['name' => 'ether5', 'type' => 'ether', 'disabled' => 'true', 'rx-byte' => '0'],
+            ['name' => '<pppoe-budi>', 'type' => 'pppoe-in', 'disabled' => 'false', 'rx-byte' => '5'],
+        ];
+        $fake->responses['/interface/monitor-traffic'] = [['rx-bits-per-second' => '25000000', 'tx-bits-per-second' => '4000000']];
+        $router = Router::factory()->create(['status' => 'active']);
+        $url = "/routers/{$router->id}/traffic";
+        $teknisi = User::factory()->teknisi()->create();
+
+        $this->actingAs($teknisi)->get('/dashboard')->assertSee(route('routers.traffic', $router), false);
+        $this->getJson($url)->assertOk()->assertExactJson(['online' => true, 'interfaces' => ['ether2-LAN', 'ether1-WAN'], 'default' => 'ether1-WAN']);
+        $this->getJson("{$url}?interface=ether1-WAN")->assertOk()->assertExactJson(['online' => true, 'rx' => 25000000, 'tx' => 4000000]);
+        $this->assertSame(['/interface/monitor-traffic', ['interface' => 'ether1-WAN', 'once' => '']], end($fake->commands));
+
+        $this->travel(10)->seconds();
+        $fake->offline = true;
+        $this->getJson("{$url}?interface=ether1-WAN")->assertOk()->assertJson(['online' => false]);
+
+        $viewer = User::factory()->viewer()->create();
+        $this->actingAs($viewer)->getJson($url)->assertForbidden();
+        $this->actingAs($viewer)->get('/dashboard')->assertDontSee(route('routers.traffic', $router), false);
+    }
+
     public function test_dashboard_active_users_card_matches_the_routers(): void
     {
         $fake = new FakeMikrotik;
